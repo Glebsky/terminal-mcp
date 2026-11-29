@@ -3,7 +3,15 @@ mod control;
 mod gate;
 mod handler;
 
-use axum::{Json, Router, middleware, routing::get};
+use axum::{
+    Json, Router,
+    body::{Body, HttpBody, to_bytes},
+    extract::{Request, State},
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
 use mcp_terminal_core::SERVER_NAME;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
@@ -20,6 +28,87 @@ struct Failure {
 }
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok","server":SERVER_NAME,"version":env!("CARGO_PKG_VERSION")}))
+}
+const BODY_LIMIT: usize = 64 * 1024;
+// Only fixed labels can reach the desktop, including for unrecognized tool names.
+fn label(bytes: &[u8]) -> Option<(&'static str, Option<&'static str>)> {
+    let msg: Value = serde_json::from_slice(bytes).ok()?;
+    if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return None;
+    }
+    let method = msg.get("method")?.as_str()?;
+    let operation = match method {
+        "tools/call"
+            if msg.pointer("/params/name").and_then(Value::as_str)
+                == Some(mcp_terminal_core::GET_CWD) =>
+        {
+            mcp_terminal_core::GET_CWD
+        }
+        "tools/call" => "tools/call",
+        "tools/list" => "tools/list",
+        "initialize" => "initialize",
+        "notifications/initialized" => "notifications/initialized",
+        "server/discover" => "server/discover",
+        "ping" => "ping",
+        _ => "other MCP request",
+    };
+    // Self-description applies to this RPC only. Never infer an identity from IP, UA or a shared key.
+    let legacy_info = (method == "initialize")
+        .then(|| msg.pointer("/params/clientInfo/name"))
+        .flatten();
+    let name = legacy_info
+        .or_else(|| msg.pointer("/params/_meta/io.modelcontextprotocol~1clientInfo/name"))
+        .and_then(Value::as_str);
+    let known = [
+        ("cursor", "Cursor"),
+        ("clickup", "ClickUp"),
+        ("notion", "Notion"),
+        ("notion-agent", "Notion"),
+        ("claude-desktop", "Claude Desktop"),
+        ("claude-code", "Claude Code"),
+        ("codex", "Codex"),
+        ("vscode", "VS Code"),
+        ("visual studio code", "VS Code"),
+        ("gemini-cli", "Gemini CLI"),
+        ("chatgpt", "ChatGPT"),
+    ];
+    let declared = name.and_then(|n| {
+        known
+            .iter()
+            .find(|(id, _)| n.eq_ignore_ascii_case(id))
+            .map(|(_, label)| *label)
+    });
+    Some((operation, declared))
+}
+async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) -> Response {
+    if req.method() != Method::POST || req.uri().path() != "/mcp" {
+        return next.run(req).await;
+    }
+    let Some(gen_id) = m.generation() else {
+        return next.run(req).await;
+    };
+    let (parts, body) = req.into_parts();
+    let bytes = match to_bytes(body, BODY_LIMIT).await {
+        Ok(b) => b,
+        Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    let observation = label(&bytes).and_then(|(op, name)| {
+        m.begin(gen_id, op, bytes.len() as u64)
+            .map(|ticket| (ticket, name))
+    });
+    let response = next
+        .run(Request::from_parts(parts, Body::from(bytes)))
+        .await;
+    if let Some((observation, declared)) = observation {
+        // R1 config emits finite JSON responses: exact SDK body size, not a claimed Content-Length.
+        // Keep any future streaming body untouched, marking it unmeasured instead of guessing.
+        observation.finish(
+            response.body().size_hint().exact(),
+            response.status().is_success(),
+            declared,
+        );
+    }
+    response
 }
 async fn run() -> Result<(), Failure> {
     let settings = gate::Settings::read().map_err(|message| Failure {
@@ -43,10 +132,13 @@ async fn run() -> Result<(), Failure> {
         .with_cancellation_token(stop.child_token());
     let svc: StreamableHttpService<handler::NativeTools, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(tools.clone()), Default::default(), options);
+    let monitor = control::Monitor::new();
     let app = Router::new()
         .route("/health", get(health))
         .nest_service("/mcp", svc)
-        .layer(RequestBodyLimitLayer::new(64 * 1024))
+        // The outer gate and size limit run BEFORE observation, including all refusal paths.
+        .layer(middleware::from_fn_with_state(monitor.clone(), observe))
+        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(middleware::from_fn_with_state(
             settings.gate,
             gate::authorize,
@@ -62,12 +154,15 @@ async fn run() -> Result<(), Failure> {
             port,
             message: "Cannot bind local HTTP listener",
         })?;
-    control::watch_parent(stop.clone())
+    control::watch_parent(stop.clone(), monitor.clone())
         .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     control::emit(json!({"type":"server:ready"}))
         .map_err(|_| fail("Desktop control output closed"))?;
     control::emit(json!({"type":"tunnel:status","provider":"none","state":"disabled"}))
         .map_err(|_| fail("Desktop control output closed"))?;
+    monitor
+        .start_reporter(stop.clone())
+        .map_err(|_| fail("Cannot start the desktop monitor"))?;
     let serve = axum::serve(socket, app)
         .with_graceful_shutdown(stop.clone().cancelled_owned())
         .into_future();

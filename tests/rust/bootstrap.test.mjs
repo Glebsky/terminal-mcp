@@ -135,3 +135,57 @@ test('unsupported access mode: exit before binding', async t => {
   assert.ok(s.events().some(e=>e.type==='server:error' && e.code==='INVALID_CONFIG'));
   assert.ok(!s.events().some(e=>e.type==='server:ready'));
 });
+
+// First R2 observation: a finite, authenticated native call, not synthetic traffic or client presence.
+test('native monitor: counts actual MCP payloads, pauses, and resets on resume', {timeout:25000}, async t => {
+  const s = await start(t), frames = () => s.events().filter(e => e.type === 'monitor:snapshot').map(e => e.snapshot);
+  const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+  async function next(after, predicate, what) {
+    const until = Date.now()+4500;
+    do { const found = frames().slice(after).find(predicate); if(found) return found; await delay(20); } while(Date.now()<until);
+    assert.fail('Expected a new monitor snapshot: '+what);
+  }
+  const toggle = enabled => s.child.stdin.write(JSON.stringify({type:'monitor:set',enabled})+'\n');
+  const invoke = async (declaredName=clientInfo.name) => {
+    const body={jsonrpc:'2.0',id:++seq,method:'tools/call',params:{name:reference.name,arguments:{},_meta:{
+      'io.modelcontextprotocol/protocolVersion':modern,'io.modelcontextprotocol/clientInfo':{...clientInfo,name:declaredName},
+      'io.modelcontextprotocol/clientCapabilities':{},'test/private':'never-emit-fixture-payload'}}};
+    const response=await request(s,'/mcp',{body,headers:{'MCP-Protocol-Version':modern,'Mcp-Method':'tools/call','Mcp-Name':reference.name}});
+    assert.equal(response.status,200); assertWorkspace(JSON.parse(response.data).result,s.root);
+    return [Buffer.byteLength(JSON.stringify(body)),Buffer.byteLength(response.data)];
+  };
+  toggle(true);
+  assert.equal((await request(s,'/health',{auth:false})).status,200);
+  assert.equal((await request(s,'/mcp',{auth:false,body:{jsonrpc:'2.0',id:1,method:'tools/list',params:{}}})).status,401);
+  const empty=await next(0,x=>x.totalRequests===0,'health and refused requests do not count');
+  assert.equal(empty.totalReceived,0); assert.equal(empty.totalSent,0);
+  const mark=frames().length; const [received,sent]=await invoke();
+  const report=await next(mark,x=>x.totalRequests===1 && x.totalSent===sent,'one completed real call');
+  assert.equal(report.totalReceived,received); assert.equal(report.activeHttp,0); assert.equal(report.activeSse,0);
+  assert.equal(report.activeRequests,0); assert.deepEqual(report.recentClients,[]);
+  assert.ok(report.sampledAt>=empty.sampledAt); assert.equal(report.lastActivity.operation,reference.name);
+  assert.equal(report.lastActivity.transport,'stateless-http'); assert.equal(report.lastActivity.state,'seen');
+  const current=frames().slice(mark).filter(x=>x.sampledAt<=report.sampledAt);
+  assert.equal(current.reduce((n,x)=>n+x.received,0),received); assert.equal(current.reduce((n,x)=>n+x.sent,0),sent);
+  const bytes=current.flatMap(x=>x.operations).filter(x=>x.operation===reference.name);
+  assert.equal(bytes.reduce((n,x)=>n+x.received,0),received); assert.equal(bytes.reduce((n,x)=>n+x.sent,0),sent);
+  const idle=await next(frames().length,x=>x.received===0 && x.sent===0,'idle interval has zero bytes, not a repeated spike');
+  assert.equal(idle.totalRequests,1);
+  s.child.stdin.write('{"type":"monitor:set","enabled":"false"}\n');
+  await next(frames().length,x=>x.totalRequests===1,'a string is not a control boolean');
+  toggle(false); await delay(1200); const paused=frames().length; await invoke(); await delay(1250);
+  assert.equal(frames().length,paused,'server stays responsive but paused monitor must be silent');
+  toggle(true); const clean=await next(paused,x=>x.totalRequests===0,'resume starts a new observation window');
+  assert.equal(clean.totalReceived,0); assert.equal(clean.totalSent,0); assert.equal(clean.lastActivity,null);
+  for(const [i,[declared,expected]] of [['Cursor','Cursor'],['ClickUp','ClickUp'],['never-emit-fixture-client',null]].entries()) {
+    const idx=frames().length; await invoke(declared);
+    const f=await next(idx,x=>x.totalRequests===i+1 && x.totalSent>0 && x.activeHttp===0,'finished call on same loopback peer');
+    assert.equal(f.lastActivity.declaredClient,expected,'a label describes only this request, never the identity of the previous caller');
+    assert.equal(f.lastActivity.state,'seen'); assert.deepEqual(f.recentClients,[]);
+  }
+  const emitted=JSON.stringify(frames()), scratchName=s.root.split(/[\\/]/).at(-1);
+  for(const value of [s.key,scratchName,'never-emit-fixture-payload','never-emit-fixture-client']) assert.ok(!emitted.includes(value),'private fixture text in monitor frame');
+  t.diagnostic('Real local Rust call: '+reference.name+', received '+received+' B, sent '+sent+' B; completed requests do not imply online clients.');
+  s.child.stdin.end('{"type":"shutdown"}\n'); assert.equal(await within(s.exit,4500,'native monitor shutdown timeout'),0);
+  await release(await reserve(s.port));
+});
