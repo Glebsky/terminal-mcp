@@ -1,5 +1,7 @@
-//! SPEC-011: read-only domain state. No network, child process, environment or filesystem access.
+//! Domain state without network, process, environment or filesystem access.
 #![forbid(unsafe_code)]
+
+pub mod swarm;
 
 pub const SERVER_NAME: &str = "notion-terminal-files";
 pub const GET_CWD: &str = "workspace_get_cwd";
