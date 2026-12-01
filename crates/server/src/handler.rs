@@ -45,8 +45,15 @@ impl ServerHandler for NativeTools {
             .with_server_info(Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION")))
     }
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
-        const SUPPORTED: &[ProtocolVersion] =
-            &[ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2026_07_28];
+        // Every revision this SDK negotiates. A client that asks for an older one keeps it, as with
+        // the TS SDK, instead of being answered in a revision it may not know.
+        const SUPPORTED: &[ProtocolVersion] = &[
+            ProtocolVersion::V_2024_11_05,
+            ProtocolVersion::V_2025_03_26,
+            ProtocolVersion::V_2025_06_18,
+            ProtocolVersion::V_2025_11_25,
+            ProtocolVersion::V_2026_07_28,
+        ];
         Cow::Borrowed(SUPPORTED)
     }
     fn get_tool(&self, name: &str) -> Option<Tool> {

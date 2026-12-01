@@ -26,9 +26,11 @@ struct Window {
     total_sent: u64,
     requests: u64,
     active: u64,
+    // Event streams open right now: a gauge, not a counter of the window, so `set` carries it over.
+    streams: u64,
     unmeasured_responses: u64,
     operations: BTreeMap<&'static str, (u64, u64)>,
-    last: Option<(&'static str, Option<&'static str>, u64)>,
+    last: Option<(&'static str, Option<&'static str>, u64, &'static str)>,
 }
 #[derive(Clone)]
 pub struct Monitor(Arc<Mutex<Window>>);
@@ -54,6 +56,7 @@ impl Monitor {
             *w = Window {
                 enabled,
                 generation: w.generation.wrapping_add(1),
+                streams: w.streams,
                 ..Window::default()
             };
         }
@@ -67,6 +70,7 @@ impl Monitor {
         gen_id: u64,
         operation: &'static str,
         received: u64,
+        transport: &'static str,
     ) -> Option<Observation> {
         let mut w = self.lock();
         if !w.enabled || w.generation != gen_id {
@@ -81,7 +85,28 @@ impl Monitor {
             monitor: Some(self.clone()),
             generation: gen_id,
             operation,
+            transport,
         })
+    }
+    /// How many legacy event streams are open right now.
+    pub fn streams(&self, open: usize) {
+        self.lock().streams = open as u64;
+    }
+    /// A stream request has no body to measure; what is written to the stream comes through `stream_sent`.
+    pub fn stream_request(&self) {
+        let mut w = self.lock();
+        if w.enabled {
+            w.requests += 1;
+        }
+    }
+    /// Bytes written to a stream count in the window that is current when they are written.
+    pub fn stream_sent(&self, operation: &'static str, sent: u64) {
+        let mut w = self.lock();
+        if w.enabled {
+            w.sent += sent;
+            w.total_sent += sent;
+            w.operations.entry(operation).or_default().1 += sent;
+        }
     }
     fn snapshot(&self) -> Option<Value> {
         let mut w = self.lock();
@@ -94,16 +119,16 @@ impl Monitor {
             .collect();
         let received = mem::take(&mut w.received);
         let sent = mem::take(&mut w.sent);
-        let last = w.last.map(|(op, declared, ts)| {
+        let last = w.last.map(|(op, declared, ts, transport)| {
             json!({
                 "operation": op, "declaredClient": declared, "sampledAt": ts,
-                "transport": "stateless-http", "state": "seen"
+                "transport": transport, "state": "seen"
             })
         });
         Some(json!({"type": "monitor:snapshot", "snapshot": {
             "received": received, "sent": sent, "totalReceived": w.total_received,
-            "totalSent": w.total_sent, "totalRequests": w.requests, "activeRequests": w.active,
-            "activeHttp": w.active, "activeSse": 0, "operations": ops, "recentClients": [],
+            "totalSent": w.total_sent, "totalRequests": w.requests, "activeRequests": w.active + w.streams,
+            "activeHttp": w.active, "activeSse": w.streams, "operations": ops, "recentClients": [],
             "lastActivity": last, "unmeasuredResponses": w.unmeasured_responses, "sampledAt": now_ms()
         }}))
     }
@@ -133,6 +158,7 @@ pub struct Observation {
     monitor: Option<Monitor>,
     generation: u64,
     operation: &'static str,
+    transport: &'static str,
 }
 impl Observation {
     pub fn finish(mut self, sent: Option<u64>, success: bool, declared: Option<&'static str>) {
@@ -152,7 +178,7 @@ impl Observation {
             w.unmeasured_responses += 1;
         } // An unfamiliar streaming body is not a zero-byte response.
         if success {
-            w.last = Some((self.operation, declared, now_ms()));
+            w.last = Some((self.operation, declared, now_ms(), self.transport));
         }
     }
 }
@@ -225,12 +251,14 @@ mod tests {
     fn an_in_flight_response_does_not_pollute_a_new_observation_window() {
         let m = Monitor::new();
         let gen_id = m.generation().unwrap();
-        let late = m.begin(gen_id, "tools/list", 11).unwrap();
+        let late = m.begin(gen_id, "tools/list", 11, "stateless-http").unwrap();
         assert_eq!(m.snapshot().unwrap()["snapshot"]["activeHttp"], 1);
         m.set(false);
         assert!(m.snapshot().is_none());
         m.set(true);
-        let active = m.begin(m.generation().unwrap(), "initialize", 5).unwrap();
+        let active = m
+            .begin(m.generation().unwrap(), "initialize", 5, "stateless-http")
+            .unwrap();
         late.finish(Some(99), true, None);
         let f = m.snapshot().unwrap();
         assert_eq!(f["snapshot"]["totalSent"], 0);
@@ -256,5 +284,38 @@ mod tests {
         let mut input = ByteReader(bytes.as_slice());
         read_until_stop(&mut input, |_| panic!("unexpected monitor command"));
         assert_eq!(input.0, b"after");
+    }
+    #[test]
+    fn open_streams_add_to_active_requests_and_survive_a_monitoring_toggle() {
+        let m = Monitor::new();
+        m.streams(2);
+        m.stream_request();
+        m.stream_sent("GET /sse", 40);
+        let busy = m
+            .begin(m.generation().unwrap(), "ping", 7, "legacy-sse")
+            .unwrap();
+        let f = m.snapshot().unwrap();
+        assert_eq!(f["snapshot"]["activeSse"], 2);
+        assert_eq!(f["snapshot"]["activeHttp"], 1);
+        assert_eq!(f["snapshot"]["activeRequests"], 3);
+        assert_eq!(f["snapshot"]["totalRequests"], 2);
+        assert_eq!(f["snapshot"]["totalSent"], 40);
+        busy.finish(Some(8), true, None);
+        let f = m.snapshot().unwrap();
+        assert_eq!(f["snapshot"]["activeRequests"], 2);
+        assert_eq!(f["snapshot"]["lastActivity"]["transport"], "legacy-sse");
+        m.set(false);
+        m.stream_request();
+        m.stream_sent("GET /sse", 5);
+        m.set(true);
+        let f = m.snapshot().unwrap();
+        assert_eq!(
+            f["snapshot"]["activeSse"], 2,
+            "a toggle must not forget an open stream"
+        );
+        assert_eq!(f["snapshot"]["totalRequests"], 0);
+        assert_eq!(f["snapshot"]["totalSent"], 0);
+        m.streams(0);
+        assert_eq!(m.snapshot().unwrap()["snapshot"]["activeRequests"], 0);
     }
 }

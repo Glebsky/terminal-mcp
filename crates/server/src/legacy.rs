@@ -94,6 +94,7 @@ pub async fn open(State(legacy): State<Legacy>) -> Response {
     let stop = legacy.0.stop.child_token();
     let (inbox, requests) = mpsc::channel(QUEUE);
     let (frames, outbox) = mpsc::channel(QUEUE);
+    // As in the TS monitor, an authorized stream request is counted even when the limit refuses it.
     legacy.0.monitor.stream_request();
     {
         let mut sessions = legacy.sessions();

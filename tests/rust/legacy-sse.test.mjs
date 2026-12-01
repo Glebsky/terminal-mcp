@@ -81,6 +81,7 @@ test('B3: sessions are isolated; a missing, unknown or closed session answers 40
     `/messages?sessionId=${a.id}&sessionId=${a.id}`]) {
     const refused = await send(s, route, ping);
     assert.equal(refused.status, 404, route);
+    assert.match(refused.headers['content-type'], /^application\/json\b/);
     assert.deepEqual(JSON.parse(refused.data), gone);
   }
   await a.stream.close();
@@ -111,7 +112,10 @@ test('B5: refusals match the TS contract; a session id is not a credential; refu
   assert.equal(anonymous.status, 401);
   assert.equal(anonymous.headers['www-authenticate'], challenge);
   assert.deepEqual(JSON.parse(anonymous.data), { error: 'Unauthorized' });
-  assert.equal((await request(s, '/sse', { headers: { Authorization: 'Bearer fixture-wrong-key' } })).status, 401);
+  const wrong = await request(s, '/sse', { headers: { Authorization: 'Bearer fixture-wrong-key' } });
+  assert.equal(wrong.status, 401);
+  assert.equal(wrong.headers['www-authenticate'], challenge);
+  assert.deepEqual(JSON.parse(wrong.data), { error: 'Unauthorized' });
   const host = await request(s, '/sse', { headers: { Host: 'untrusted.invalid' } });
   assert.equal(host.status, 421);
   assert.deepEqual(JSON.parse(host.data), { error: 'Host header is not allowed' });
@@ -121,12 +125,18 @@ test('B5: refusals match the TS contract; a session id is not a credential; refu
 
   const session = await open(t, s, { auth: false, headers: { 'X-API-Key': s.key } });
   const init = { jsonrpc: '2.0', id: ++seq, method: 'initialize', params: { protocolVersion: latest, capabilities: {}, clientInfo } };
-  const keyless = await send(s, session.endpoint, init, { auth: false });
-  assert.equal(keyless.status, 401, 'knowing a session id must not replace the key');
-  assert.equal(keyless.headers['www-authenticate'], challenge);
-  assert.equal((await send(s, session.endpoint, init, { headers: { Authorization: 'Bearer fixture-wrong-key' } })).status, 401);
-  assert.equal((await send(s, session.endpoint, init, { headers: { Host: 'untrusted.invalid' } })).status, 421);
-  assert.equal((await send(s, session.endpoint, init, { headers: { Origin: 'https://other.invalid' } })).status, 403);
+  // The same gate answers on the message route, with the same bodies and challenge as on the stream route.
+  for (const [options, status, body, header] of [
+    [{ auth: false }, 401, { error: 'Unauthorized' }, challenge],
+    [{ headers: { Authorization: 'Bearer fixture-wrong-key' } }, 401, { error: 'Unauthorized' }, challenge],
+    [{ headers: { Host: 'untrusted.invalid' } }, 421, { error: 'Host header is not allowed' }, undefined],
+    [{ headers: { Origin: 'https://other.invalid' } }, 403, { error: 'Origin is not allowed' }, undefined],
+  ]) {
+    const refused = await send(s, session.endpoint, init, options);
+    assert.equal(refused.status, status, 'knowing a session id must not replace the gate: ' + JSON.stringify(options));
+    assert.deepEqual(JSON.parse(refused.data), body);
+    assert.equal(refused.headers['www-authenticate'], header);
+  }
   const marker = 'never-echo-fixture-input';
   for (const options of [
     { body: init, headers: { 'Content-Type': 'text/plain' } },
@@ -141,6 +151,10 @@ test('B5: refusals match the TS contract; a session id is not a credential; refu
   await delay(200);
   assert.equal(session.stream.events.length, 1, 'refused input must not reach the session');
   assert.equal((await handshake(s, session)).protocolVersion, latest);
+  const ping = { jsonrpc: '2.0', id: ++seq, method: 'ping' };
+  const viaHeader = await send(s, session.endpoint, ping, { auth: false, headers: { 'X-API-Key': s.key } });
+  assert.equal(viaHeader.status, 202, 'X-API-Key is accepted on the message route as well');
+  assert.deepEqual((await session.stream.message(ping.id)).result, {});
 });
 
 test('B10: a client that speaks an older revision is answered in that revision', async t => {
@@ -216,6 +230,22 @@ test('B7: the monitor reports open streams, measured stream bytes and legacy act
   assert.equal(total(mark, reference.name, 'received'), size(call));
   assert.equal(total(mark, reference.name, 'sent'), 8);
 
+  // The gate refuses before anything is measured. An authorized message that the route itself refuses is
+  // traffic, as in the TS monitor, but it is never activity.
+  const ping = { jsonrpc: '2.0', id: ++seq, method: 'ping' };
+  assert.equal((await send(s, session.endpoint, ping, { auth: false })).status, 401);
+  assert.equal((await send(s, session.endpoint, ping, { headers: { Authorization: 'Bearer fixture-wrong-key' } })).status, 401);
+  assert.equal((await send(s, session.endpoint, ping, { headers: { Host: 'untrusted.invalid' } })).status, 421);
+  assert.equal((await send(s, session.endpoint, ping, { headers: { Origin: 'https://other.invalid' } })).status, 403);
+  const lost = await send(s, '/messages?sessionId=' + randomUUID(), ping);
+  assert.equal(lost.status, 404);
+  const refusals = await next(mark, x => x.totalRequests === 4, 'four gate refusals are not counted, the authorized one is');
+  assert.equal(refusals.totalReceived, size(init) + size(call) + size(ping));
+  assert.equal(refusals.totalSent, session.stream.bytes + 16 + Buffer.byteLength(lost.data));
+  assert.equal(refusals.lastActivity.operation, reference.name, 'a refused message is not activity');
+  assert.equal(total(mark, 'ping', 'received'), size(ping));
+  assert.equal(total(mark, 'ping', 'sent'), Buffer.byteLength(lost.data));
+
   toggle(false);
   await delay(1200);
   const paused = frames().length;
@@ -264,6 +294,16 @@ test('B9: MAX_SSE_SESSIONS caps open streams and a closed stream frees its slot'
   assert.equal(full.status, 503);
   assert.deepEqual(JSON.parse(full.data), { error: 'Too many active SSE sessions' });
   await handshake(s, first); // The refused attempt did not disturb the open session.
+  // As in the TS monitor, the refused attempt is an authorized request: counted once, with the bytes of its refusal.
+  let seen;
+  for (const until = Date.now() + 3000; Date.now() < until; await delay(40)) {
+    seen = s.events().filter(e => e.type === 'monitor:snapshot').map(e => e.snapshot)
+      .find(x => x.totalRequests === 4 && x.activeHttp === 0);
+    if (seen) break;
+  }
+  assert.ok(seen, 'two stream requests and the two handshake posts are counted');
+  assert.equal(seen.totalSent, first.stream.bytes + Buffer.byteLength(full.data) + 16);
+  assert.equal(seen.activeSse, 1);
   await first.stream.close();
   let again;
   for (const until = Date.now() + 3000; Date.now() < until; await delay(40)) {
@@ -273,4 +313,16 @@ test('B9: MAX_SSE_SESSIONS caps open streams and a closed stream frees its slot'
   }
   t.after(() => again.close());
   assert.equal(again.status, 200, 'the slot must be released after the stream closes');
+  // The earliest transition: a stream closed before `initialize` also retires its session and frees the slot.
+  const early = (await again.wait(() => true, 4000, 'endpoint event')).data;
+  await again.close();
+  const ping = { jsonrpc: '2.0', id: ++seq, method: 'ping' };
+  let stale;
+  for (const until = Date.now() + 3000; Date.now() < until; await delay(40)) {
+    stale = await send(s, early, ping);
+    if (stale.status === 404) break;
+  }
+  assert.equal(stale.status, 404, 'a stream closed before initialize must retire its session');
+  assert.deepEqual(JSON.parse(stale.data), gone);
+  await handshake(s, await open(t, s)); // The slot is free again and the new session works.
 });

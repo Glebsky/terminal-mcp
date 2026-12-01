@@ -47,3 +47,8 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/bootstrap.test.mjs
+      - name: Exercise the legacy HTTP+SSE pair (GET /sse, POST /messages) against the native binary
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/legacy-sse.test.mjs

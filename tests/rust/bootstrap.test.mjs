@@ -9,6 +9,8 @@ const catalog = await jsonFile('../../contracts/tools.json');
 const reference = catalog.find(t => t.name === 'workspace_get_cwd');
 const version = (await jsonFile('../../package.json')).version;
 const name = 'notion-terminal-files', legacy = '2025-11-25', modern = '2026-07-28';
+// Sorted. SPEC-011 R2b: an older client keeps the revision it asked for instead of being pushed to a newer one.
+const supported = ['2024-11-05', '2025-03-26', '2025-06-18', legacy, modern];
 const clientInfo = { name: 'native-fixture', version: '1' };
 let seq = 0;
 
@@ -77,14 +79,14 @@ test('modern: first request is a tool call, then discovery; EOF ends the process
   await checkCwd(s,modern); // No initialize or prior discover.
   const d = await rpc(s,'server/discover',{},modern);
   assert.equal(d.status, 200);
-  assert.deepEqual([...d.result.supportedVersions].sort(),[legacy,modern]);
+  assert.deepEqual([...d.result.supportedVersions].sort(),supported);
   await checkCatalog(s,modern);
   const future = '2099-01-01';
   const unsupported = await rpc(s,'tools/list',{},future);
   assert.equal(unsupported.status,400);
   assert.equal(unsupported.error.code,-32022);
   assert.equal(unsupported.error.data.requested,future);
-  assert.deepEqual([...unsupported.error.data.supported].sort(),[legacy,modern]);
+  assert.deepEqual([...unsupported.error.data.supported].sort(),supported);
   s.child.stdin.end();
   assert.equal(await within(s.exit,4000,'EOF timeout'),0);
 });

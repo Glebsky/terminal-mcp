@@ -2,6 +2,7 @@
 mod control;
 mod gate;
 mod handler;
+mod legacy;
 
 use axum::{
     Json, Router,
@@ -10,7 +11,7 @@ use axum::{
     http::{Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use mcp_terminal_core::SERVER_NAME;
 use rmcp::transport::streamable_http_server::{
@@ -81,9 +82,12 @@ fn label(bytes: &[u8]) -> Option<(&'static str, Option<&'static str>)> {
     Some((operation, declared))
 }
 async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) -> Response {
-    if req.method() != Method::POST || req.uri().path() != "/mcp" {
-        return next.run(req).await;
-    }
+    // One JSON-RPC message per POST on either route; everything else passes through unmeasured.
+    let transport = match (req.method(), req.uri().path()) {
+        (&Method::POST, "/mcp") => "stateless-http",
+        (&Method::POST, "/messages") => "legacy-sse",
+        _ => return next.run(req).await,
+    };
     let Some(gen_id) = m.generation() else {
         return next.run(req).await;
     };
@@ -93,7 +97,7 @@ async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) ->
         Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
     };
     let observation = label(&bytes).and_then(|(op, name)| {
-        m.begin(gen_id, op, bytes.len() as u64)
+        m.begin(gen_id, op, bytes.len() as u64, transport)
             .map(|ticket| (ticket, name))
     });
     let response = next
@@ -125,6 +129,14 @@ async fn run() -> Result<(), Failure> {
     let tools = handler::NativeTools::new(settings.workspace)
         .map_err(|_| fail("Cannot build the native tool catalog"))?;
     let stop = CancellationToken::new();
+    let monitor = control::Monitor::new();
+    let legacy = legacy::Legacy::new(
+        tools.clone(),
+        monitor.clone(),
+        stop.clone(),
+        settings.streams,
+        BODY_LIMIT,
+    );
     let options = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
@@ -132,9 +144,12 @@ async fn run() -> Result<(), Failure> {
         .with_cancellation_token(stop.child_token());
     let svc: StreamableHttpService<handler::NativeTools, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(tools.clone()), Default::default(), options);
-    let monitor = control::Monitor::new();
     let app = Router::new()
         .route("/health", get(health))
+        // Clients that predate Streamable HTTP: one event stream per session, messages posted beside it.
+        .route("/sse", get(legacy::open))
+        .route("/messages", post(legacy::accept))
+        .with_state(legacy)
         .nest_service("/mcp", svc)
         // The outer gate and size limit run BEFORE observation, including all refusal paths.
         .layer(middleware::from_fn_with_state(monitor.clone(), observe))

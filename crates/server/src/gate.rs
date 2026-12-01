@@ -23,9 +23,26 @@ pub struct Settings {
     pub port: u16,
     pub gate: Gate,
     pub workspace: Workspace,
+    /// How many legacy event streams may be open at once.
+    pub streams: usize,
 }
 fn value(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_owned())
+}
+/// `MAX_SSE_SESSIONS` as the TS server reads it: `parseInt(value, 10)` when positive, otherwise 32.
+fn stream_limit(raw: Option<&str>) -> usize {
+    let text = raw.unwrap_or("").trim_start();
+    let digits = text.strip_prefix('+').unwrap_or(text);
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    match digits[..end].parse::<usize>() {
+        Ok(0) => 32,
+        Ok(limit) => limit,
+        // Digits that do not fit: more than can ever be open, which is what TS makes of them too.
+        Err(_) if end > 0 => usize::MAX,
+        Err(_) => 32,
+    }
 }
 fn local_directory(p: &Path) -> bool {
     #[cfg(windows)]
@@ -111,6 +128,7 @@ impl Settings {
                 hosts,
             },
             workspace,
+            streams: stream_limit(env::var("MAX_SSE_SESSIONS").ok().as_deref()),
         })
     }
 }
@@ -165,4 +183,26 @@ pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Re
         }
     }
     next.run(req).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_stream_limit_reads_like_the_reference_parse_int() {
+        for (raw, expected) in [
+            (None, 32),
+            (Some(""), 32),
+            (Some("0"), 32),
+            (Some("-3"), 32),
+            (Some("abc"), 32),
+            (Some("7"), 7),
+            (Some(" 12abc"), 12),
+            (Some("+5"), 5),
+            (Some("1e3"), 1),
+            (Some("99999999999999999999999999"), usize::MAX),
+        ] {
+            assert_eq!(stream_limit(raw), expected, "{raw:?}");
+        }
+    }
 }
