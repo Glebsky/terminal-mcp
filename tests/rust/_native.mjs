@@ -94,8 +94,9 @@ export async function start(t, options = {}) {
   if (options.ready !== false) await wait('server:ready');
   return { port, root, key, child, exit, events, wait, mcpUrl: `http://127.0.0.1:${port}/mcp` };
 }
-export async function request(s, route, { body, headers = {}, auth = true } = {}) {
-  const bytes = body === undefined ? undefined : JSON.stringify(body);
+export async function request(s, route, { body, raw, headers = {}, auth = true } = {}) {
+  // `raw` is sent exactly as given, for input that is deliberately not a valid JSON-RPC message.
+  const bytes = raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body);
   const response = new Promise((resolve, reject) => {
     const req = http.request({
       host: '127.0.0.1', port: s.port, path: route, agent: false,
@@ -108,11 +109,58 @@ export async function request(s, route, { body, headers = {}, auth = true } = {}
       res.setEncoding('utf8');
       res.on('data', x => { data += x; });
       res.on('error', reject);
-      res.on('end', () => resolve({ status: res.statusCode, data }));
+      res.on('end', () => resolve({ status: res.statusCode, data, headers: res.headers }));
     });
     req.on('error', reject);
     req.setTimeout(6000, () => req.destroy(new Error('Fixture request timeout')));
     req.end(bytes);
   });
   return within(response, 8000, 'Fixture response timeout');
+}
+// A minimal reader for a long-lived text/event-stream response (GET /sse). The caller owns it and must close() it.
+export function openStream(s, { headers = {}, auth = true } = {}) {
+  const opening = new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: s.port, path: '/sse', agent: false, method: 'GET',
+      headers: { Accept: 'text/event-stream', ...(auth ? { Authorization: 'Bearer ' + s.key } : {}), ...headers },
+    }, res => {
+      const stream = { status: res.statusCode, headers: res.headers, events: [], text: '', bytes: 0, ended: false };
+      let pending = '';
+      res.setEncoding('utf8');
+      res.on('error', () => {}); // A deliberate close() resets the socket; `done` reports the end.
+      res.on('data', chunk => {
+        stream.text += chunk; stream.bytes += Buffer.byteLength(chunk); pending += chunk;
+        for (let cut; (cut = pending.indexOf('\n\n')) >= 0; pending = pending.slice(cut + 2)) {
+          const event = { event: 'message', data: [] };
+          for (const line of pending.slice(0, cut).split('\n')) {
+            if (line.startsWith('event:')) event.event = line.slice(6).trim();
+            else if (line.startsWith('data:')) event.data.push(line.slice(5).replace(/^ /, ''));
+          }
+          stream.events.push({ event: event.event, data: event.data.join('\n') });
+        }
+      });
+      stream.done = new Promise(done => {
+        const finish = () => { stream.ended = true; done(); };
+        res.once('close', finish);
+        req.once('close', finish);
+      });
+      stream.wait = async (predicate, ms = 4000, what = 'stream event') => {
+        for (const until = Date.now() + ms; ;) {
+          const found = stream.events.find(predicate);
+          if (found) return found;
+          if (stream.ended) throw new Error(`Stream ended before ${what}`);
+          if (Date.now() >= until) throw new Error(`Missing ${what}`);
+          await delay(10);
+        }
+      };
+      const parsed = event => { try { return JSON.parse(event.data); } catch { return undefined; } };
+      stream.message = async (id, ms = 4000) =>
+        parsed(await stream.wait(e => e.event === 'message' && parsed(e)?.id === id, ms, `reply ${id}`));
+      stream.close = () => { req.destroy(); return stream.done; };
+      resolve(stream);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  return within(opening, 8000, 'Fixture stream timeout');
 }
