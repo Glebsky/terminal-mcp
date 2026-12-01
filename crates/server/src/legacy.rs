@@ -168,7 +168,8 @@ fn session_of(query: Option<&str>) -> Option<&str> {
     (values.next().is_none() && !id.is_empty()).then_some(id)
 }
 
-fn is_json(content_type: Option<&HeaderValue>) -> bool {
+/// Whether a body is offered as JSON. The monitor asks the same before it reads a method from a body.
+pub fn is_json(content_type: Option<&HeaderValue>) -> bool {
     content_type
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())

@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
     body::{Body, HttpBody, to_bytes},
     extract::{Request, State},
-    http::{Method, StatusCode},
+    http::{Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -83,9 +83,9 @@ fn label(bytes: &[u8]) -> Option<(&'static str, Option<&'static str>)> {
 }
 async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) -> Response {
     // One JSON-RPC message per POST on either route; everything else passes through unmeasured.
-    let transport = match (req.method(), req.uri().path()) {
-        (&Method::POST, "/mcp") => "stateless-http",
-        (&Method::POST, "/messages") => "legacy-sse",
+    let (route, transport) = match (req.method(), req.uri().path()) {
+        (&Method::POST, "/mcp") => ("POST /mcp", "stateless-http"),
+        (&Method::POST, "/messages") => ("POST /messages", "legacy-sse"),
         _ => return next.run(req).await,
     };
     let Some(gen_id) = m.generation() else {
@@ -96,10 +96,15 @@ async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) ->
         Ok(b) => b,
         Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
     };
-    let observation = label(&bytes).and_then(|(op, name)| {
-        m.begin(gen_id, op, bytes.len() as u64, transport)
-            .map(|ticket| (ticket, name))
-    });
+    // An authorized body that is not a JSON-RPC message, or is not offered as JSON, is still traffic:
+    // counted under the route itself, as the TS monitor labels a body without a method.
+    let message = legacy::is_json(parts.headers.get(header::CONTENT_TYPE))
+        .then(|| label(&bytes))
+        .flatten();
+    let (op, name) = message.unwrap_or((route, None));
+    let observation = m
+        .begin(gen_id, op, bytes.len() as u64, transport)
+        .map(|ticket| (ticket, name));
     let response = next
         .run(Request::from_parts(parts, Body::from(bytes)))
         .await;

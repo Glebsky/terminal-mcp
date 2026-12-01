@@ -239,12 +239,31 @@ test('B7: the monitor reports open streams, measured stream bytes and legacy act
   assert.equal((await send(s, session.endpoint, ping, { headers: { Origin: 'https://other.invalid' } })).status, 403);
   const lost = await send(s, '/messages?sessionId=' + randomUUID(), ping);
   assert.equal(lost.status, 404);
-  const refusals = await next(mark, x => x.totalRequests === 4, 'four gate refusals are not counted, the authorized one is');
+  const refusals = await next(mark, x => x.totalRequests === 4 && x.activeHttp === 0, 'four gate refusals are not counted, the authorized one is');
   assert.equal(refusals.totalReceived, size(init) + size(call) + size(ping));
   assert.equal(refusals.totalSent, session.stream.bytes + 16 + Buffer.byteLength(lost.data));
   assert.equal(refusals.lastActivity.operation, reference.name, 'a refused message is not activity');
   assert.equal(total(mark, 'ping', 'received'), size(ping));
   assert.equal(total(mark, 'ping', 'sent'), Buffer.byteLength(lost.data));
+
+  // The same rule for input the server does not read as a message: authorized, so counted with its real size
+  // under the route itself (the TS monitor labels a body without a method the same way); refused, so never activity.
+  const quiet = session.stream.events.length;
+  const truncated = '{"jsonrpc":"2.0","id":9001,"method":"';
+  const garbled = await request(s, session.endpoint, { raw: truncated, headers: { 'Content-Type': 'application/json' } });
+  assert.equal(garbled.status, 400);
+  const plain = await send(s, session.endpoint, ping, { headers: { 'Content-Type': 'text/plain' } });
+  assert.equal(plain.status, 400);
+  const stray = await request(s, '/mcp', { raw: truncated, headers: { 'Content-Type': 'application/json' } });
+  assert.ok(stray.status >= 400 && stray.status < 500, 'the Streamable HTTP route refuses the same input');
+  const unread = await next(mark, x => x.totalRequests === 7 && x.activeHttp === 0, 'three more authorized refusals are counted');
+  assert.equal(unread.totalReceived, refusals.totalReceived + 2 * Buffer.byteLength(truncated) + size(ping));
+  assert.equal(unread.lastActivity.operation, reference.name, 'refused input is not activity');
+  assert.equal(total(mark, 'POST /messages', 'received'), Buffer.byteLength(truncated) + size(ping));
+  assert.equal(total(mark, 'POST /messages', 'sent'), Buffer.byteLength(garbled.data) + Buffer.byteLength(plain.data));
+  assert.equal(total(mark, 'POST /mcp', 'received'), Buffer.byteLength(truncated));
+  assert.equal(total(mark, 'ping', 'received'), size(ping), 'a body that was not read as a message is not labelled by its claimed method');
+  assert.equal(session.stream.events.length, quiet, 'refused input never reaches the stream');
 
   toggle(false);
   await delay(1200);
