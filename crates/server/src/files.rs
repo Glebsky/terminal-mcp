@@ -1,21 +1,28 @@
 //! The read-only file tools on the real disk: where a path leads, whether it may be read, and the
-//! answers of `file_stat`, `file_list` and `file_read` with the fields and wording of the TS reference.
+//! answers of `file_stat`, `file_list`, `file_read` and `file_search` with the fields and wording of
+//! the TS reference.
 use mcp_terminal_core::{
-    FILE_READ, SET_CWD, Workspace,
+    FILE_READ, FILE_SEARCH, SET_CWD, Workspace,
     json::Json,
     paths,
     protect::{self, Protected},
+    search::{self, Glob, Legacy, Query},
     text,
 };
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::PathBuf,
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 /// A recursive listing never descends into these directories.
 const SKIPPED: [&str; 2] = ["node_modules", ".git"];
+/// A search does not descend into these.
+const UNSEARCHED: [&str; 3] = ["node_modules", ".git", "dist"];
+/// How many unsearched paths one answer names. All of them are counted.
+const NAMED: usize = 50;
 // Windows file attributes.
 const DIRECTORY: u32 = 0x10;
 const REPARSE_POINT: u32 = 0x400;
@@ -159,28 +166,35 @@ impl Files {
         if let Some(tool) = reader
             && self.blocked(&target, Some(&real))
         {
-            self.audit("protected_denied", tool, &target);
+            let details = [("tool", Noted::Text(tool)), ("path", Noted::Text(&target))];
+            self.audit("protected_denied", &details);
             return Err(format!(
                 "Access denied: \"{target}\" is protected server configuration"
             ));
         }
         Ok((target, real))
     }
-    /// SPEC-010: a refused read of server configuration leaves a trace for the owner with nothing secret
+    /// A trace for the owner, as `auditLog` of the reference leaves it, with nothing secret
     /// in it: one line for the desktop, which reads the output of this process, and one in the audit file.
-    fn audit(&self, action: &str, tool: &str, path: &str) {
+    fn audit(&self, action: &str, details: &[(&str, Noted<'_>)]) {
         let secrets = self.workspace.secrets();
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let time = text::iso_from_ms(now.map_or(0, |now| now.as_millis() as i64));
-        let details = [
-            ("tool", protect::scrub(tool, secrets)),
-            ("path", protect::scrub(path, secrets)),
-        ];
-        let shown: Vec<String> = details
-            .iter()
-            .filter(|(_, value)| !value.is_empty())
-            .map(|(key, value)| format!("{key}={}", Json::quoted(value)))
-            .collect();
+        // The line names every value that is not empty; the record in the file holds them all.
+        let (mut shown, mut fields) = (Vec::new(), String::new());
+        for (key, value) in details {
+            let (value, empty) = match value {
+                Noted::Text(text) => {
+                    let clean = protect::scrub(text, secrets);
+                    (Json::quoted(&clean), clean.is_empty())
+                }
+                Noted::Count(count) => (count.to_string(), false),
+            };
+            if !empty {
+                shown.push(format!("{key}={value}"));
+            }
+            fields.push_str(&format!(",{}:{value}", Json::quoted(key)));
+        }
         {
             let mut out = io::stdout().lock();
             let _ = writeln!(out, "[AUDIT] {time} | {action:<17} | {}", shown.join(" "));
@@ -188,11 +202,9 @@ impl Files {
         }
         let Some(file) = &self.audit_file else { return };
         let record = format!(
-            "{{\"timestamp\":{},\"action\":{},\"tool\":{},\"path\":{}}}\n",
+            "{{\"timestamp\":{},\"action\":{}{fields}}}\n",
             Json::quoted(&time),
-            Json::quoted(action),
-            Json::quoted(&details[0].1),
-            Json::quoted(&details[1].1)
+            Json::quoted(action)
         );
         let written = OpenOptions::new()
             .append(true)
@@ -280,7 +292,7 @@ impl Files {
         let (mut truncated, mut seen) = (false, 0u64);
         // Depth first in directory order, like the recursion of the reference. A directory is read in
         // full when it is entered, so one that cannot be read fails the call at the same point.
-        let mut levels = vec![(root.clone(), scan(&root)?.into_iter())];
+        let mut levels = vec![(root.clone(), listed(&root)?.into_iter())];
         while let Some((dir, rest)) = levels.last_mut() {
             let Some(found) = rest.next() else {
                 levels.pop();
@@ -318,7 +330,7 @@ impl Files {
             seen += 1;
             // A link to a directory is reported, never followed.
             if recursive && kind == "directory" && !SKIPPED.contains(&found.name.as_str()) {
-                let inner = scan(&path)?;
+                let inner = listed(&path)?;
                 levels.push((path, inner.into_iter()));
             }
         }
@@ -382,6 +394,206 @@ impl Files {
             base64,
         ))
     }
+
+    /// `file_search`: the files below `input` by name, or the lines in them that match `query`, in the
+    /// order the tree is read. What was not searched is reported: no result then means nothing found.
+    pub fn search(
+        &self,
+        input: &str,
+        cwd: &str,
+        pattern: Option<&str>,
+        query: Option<&str>,
+        exact: bool,
+        most: u64,
+    ) -> Result<Json, String> {
+        let (root, real) = self.locate(input, cwd, None)?;
+        // An empty pattern or query is none, as in the reference.
+        let pattern = pattern.filter(|pattern| !pattern.is_empty());
+        let query = query.filter(|query| !query.is_empty());
+        let mut hunt = Hunt {
+            files: self,
+            query: query.map(|query| Query::new(query, exact)).transpose()?,
+            glob: pattern.map(Glob::new).transpose()?,
+            most: usize::try_from(most).unwrap_or(usize::MAX),
+            results: Vec::new(),
+            truncated: false,
+            skipped: Vec::new(),
+            skipped_total: 0,
+        };
+        if !hunt.private(&root, Some(real.as_str())) {
+            hunt.visit(&root);
+        }
+        let Hunt {
+            results,
+            truncated,
+            skipped,
+            skipped_total,
+            ..
+        } = hunt;
+        let mut noted = vec![("path", Noted::Text(&root))];
+        noted.extend(pattern.map(|pattern| ("pattern", Noted::Text(pattern))));
+        noted.extend(query.map(|query| ("query", Noted::Text(query))));
+        noted.push(("results", Noted::Count(results.len() as u64)));
+        if skipped_total > 0 {
+            noted.push(("skipped", Noted::Count(skipped_total)));
+        }
+        self.audit(FILE_SEARCH, &noted);
+        let mut fields = vec![
+            ("root", Json::Str(root)),
+            ("results", Json::List(results)),
+            ("truncated", Json::Bool(truncated)),
+        ];
+        if skipped_total > 0 {
+            fields.push(("skipped", Json::List(skipped)));
+            fields.push(("skipped_total", Json::Num(skipped_total)));
+        }
+        Ok(Json::Map(fields))
+    }
+}
+
+/// One value of an audit record: text is shown without credentials, a count as it is.
+enum Noted<'a> {
+    Text(&'a str),
+    Count(u64),
+}
+
+/// One `file_search` on its way through the tree (`searchFiles` of the reference).
+struct Hunt<'a> {
+    files: &'a Files,
+    query: Option<Query>,
+    glob: Option<Glob>,
+    most: usize,
+    results: Vec<Json>,
+    truncated: bool,
+    /// What was not searched: the first of them with the reason, and how many there were.
+    skipped: Vec<Json>,
+    skipped_total: u64,
+}
+
+impl Hunt<'_> {
+    fn full(&self) -> bool {
+        self.results.len() >= self.most
+    }
+    fn skip(&mut self, path: &str, reason: String) {
+        self.skipped_total += 1;
+        if self.skipped.len() < NAMED {
+            self.skipped.push(Json::Map(vec![
+                ("path", Json::Str(path.to_owned())),
+                ("reason", Json::Str(reason)),
+            ]));
+        }
+    }
+    /// Server configuration is neither opened nor walked into: it is reported and recorded.
+    fn private(&mut self, path: &str, real: Option<&str>) -> bool {
+        if !self.files.blocked(path, real) {
+            return false;
+        }
+        self.skip(path, "protected".to_owned());
+        let details = [
+            ("tool", Noted::Text(FILE_SEARCH)),
+            ("path", Noted::Text(path)),
+        ];
+        self.files.audit("protected_denied", &details);
+        true
+    }
+    fn visit(&mut self, dir: &str) {
+        if self.full() {
+            self.truncated = true;
+            return;
+        }
+        let entries = match scan(dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                let code = errno(&error, "scandir").0;
+                self.skip(dir, format!("unreadable directory ({code})"));
+                return;
+            }
+        };
+        for entry in entries {
+            if self.full() {
+                self.truncated = true;
+                return;
+            }
+            let path = paths::join(dir, &entry.name);
+            let real = real_target(&path, &self.files.home);
+            // A link is neither walked into nor read, wherever it leads.
+            if self.private(&path, real.as_deref()) || entry.link {
+                continue;
+            }
+            if entry.dir {
+                if !UNSEARCHED.contains(&entry.name.as_str()) {
+                    self.visit(&path);
+                }
+            } else if self
+                .glob
+                .as_ref()
+                .is_none_or(|glob| glob.matches(&entry.name))
+            {
+                if self.query.is_none() {
+                    self.results
+                        .push(Json::Map(vec![("path", Json::Str(path))]));
+                } else if let Err(error) = self.read(&path) {
+                    let code = errno(&error, "open").0;
+                    self.skip(&path, format!("unreadable ({code})"));
+                }
+            }
+        }
+    }
+    /// The matching lines of one file. An error is a file that could not be read.
+    fn read(&mut self, path: &str) -> io::Result<()> {
+        let (size, most) = (fs::metadata(verbatim(path))?.len(), self.files.max_bytes);
+        if size > most {
+            self.skip(
+                path,
+                format!("larger than MAX_FILE_BYTES ({size} > {most} bytes)"),
+            );
+            return Ok(());
+        }
+        let raw = fs::read(verbatim(path))?;
+        // Binary data is passed over in silence, as in the reference.
+        let (Some(query), Some((text, encoding))) = (&self.query, search::decode(&raw, legacy()))
+        else {
+            return Ok(());
+        };
+        for (number, line) in search::lines(&text).into_iter().enumerate() {
+            if self.results.len() >= self.most {
+                self.truncated = true;
+                break;
+            }
+            let Some(index) = query.find(line) else {
+                continue;
+            };
+            let mut found = vec![
+                ("path", Json::Str(path.to_owned())),
+                ("line", Json::Num(number as u64 + 1)),
+                ("column", Json::Num(index as u64 + 1)),
+                ("snippet", Json::Wide(search::snippet(line, index).to_vec())),
+            ];
+            if encoding != "utf-8" {
+                found.push(("encoding", Json::Str(encoding.clone())));
+            }
+            self.results.push(Json::Map(found));
+        }
+        Ok(())
+    }
+}
+
+/// The decoder for the ANSI code page of this Windows, looked up once (`legacyDecoder` of the
+/// reference). The page is read from the registry itself: no program is started to ask for it.
+fn legacy() -> Option<Legacy> {
+    static FOUND: OnceLock<Option<Legacy>> = OnceLock::new();
+    *FOUND.get_or_init(|| code_page().and_then(|page| search::legacy(&page)))
+}
+#[cfg(windows)]
+fn code_page() -> Option<String> {
+    windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\CurrentControlSet\Control\Nls\CodePage")
+        .and_then(|key| key.get_string("ACP"))
+        .ok()
+}
+#[cfg(not(windows))]
+fn code_page() -> Option<String> {
+    None
 }
 
 /// The answer of one read (`chunkResult` of the reference).
@@ -445,15 +657,11 @@ struct Found {
 }
 
 /// One directory in the order Windows returns it.
-fn scan(dir: &str) -> Result<Vec<Found>, String> {
-    let fail = |error: io::Error| failure(&error, "scandir", Some(dir));
+fn scan(dir: &str) -> io::Result<Vec<Found>> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(verbatim(dir)).map_err(&fail)? {
-        let entry = entry.map_err(&fail)?;
-        let attributes = entry
-            .metadata()
-            .map(|meta| attributes(&meta))
-            .map_err(&fail)?;
+    for entry in fs::read_dir(verbatim(dir))? {
+        let entry = entry?;
+        let attributes = attributes(&entry.metadata()?);
         found.push(Found {
             name: entry.file_name().to_string_lossy().into_owned(),
             link: attributes & REPARSE_POINT != 0,
@@ -461,6 +669,11 @@ fn scan(dir: &str) -> Result<Vec<Found>, String> {
         });
     }
     Ok(found)
+}
+
+/// The same for `file_list`, where a directory that cannot be read fails the call.
+fn listed(dir: &str) -> Result<Vec<Found>, String> {
+    scan(dir).map_err(|error| failure(&error, "scandir", Some(dir)))
 }
 
 #[cfg(windows)]
@@ -518,7 +731,16 @@ fn absent(error: &io::Error) -> bool {
 
 /// A Windows error in the words of the reference: `ENOENT: no such file or directory, open 'C:\x'`.
 fn failure(error: &io::Error, call: &str, path: Option<&str>) -> String {
-    let (code, text) = match error.raw_os_error() {
+    let (code, text) = errno(error, call);
+    match path {
+        Some(path) => format!("{code}: {text}, {call} '{path}'"),
+        None => format!("{code}: {text}, {call}"),
+    }
+}
+
+/// A Windows error as Node names it: the code and what the code says.
+fn errno(error: &io::Error, call: &str) -> (&'static str, &'static str) {
+    match error.raw_os_error() {
         // "The directory name is invalid": a file was asked for its entries.
         Some(267) if call == "scandir" => ("ENOTDIR", "not a directory"),
         Some(2 | 3 | 15 | 123 | 126 | 161 | 203 | 267 | 4392) => {
@@ -535,10 +757,6 @@ fn failure(error: &io::Error, call: &str, path: Option<&str>) -> String {
         Some(6) => ("EBADF", "bad file descriptor"),
         Some(8 | 14) => ("ENOMEM", "not enough memory"),
         _ => ("UNKNOWN", "unknown error"),
-    };
-    match path {
-        Some(path) => format!("{code}: {text}, {call} '{path}'"),
-        None => format!("{code}: {text}, {call}"),
     }
 }
 

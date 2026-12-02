@@ -1,6 +1,6 @@
 use crate::{files::Files, input::Input};
 use mcp_terminal_core::{
-    FILE_LIST, FILE_READ, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
+    FILE_LIST, FILE_READ, FILE_SEARCH, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -122,6 +122,15 @@ fn answer(
             let length = input.whole("length", true, Some(files.max_bytes()));
             input.accept()?;
             files.read(path, &here(), base64, offset.unwrap_or(0), length)
+        }
+        FILE_SEARCH => {
+            let path = input.text("path");
+            let pattern = input.maybe("pattern");
+            let query = input.maybe("query");
+            let exact = input.flag("case_sensitive");
+            let most = input.whole("max_results", true, Some(1000));
+            input.accept()?;
+            files.search(path, &here(), pattern, query, exact, most.unwrap_or(100))
         }
         SET_CWD => {
             let path = input.text("path");

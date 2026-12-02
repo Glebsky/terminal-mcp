@@ -5,6 +5,8 @@ pub enum Json {
     Bool(bool),
     Num(u64),
     Str(String),
+    /// Text as JavaScript holds it, in UTF-16 units. Half of a surrogate pair is written as an escape.
+    Wide(Vec<u16>),
     List(Vec<Json>),
     Map(Vec<(&'static str, Json)>),
 }
@@ -20,6 +22,23 @@ impl Json {
             Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
             Json::Num(number) => out.push_str(&number.to_string()),
             Json::Str(text) => quote(out, &mask(text.as_str())),
+            Json::Wide(units) => {
+                // Whole characters are masked and written as any text; a lone half is no character.
+                out.push('"');
+                let mut run = String::new();
+                for unit in char::decode_utf16(units.iter().copied()) {
+                    match unit {
+                        Ok(c) => run.push(c),
+                        Err(lone) => {
+                            escape(out, &mask(&run));
+                            run.clear();
+                            out.push_str(&format!("\\u{:04x}", lone.unpaired_surrogate()));
+                        }
+                    }
+                }
+                escape(out, &mask(&run));
+                out.push('"');
+            }
             Json::List(items) if items.is_empty() => out.push_str("[]"),
             Json::Map(fields) if fields.is_empty() => out.push_str("{}"),
             Json::List(items) => {
@@ -60,6 +79,12 @@ fn line(out: &mut String, depth: usize, first: bool) {
 
 fn quote(out: &mut String, text: &str) {
     out.push('"');
+    escape(out, text);
+    out.push('"');
+}
+
+/// The inside of a string as `JSON.stringify` writes it.
+fn escape(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -73,7 +98,6 @@ fn quote(out: &mut String, text: &str) {
             c => out.push(c),
         }
     }
-    out.push('"');
 }
 
 #[cfg(test)]
@@ -106,6 +130,20 @@ mod tests {
             "0000"
         );
         assert_eq!(Json::quoted(text), expected);
+    }
+    #[test]
+    fn utf16_text_keeps_its_pairs_and_writes_a_lone_half_as_an_escape() {
+        let plain = |text: &str| text.to_owned();
+        let units = vec![0x61, 0xd83d, 0xde00, 0x22, 0xd83d, 0x62, 0xde00, 0x0a];
+        assert_eq!(
+            Json::Wide(units).pretty(&plain),
+            "\"a\u{1f600}\\\"\\ud83db\\ude00\\n\""
+        );
+        let text = Json::Wide("the key x".encode_utf16().collect());
+        assert_eq!(
+            text.pretty(&|text| text.replace("key", "[X]")),
+            "\"the [X] x\""
+        );
     }
     #[test]
     fn masking_reaches_values_and_keys_before_they_are_escaped() {

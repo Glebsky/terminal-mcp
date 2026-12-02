@@ -72,3 +72,8 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/files-cwd.test.mjs
+      - name: Compare file_search with the TS reference on expressions, encodings, long lines and skipped files
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/files-search.test.mjs

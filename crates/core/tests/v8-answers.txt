@@ -1,0 +1,476 @@
+# What V8 12.4.254.21-node.39 (Node 22.22.2, ICU 78.2, Unicode 17.0) answers. A line is: flags, query, text, and the index of the first match,
+# "-" for no match, or "!" and the reason of a refusal. A unit that is not printable ASCII is written %XXXX.
+# Written by tests/rust/v8-answers.mjs: change the list there and run it again, not this file.
+i	s	S	0
+i	S	s	0
+i	s	%017F	-
+i	%017F	s	-
+i	%017F	S	-
+i	%017F	%017F	0
+i	k	%212A	-
+i	%212A	k	-
+i	%212A	K	-
+i	%212A	%212A	0
+i	[k]	%212A	-
+i	[%212A]	k	-
+i	[%212A]	%212A	0
+i	i	%0131	-
+i	%0131	I	-
+i	%0130	i	-
+i	i	%0130	-
+i	%0131	%0131	0
+i	%00DF	%1E9E	-
+i	%1E9E	%00DF	-
+i	%00DF	SS	-
+i	ss	%00DF	-
+i	%03C3	%03C2	0
+i	%03A3	%03C2	0
+i	%00B5	%03BC	0
+i	%00B5	%039C	0
+i	%01C6	%01C5	0
+i	%01C4	%01C6	0
+i	%1F80	%1F88	-
+i	%1F80	%1F80	0
+i	%0390	%1FD3	-
+i	%1C80	%0432	0
+i	%0432	%1C80	0
+i	%10D0	%1C90	0
+i	%0345	%03B9	0
+i	%1FBE	%03B9	0
+i	%03B9	%0399	0
+i	%2126	%03C9	-
+i	%03C9	%03A9	0
+i	%212B	%00E5	-
+i	%03F4	%03B8	-
+i	%1E9B	%1E61	0
+i	%0149	%0149	0
+i	%FB00	FF	-
+i	%00FF	%0178	0
+i	%044F	%042F	0
+i	[a-z]	%017F	-
+i	[a-z]	%212A	-
+i	[a-z]	Q	0
+i	[A-Z]	q	0
+i	\w	%017F	-
+i	\w	%212A	-
+i	\W	s	-
+i	\W	%017F	0
+i	[\W]	S	-
+i	[\W]	%212A	0
+i	[\W_]	%017F	0
+i	[^\W]	s	0
+i	[^\W]	%017F	-
+i	[^\w]	%212A	0
+i	[^\w]	k	-
+i	[\D]	5	-
+i	[\D]	d	0
+i	[\S]	 	-
+i	[\S]	s	0
+i	[\w]	%017F	-
+i	[\d]	%0661	-
+i	[^\x00-\x7f]	s	-
+i	[^\x00-\x7f]	%017F	0
+i	[\x00-\x7f]	%017F	-
+i	[\x00-\x7f]	%212A	-
+i	[^a-z ]	long %017F s S	5
+i	[%00E0-%00FE]	%00C0	0
+i	[%00C0-%00DE]	%00E0	0
+i	[%00E0-%00FE]	%00F7	0
+i	[%00E0-%00FE]	%00D7	-
+i	[%00C0-%00DE]	%00F7	-
+i	[%00C0-%00DE]	%00D7	0
+i	[\u0100-\uffff]	%00FF	0
+i	[\u0100-\uffff]	%00B5	0
+i	[\u0100-\uffff]	%00E5	-
+i	[^\u0100-\uffff]	%00FF	-
+i	[\u0430-\u044f]	%1C80	0
+i	[\u0410-\u042f]	%1C80	0
+i	[^\u0410-\u042f]	%044F	-
+i	(s)\1	sS	0
+i	(s)\1	s%017F	-
+i	(k)\1	k%212A	-
+i	(%044F)\1	%044F%042F	0
+i	(.)\1	%01C5%01C6	0
+i	(.)\1	%00B5%03BC	0
+i	(.)\1	%1F80%1F88	-
+i	(.)\1	I%0131	-
+i	\u017f	s	-
+i	\x73	S	0
+i	\163	S	0
+i	\a	A	0
+i	\A	a	0
+i	[\a]	A	0
+i	\F	f	0
+i	\N	n	0
+i	\xff	%0178	0
+i	\u00e9	%00C9	0
+i	[\x61-\x7a]	Q	0
+i	(?<=S)x	%017Fx	-
+i	(?<=s)x	Sx	1
+i	(?=S)\w	s	0
+i	(?!S)\w	s	-
+-	s	%017F	-
+-	s	S	-
+-	[a-z]	A	-
+-	\x41	a	-
+-	(a)\1	aA	-
+-	%044F	%042F	-
+-	\W	%017F	0
+-	[^\W]	S	0
+i	\ud83d\ude00	x%D83D%DE00	1
+i	\ud83d	%D83D%DE00	0
+i	\ude00	%D83D%DE00	1
+i	\u{1F600}	u{1F600}	0
+i	\u{1F600}	%D83D%DE00	-
+i	\u{2}	uu	0
+i	\u{2}	u{2}	-
+i	\uD83D\uDE00{2}	%D83D%DE00%DE00	0
+i	%D83D%DE00{2}	%D83D%DE00%D83D%DE00	-
+i	%D83D%DE00{2}	%D83D%DE00%DE00	0
+i	%D83D%DE00	a%D83D%DE00	1
+i	%D83D%DE00+	%D83D%DE00%D83D%DE00	0
+i	[%D83D%DE00]	x%D83D%DE00	1
+i	[^%D83D%DE00]	%D83D%DE00x	2
+i	[%D83D%DE00-%D83D%DE01]	x	!Range out of order in character class
+i	[%D83D%DE00-%E000]	%DE01	0
+i	[%E000-%D83D%DE00]	x	!Range out of order in character class
+i	\x4	x4	0
+i	\x4g	X4G	0
+i	\x	X	0
+i	\xg	xG	0
+i	\u12	u12	0
+i	\u123g	U123G	0
+i	[\u12]	2	0
+i	[\x4]	x	0
+i	\u	U	0
+i	\0	a%0000	1
+i	\00	%0000	0
+i	\012	a%000A	1
+i	\08	%00008	0
+i	\400	 0	0
+i	\377	%00FF	0
+i	\8	8	0
+i	\9	9	0
+i	\18	%00018	0
+i	\1	%0001	0
+i	\7	%0007	0
+i	[\18]	8	0
+i	[\8]	8	0
+i	[\400]	0	0
+i	[\0]	%0000	0
+i	[\012]	%000A	0
+i	[\1]	%0001	0
+i	(a)\1	aa	0
+i	(a)\2	a%0002	0
+i	(a)\10	a%0008	0
+i	(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10	abcdefghijj	0
+i	(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\11	abcdefghij%0009	0
+i	\1(a)	a	0
+i	\2(a)(b)	ab	0
+i	(a\1)	a	0
+i	(a\1)	aa	0
+i	(a\1*)b	ab	0
+i	(a\1{2})b	ab	0
+i	(a\1{2,1})b	ab	!numbers out of order in {} quantifier
+i	((a)\1)b	ab	0
+i	(?<n>a\k<n>)	a	0
+i	(?<n>a\k<n>+)b	ab	0
+i	(a)|\1b	b	0
+i	(?:(a)|b)\1	b	0
+i	(a)\1{2}	aaa	0
+i	(a)\1{2}	aa	-
+i	\cI	%0009	0
+i	\ci	%0009	0
+i	\cA	%0001	0
+i	\cz	%001A	0
+i	[\cI]	%0009	0
+i	[\c1]	%0011	0
+i	[\c_]	%001F	0
+i	[\c]	\	0
+i	[\c]	C	0
+i	[\c*]	*	0
+i	[\cA-\cZ]	%001A	0
+i	\c	\c	0
+i	\c	\C	0
+i	\c1	\c1	0
+i	\c1	%0011	-
+i	\c_	\c_	0
+i	\c*	\	0
+i	\c*	\cc	0
+i	a\c	a\c	0
+i	\/	/	0
+i	\-	-	0
+i	\q	Q	0
+i	\_	_	0
+i	\ 	 	0
+i	\p{L}	P{L}	0
+i	\P{L}	p{l}	0
+i	\f\n\r\t\v	%000C%000A%000D%0009%000B	0
+i	[\f\n\r\t\v]+	a%000C%000A%000D%0009%000Bb	1
+i	\.	a.	1
+i	\$	a$	1
+i	[]	a	-
+i	[^]	a	0
+i	[^]	%000A	0
+i	[]|b	b	0
+i	[^]+	ab	0
+i	[\b]	%0008	0
+i	[\-a]	-	0
+i	[a\-z]	b	-
+i	[a\-z]	-	0
+i	[--a]	.	0
+i	[--a]	b	0
+i	[a-a]	a	0
+i	[a-\d]	-	0
+i	[\d-a]	-	0
+i	[\w-a]	-	0
+i	[\d-\w]	-	0
+i	[a-\d]	b	-
+i	[a-\d]	7	0
+i	[a-]	-	0
+i	[-a]	-	0
+i	[a-b-c]	-	0
+i	[a-b-c]	c	0
+i	[]a]	a]	-
+i	[^]a]	ba]	0
+i	[\]]	]	0
+i	[\\]	\	0
+i	[.]	a	-
+i	[*+?]	+	0
+i	[a|b]	|	0
+i	[(]	(	0
+i	[^\n]	%000A	-
+i	[\s\S]	%000A	0
+i	[\d\D]	x	0
+i	[^\s\S]	x	-
+i	[^\d\D]	x	-
+i	[%0000-%FFFF]	%D83D%DE00	0
+i	[^%0000-%FFFF]	%D83D%DE00	-
+i	[\k]	K	0
+i	(?<a>x)[\k]	xk	!Invalid escape
+i	(?<a>x)[\k<a>]	xk	!Invalid escape
+i	[\k](?<a>x)	kx	!Invalid escape
+i	^a|b$	xb	1
+i	a|	x	0
+i	|a	a	0
+i	()	x	0
+i	(?:)		0
+i	a??	a	0
+i	a+?b	aab	0
+i	x*	a	0
+i	\b		-
+i	\B		0
+i	\b	a	0
+i	$	ab	2
+i	^	ab	0
+i	a$b	a$b	-
+i	a^b	a^b	-
+i	(?=a)*b	b	0
+i	(?=a)+a	a	0
+i	(?=a)+a	b	-
+i	(?!a)*a	a	0
+i	(?=a){3}a	a	0
+i	()*a	a	0
+i	(?:)*a	a	0
+i	()+a	a	0
+i	(){2}a	a	0
+i	()\1a	a	0
+i	(?=(a))*\1b	b	0
+i	(?=(a))+\1	a	0
+i	(?=(a))?\1b	ab	1
+i	(?=(a))\1	a	0
+i	(?!(a))\1b	b	0
+i	(?<=a)b	ab	1
+i	(?<!a)b	ab	-
+i	(?<=\1(a))b	aab	2
+i	(?<=(a)\1)b	aab	2
+i	(?<=(a))\1	aa	1
+i	\k	K	0
+i	\k<a>	K<A>	0
+i	\k<a>(?<a>x)	x	0
+i	(?<a>x)\k<a>	xx	0
+i	\k<a>|(?<a>x)	x	0
+i	(?<a>.)\k<a>	xx	0
+i	(?<$>x)(?<_>y)(?<a1>z)	xyz	0
+i	a{2147483648}	aa	-
+i	a{0}b	b	0
+i	a{0,0}b	ab	1
+i	a{1,99999999999}	a	0
+i	a{99999999999,99999999998}	a	-
+i	a{2,}	aa	0
+i	a{2,3}?	aaa	0
+i	a{01,02}	aa	0
+i	a{1}?	a	0
+i	a*?	a	0
+i	{	{	0
+i	a{	a{	0
+i	{a}	{a}	0
+i	{1	{1	0
+i	{1,	{1,	0
+i	{1,a}	{1,a}	0
+i	x{1,2,3}	x{1,2,3}	0
+i	a{ 1}	a{ 1}	0
+i	a{1 }	a{1 }	0
+i	a{1,2	a{1,2	0
+i	a{,}	a{,}	0
+i	a{,2}	a{,2}	0
+i	a{1,2}{	a{	0
+i	}	}	0
+i	]	]	0
+i	a{2,1	a{2,1	0
+i	.	%2028	-
+i	.	%2029	-
+i	.	%000D	-
+i	.	%000A	-
+i	a.b	a%2028b	-
+i	a\sb	a%2028b	0
+i	\s	%FEFF	0
+i	\s	%180E	-
+i	\s	%200B	-
+i	\s	%3000	0
+i	\s	%0085	-
+i	\S	%00A0	-
+i	\w	_	0
+i	\d	%0661	-
+i	\bx	%00E9x	1
+i	\Bx	%00E9x	-
+i	\Bx	_x	1
+i	\bk	%212Ak	1
+i	(?<a\u0062>x)\k<ab>	xx	0
+i	(?<\u{61}>x)\k<a>	xx	0
+i	(?<a\u>x)	x	!Invalid Unicode escape
+i	(?<a\x>x)	x	!Invalid capture group name
+i	(?<%D835%DC9C>x)	x	0
+i	(?<%D83D%DE00>x)	x	!Invalid capture group name
+i	(?<a>x)\k<a\u0062>	x	!Invalid named capture referenced
+i	(?<\ud835\udc9c>x)\k<%D835%DC9C>	xx	0
+i	(?<\u{1d49c}>x)\k<%D835%DC9C>	xx	0
+i	(?<a\u{110000}>x)	x	!Invalid Unicode escape
+i	(?<a\u{}>x)	x	!Invalid Unicode escape
+i	(?<a\u003e)		0
+i	(?<a\u003ex)	x	0
+i	(?<a\u005cb>x)	x	!Invalid capture group name
+i	(?<a\ud835>x)	x	!Invalid capture group name
+i	(?<\u0041\u{42}C>x)\k<ABC>	xx	0
+i	(?<A>x)\k<a>	xx	!Invalid named capture referenced
+i	(?<a>x)\k<A>	xx	!Invalid named capture referenced
+i	(?<1a>x)	x	!Invalid capture group name
+i	(?<a-b>x)	x	!Invalid capture group name
+i	(?<>x)	x	!Invalid capture group name
+i	(?<a b>x)	x	!Invalid capture group name
+i	(?<a		!Invalid capture group name
+i	(?<		!Invalid capture group name
+i	(?<%0438%043C%044F>x)\k<%0438%043C%044F>	xx	0
+i	(?<e%0301>x)	x	0
+i	(?<%0301e>x)	x	!Invalid capture group name
+i	(?<a%200D>x)	x	0
+i	(?<%200Da>x)	x	!Invalid capture group name
+i	(?<a%200C>x)	x	0
+i	(?<%309B>x)	x	0
+i	(?<a%309B>x)	x	0
+i	(?<%037A>x)	x	0
+i	(?<a%037A>x)	x	0
+i	(?<%2118>x)	x	0
+i	(?<a%00B7>x)	x	0
+i	(?<%00B7a>x)	x	!Invalid capture group name
+i	(?<%0E33>x)	x	0
+i	(?<a%0E33>x)	x	0
+i	(?<%FF9E>x)	x	0
+i	(?<a%FF9E>x)	x	0
+i	(?<%FE70>x)	x	0
+i	(?<a%FE70>x)	x	0
+i	(?<%FDFA>x)	x	0
+i	(?<a%FDFA>x)	x	0
+i	(?<%FC5E>x)	x	0
+i	(?<a%203F>x)	x	0
+i	(?<%00AA>x)	x	0
+i	(?<a%00B2>x)	x	!Invalid capture group name
+i	(?<%2160>x)	x	0
+i	(?<a%0660>x)	x	0
+i	(?<%0660>x)	x	!Invalid capture group name
+i	(?<%1885>x)	x	0
+i	(?<a%1369>x)	x	0
+i	(?<%212E>x)	x	0
+i	(		!Unterminated group
+i	)		!Unmatched ')'
+i	a)*		!Unmatched ')'
+i	((a)		!Unterminated group
+i	(?:		!Unterminated group
+i	(?=		!Unterminated group
+i	(?<=		!Unterminated group
+i	(?<!x		!Unterminated group
+i	(?:x		!Unterminated group
+i	a(?=b		!Unterminated group
+i	a)b(		!Unmatched ')'
+i	[a		!Unterminated character class
+i	[a-		!Unterminated character class
+i	[b-a		!Range out of order in character class
+i	[\]		!Unterminated character class
+i	[\		!\ at end of pattern
+i	\		!\ at end of pattern
+i	a\		!\ at end of pattern
+i	*		!Nothing to repeat
+i	a**		!Nothing to repeat
+i	a|*		!Nothing to repeat
+i	(*)		!Nothing to repeat
+i	^*		!Nothing to repeat
+i	$+		!Nothing to repeat
+i	\b+		!Nothing to repeat
+i	\B?		!Nothing to repeat
+i	\b{2}		!Nothing to repeat
+i	^{2}		!Nothing to repeat
+i	{1}		!Nothing to repeat
+i	{2,1}		!Nothing to repeat
+i	a{1}{2}		!Nothing to repeat
+i	a{2}+		!Nothing to repeat
+i	a*+		!Nothing to repeat
+i	a{1}??		!Nothing to repeat
+i	a*??		!Nothing to repeat
+i	a{2,1}		!numbers out of order in {} quantifier
+i	a{2,1}?		!numbers out of order in {} quantifier
+i	a{99999999999,1}		!numbers out of order in {} quantifier
+i	(?<=a){2,1}		!numbers out of order in {} quantifier
+i	(?=a){2,1}		!numbers out of order in {} quantifier
+i	[z-a]		!Range out of order in character class
+i	[\x7a-\x61]		!Range out of order in character class
+i	[\u0062-\x61]		!Range out of order in character class
+i	[\cB-\cA]		!Range out of order in character class
+i	[\101-\100]		!Range out of order in character class
+i	(?		!Invalid group
+i	(?a)		!Invalid group
+i	(?*)		!Invalid group
+i	(?+)		!Invalid group
+i	(?<=a)*		!Invalid quantifier
+i	(?<!a)+		!Invalid quantifier
+i	(?<=a)?		!Invalid quantifier
+i	(?<=a){2}		!Invalid quantifier
+i	(?<=a)*?		!Invalid quantifier
+i	(?<=a)+?		!Invalid quantifier
+i	(?<a>x)(?<a>y)	xy	!Duplicate capture group name
+i	(?<a>x)(?<a>y		!Unterminated group
+i	(?<a>x)(?<a>*)		!Nothing to repeat
+i	(?<a>x)(?<a>y)[		!Duplicate capture group name
+i	(?<a>x)(?<a>[)		!Unterminated character class
+i	(?<a>(?<a>x))		!Duplicate capture group name
+i	*(?<a>x)(?<a>y)		!Nothing to repeat
+i	(?<a>x)(?<a>y)*		!Duplicate capture group name
+i	(?<a>x)\k		!Invalid named reference
+i	(?<a>x)\k<		!Invalid capture group name
+i	(?<a>x)\k<a		!Invalid capture group name
+i	(?<a>x)\k<1>		!Invalid capture group name
+i	(?<a>x)\k<b>		!Invalid named capture referenced
+i	\k<b>(?<a>x)		!Invalid named capture referenced
+i	\k<b>(?<a>x		!Unterminated group
+i	(?<a>x)\k<b>(		!Unterminated group
+i	(?<a>x)\k<b>)		!Unmatched ')'
+i	(?<a>x)\k<a>)		!Unmatched ')'
+i	x(?<a>y)\ka		!Invalid named reference
+i	(?<a>x)\k<b>|[z-a]		!Range out of order in character class
+i	(?<a>x)(?<b>y)\k<c>		!Invalid named capture referenced
+i	*\k<		!Nothing to repeat
+i	(?<a>x)\k<b>*		!Invalid named capture referenced
+i	(?<a>x)\k{2,1}		!Invalid named reference
+i	(?i:a)	A	!Invalid group
+i	(?-i:a)	a	!Invalid group
+i	(?i)a	a	!Invalid group
+i	(?<a>x)|(?<a>y)	y	!Duplicate capture group name

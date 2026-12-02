@@ -3,7 +3,9 @@
 
 pub mod json;
 pub mod paths;
+mod pattern;
 pub mod protect;
+pub mod search;
 pub mod swarm;
 pub mod text;
 
@@ -11,10 +13,18 @@ pub const SERVER_NAME: &str = "notion-terminal-files";
 pub const GET_CWD: &str = "workspace_get_cwd";
 pub const SET_CWD: &str = "workspace_set_cwd";
 pub const FILE_READ: &str = "file_read";
+pub const FILE_SEARCH: &str = "file_search";
 pub const FILE_LIST: &str = "file_list";
 pub const FILE_STAT: &str = "file_stat";
 /// Tools that have a Rust handler, in the order the TS server registers them. Nothing else is advertised.
-pub const NATIVE_TOOLS: [&str; 5] = [FILE_READ, FILE_LIST, FILE_STAT, GET_CWD, SET_CWD];
+pub const NATIVE_TOOLS: [&str; 6] = [
+    FILE_READ,
+    FILE_SEARCH,
+    FILE_LIST,
+    FILE_STAT,
+    GET_CWD,
+    SET_CWD,
+];
 pub const REDACTED: &str = "[REDACTED]";
 
 pub struct Workspace {

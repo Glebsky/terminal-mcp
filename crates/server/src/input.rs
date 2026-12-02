@@ -53,6 +53,18 @@ impl<'a> Input<'a> {
         }
         ""
     }
+    /// `z.string().optional()`
+    pub fn maybe(&mut self, name: &str) -> Option<&'a str> {
+        match self.value(name) {
+            None => None,
+            Some(Value::String(text)) => Some(text.as_str()),
+            other => {
+                let text = format!("Invalid input: expected string, received {}", kind(other));
+                self.issue(name, text);
+                None
+            }
+        }
+    }
     /// `z.boolean().default(false)`
     pub fn flag(&mut self, name: &str) -> bool {
         match self.value(name) {
@@ -167,6 +179,19 @@ mod tests {
         assert_eq!(
             all,
             "Too small: expected string to have >=1 characters at path\nInvalid input: expected boolean, received number at recursive\nInvalid input: expected number, received string at max_entries\nInvalid input: expected int, received number at offset"
+        );
+    }
+    #[test]
+    fn an_optional_string_may_be_absent_or_empty_and_nothing_else() {
+        let wrong = said(json!({"pattern": "", "query": 5, "third": null}), |input| {
+            assert_eq!(input.maybe("pattern"), Some(""));
+            assert_eq!(input.maybe("absent"), None);
+            assert_eq!(input.maybe("query"), None);
+            assert_eq!(input.maybe("third"), None);
+        });
+        assert_eq!(
+            wrong,
+            "Invalid input: expected string, received number at query\nInvalid input: expected string, received null at third"
         );
     }
     #[test]
