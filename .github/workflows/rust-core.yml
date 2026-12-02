@@ -77,3 +77,8 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/files-search.test.mjs
+      - name: Ask every read-only file tool about a folder that keeps being swapped for one outside FILES_ROOT
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/files-race.test.mjs

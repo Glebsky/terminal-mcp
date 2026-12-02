@@ -470,12 +470,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcp-terminal-handles"
+version = "2.0.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "mcp-terminal-server"
 version = "2.0.0"
 dependencies = [
  "axum",
  "http-body",
  "mcp-terminal-core",
+ "mcp-terminal-handles",
  "rmcp",
  "serde_json",
  "subtle",

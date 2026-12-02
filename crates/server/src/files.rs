@@ -1,6 +1,11 @@
 //! The read-only file tools on the real disk: where a path leads, whether it may be read, and the
 //! answers of `file_stat`, `file_list`, `file_read` and `file_search` with the fields and wording of
 //! the TS reference.
+//!
+//! A path is judged twice. First by its name, as the reference judges it (`locate`): nothing outside
+//! FILES_ROOT is opened. Then, once it is open, by where the open handle is (`Held`): a name can be
+//! made to lead elsewhere between the two, a handle cannot, and after the second judgment only the
+//! handle is read. This is stricter than the reference, which works by name throughout.
 use mcp_terminal_core::{
     FILE_READ, FILE_SEARCH, SET_CWD, Workspace,
     json::Json,
@@ -9,6 +14,7 @@ use mcp_terminal_core::{
     search::{self, Glob, Legacy, Query},
     text,
 };
+use mcp_terminal_handles as handles;
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -118,6 +124,53 @@ impl Files {
         let real = real.map(|real| paths::policy_key(real, &self.home));
         self.protected.blocked(&named, real.as_deref())
     }
+    /// The refusal for a path that is, or leads, outside FILES_ROOT.
+    fn outside(&self, input: &str) -> String {
+        let root = self.workspace.root();
+        format!(
+            "Access denied: path \"{input}\" is outside sandbox directory ({root}). Set FULL_ACCESS=true to permit arbitrary paths."
+        )
+    }
+    /// The refusal, recorded for the owner, for a tool that wants the content of server configuration.
+    fn denied(&self, tool: &str, target: &str) -> String {
+        let details = [("tool", Noted::Text(tool)), ("path", Noted::Text(target))];
+        self.audit("protected_denied", &details);
+        format!("Access denied: \"{target}\" is protected server configuration")
+    }
+    /// Whether what is open is physically inside FILES_ROOT. Nothing else is read, listed or described.
+    fn inside(&self, held: &Held) -> bool {
+        let real = held.real.as_deref();
+        real.is_some_and(|real| paths::is_inside(&self.real_root, real, &self.home))
+    }
+    /// The last word on `target`, which `locate` let through by its name for `input`: now it is open,
+    /// and it is judged by where the open handle is. `reader` is as for `locate`.
+    fn admit(
+        &self,
+        held: &Held,
+        input: &str,
+        target: &str,
+        reader: Option<&str>,
+    ) -> Result<(), String> {
+        if !self.inside(held) {
+            return Err(self.outside(input));
+        }
+        match reader {
+            Some(tool) if self.blocked(target, held.real.as_deref()) => {
+                Err(self.denied(tool, target))
+            }
+            _ => Ok(()),
+        }
+    }
+    /// One directory of a listing: open, judged by where the handle is, and read through the handle.
+    fn level(&self, input: &str, dir: &str) -> Result<(Held, Vec<Found>), String> {
+        let scandir = |error: io::Error| failure(&error, "scandir", Some(dir));
+        let held = enter(dir, true).map_err(scandir)?;
+        if !self.inside(&held) {
+            return Err(self.outside(input));
+        }
+        let found = scan(&held.file).map_err(scandir)?;
+        Ok((held, found))
+    }
     /// The path a caller means (`resolveTarget` of the reference) and where it physically is. Refused
     /// when either lies outside FILES_ROOT. `reader` names a tool that wants the content: that is also
     /// refused, and recorded, for server configuration. `cwd` is the working directory of the caller.
@@ -128,11 +181,7 @@ impl Files {
         reader: Option<&str>,
     ) -> Result<(String, String), String> {
         let root = self.workspace.root();
-        let outside = || {
-            format!(
-                "Access denied: path \"{input}\" is outside sandbox directory ({root}). Set FULL_ACCESS=true to permit arbitrary paths."
-            )
-        };
+        let outside = || self.outside(input);
         let named = input.trim_matches(text::js_space);
         // "/C:/dir" is how some clients spell "C:/dir".
         let mut lead = named.chars();
@@ -166,11 +215,7 @@ impl Files {
         if let Some(tool) = reader
             && self.blocked(&target, Some(&real))
         {
-            let details = [("tool", Noted::Text(tool)), ("path", Noted::Text(&target))];
-            self.audit("protected_denied", &details);
-            return Err(format!(
-                "Access denied: \"{target}\" is protected server configuration"
-            ));
+            return Err(self.denied(tool, &target));
         }
         Ok((target, real))
     }
@@ -221,26 +266,44 @@ impl Files {
 
     /// `file_stat`: metadata only, so server configuration is described too, marked as protected.
     pub fn stat(&self, input: &str, cwd: &str) -> Result<Json, String> {
-        let (target, real) = self.locate(input, cwd, None)?;
-        let own = fs::symlink_metadata(verbatim(&target))
-            .map_err(|error| failure(&error, "lstat", Some(&target)))?;
-        let mut fields = vec![("path", Json::Str(target.clone()))];
-        if self.blocked(&target, Some(&real)) {
+        let (target, _) = self.locate(input, cwd, None)?;
+        self.stat_at(input, &target)
+    }
+    /// What `stat` answers about `target`, the path `locate` let through for `input`.
+    fn stat_at(&self, input: &str, target: &str) -> Result<Json, String> {
+        let lstat = |error: io::Error| failure(&error, "lstat", Some(target));
+        // The path itself, a link not followed: open, judged by where the handle is, described from it.
+        let itself = hold(target, Want::Facts, false).map_err(lstat)?;
+        self.admit(&itself, input, target, None)?;
+        let own = itself.file.metadata().map_err(lstat)?;
+        let kind = |meta: &Metadata| if meta.is_dir() { "directory" } else { "file" };
+        // A link is described by what it leads to, as `stat` after `lstat` does in the reference. What
+        // it leads to is opened and judged in the same way.
+        let to = if own.file_type().is_symlink() {
+            let to = hold(target, Want::Facts, true).ok();
+            if let Some(to) = &to {
+                self.admit(to, input, target, None)?;
+            }
+            Some(to)
+        } else {
+            None
+        };
+        let real = match &to {
+            Some(Some(to)) => to.real.as_deref(),
+            _ => itself.real.as_deref(),
+        };
+        let mut fields = vec![("path", Json::Str(target.to_owned()))];
+        if self.blocked(target, real) {
             fields.push(("protected", Json::Bool(true)));
         }
-        let kind = |meta: &Metadata| if meta.is_dir() { "directory" } else { "file" };
-        // A link is described by what it leads to, as `stat` after `lstat` does in the reference.
-        let led = own
-            .file_type()
-            .is_symlink()
-            .then(|| fs::metadata(verbatim(&target)).ok());
+        let led = to.map(|to| to.and_then(|to| to.file.metadata().ok()));
         match &led {
             None => fields.push(("type", Json::Str(kind(&own).to_owned()))),
             Some(to) => {
                 fields.push(("type", Json::Str("symlink".to_owned())));
                 let target_type = to.as_ref().map_or("missing", kind);
                 fields.push(("target_type", Json::Str(target_type.to_owned())));
-                if let Some(name) = fs::read_link(verbatim(&target)).ok().and_then(plain) {
+                if let Some(name) = handles::link_target(&itself.file).ok().and_then(plain) {
                     fields.push(("link_target", Json::Str(name)));
                 }
             }
@@ -271,7 +334,15 @@ impl Files {
     /// in, so server configuration is refused, and recorded, as for a read.
     pub fn set_cwd(&self, input: &str, cwd: &str) -> Result<String, String> {
         let (target, _) = self.locate(input, cwd, Some(SET_CWD))?;
-        match fs::metadata(verbatim(&target)) {
+        self.set_cwd_at(input, target)
+    }
+    /// What `set_cwd` answers about `target`, the path `locate` let through for `input`.
+    fn set_cwd_at(&self, input: &str, target: String) -> Result<String, String> {
+        let Ok(held) = hold(&target, Want::Facts, true) else {
+            return Err(format!("Directory not found: {target}"));
+        };
+        self.admit(&held, input, &target, Some(SET_CWD))?;
+        match held.file.metadata() {
             Err(_) => Err(format!("Directory not found: {target}")),
             Ok(found) if !found.is_dir() => Err(format!("Not a directory: {target}")),
             Ok(_) => Ok(target),
@@ -287,13 +358,27 @@ impl Files {
         max: u64,
         offset: u64,
     ) -> Result<Json, String> {
-        let (root, real) = self.locate(input, cwd, None)?;
+        let (root, _) = self.locate(input, cwd, None)?;
+        self.list_at(input, root, recursive, max, offset)
+    }
+    /// What `list` answers about `root`, the path `locate` let through for `input`.
+    fn list_at(
+        &self,
+        input: &str,
+        root: String,
+        recursive: bool,
+        max: u64,
+        offset: u64,
+    ) -> Result<Json, String> {
         let mut entries: Vec<Json> = Vec::new();
         let (mut truncated, mut seen) = (false, 0u64);
         // Depth first in directory order, like the recursion of the reference. A directory is read in
-        // full when it is entered, so one that cannot be read fails the call at the same point.
-        let mut levels = vec![(root.clone(), listed(&root)?.into_iter())];
-        while let Some((dir, rest)) = levels.last_mut() {
+        // full when it is entered, so one that cannot be read fails the call at the same point. It is
+        // read through its handle, which stays open while its entries are looked at.
+        let (top, found) = self.level(input, &root)?;
+        let protected = self.blocked(&root, top.real.as_deref());
+        let mut levels = vec![(root.clone(), top, found.into_iter())];
+        while let Some((dir, held, rest)) = levels.last_mut() {
             let Some(found) = rest.next() else {
                 levels.pop();
                 continue;
@@ -317,12 +402,15 @@ impl Files {
                     ("path", Json::Str(path.clone())),
                     ("type", Json::Str(kind.to_owned())),
                 ];
+                // What the entry is and where it leads is asked of a handle of its own.
+                let (opened, real) = leads(held, &found.name, &path);
                 if kind == "file"
-                    && let Ok(meta) = fs::metadata(verbatim(&path))
+                    && let Some(opened) = opened.filter(|opened| self.inside(opened))
+                    && let Ok(meta) = opened.file.metadata()
                 {
                     item.push(("size", Json::Num(meta.len())));
                 }
-                if self.blocked(&path, real_target(&path, &self.home).as_deref()) {
+                if self.blocked(&path, real.as_deref()) {
                     item.push(("protected", Json::Bool(true)));
                 }
                 entries.push(Json::Map(item));
@@ -330,12 +418,12 @@ impl Files {
             seen += 1;
             // A link to a directory is reported, never followed.
             if recursive && kind == "directory" && !SKIPPED.contains(&found.name.as_str()) {
-                let inner = listed(&path)?;
-                levels.push((path, inner.into_iter()));
+                let (held, inner) = self.level(input, &path)?;
+                levels.push((path, held, inner.into_iter()));
             }
         }
         let mut fields = vec![("root", Json::Str(root.clone()))];
-        if self.blocked(&root, Some(&real)) {
+        if protected {
             fields.push(("protected", Json::Bool(true)));
         }
         let count = entries.len() as u64;
@@ -357,7 +445,22 @@ impl Files {
         length: Option<u64>,
     ) -> Result<Json, String> {
         let (target, _) = self.locate(input, cwd, Some(FILE_READ))?;
-        let mut file = open(&target).map_err(|error| failure(&error, "open", Some(&target)))?;
+        self.read_at(input, &target, base64, offset, length)
+    }
+    /// What `read` answers about `target`, the path `locate` let through for `input`.
+    fn read_at(
+        &self,
+        input: &str,
+        target: &str,
+        base64: bool,
+        offset: u64,
+        length: Option<u64>,
+    ) -> Result<Json, String> {
+        let held = hold(target, Want::Bytes, true)
+            .map_err(|error| failure(&error, "open", Some(target)))?;
+        // Open, it is judged once more, by where the handle is. From here on only the handle is read.
+        self.admit(&held, input, target, Some(FILE_READ))?;
+        let mut file = held.file;
         let meta = file
             .metadata()
             .map_err(|error| failure(&error, "fstat", None))?;
@@ -407,6 +510,20 @@ impl Files {
         most: u64,
     ) -> Result<Json, String> {
         let (root, real) = self.locate(input, cwd, None)?;
+        self.search_at(input, root, &real, pattern, query, exact, most)
+    }
+    /// What `search` answers about `root`, the path `locate` let through for `input` and found at `real`.
+    #[allow(clippy::too_many_arguments)]
+    fn search_at(
+        &self,
+        input: &str,
+        root: String,
+        real: &str,
+        pattern: Option<&str>,
+        query: Option<&str>,
+        exact: bool,
+        most: u64,
+    ) -> Result<Json, String> {
         // An empty pattern or query is none, as in the reference.
         let pattern = pattern.filter(|pattern| !pattern.is_empty());
         let query = query.filter(|query| !query.is_empty());
@@ -420,8 +537,18 @@ impl Files {
             skipped: Vec::new(),
             skipped_total: 0,
         };
-        if !hunt.private(&root, Some(real.as_str())) {
-            hunt.visit(&root);
+        if !hunt.private(&root, Some(real)) {
+            // The folder that was asked for: a link on the way to it was followed by `locate` and is
+            // followed here. Open, it is judged by where the handle is: elsewhere, the call is refused.
+            match enter(&root, true) {
+                Ok(top) if !self.inside(&top) => return Err(self.outside(input)),
+                Ok(top) => {
+                    if !hunt.private(&root, top.real.as_deref()) {
+                        hunt.walk(&root, &top);
+                    }
+                }
+                Err(error) => hunt.unreadable(&root, &error),
+            }
         }
         let Hunt {
             results,
@@ -496,18 +623,62 @@ impl Hunt<'_> {
         self.files.audit("protected_denied", &details);
         true
     }
+    /// A directory below the one that was asked for. What was listed as a directory is opened itself: a
+    /// link in its place is passed over as a link is, and a directory that is not where the walk expects
+    /// it is reported as not found.
     fn visit(&mut self, dir: &str) {
         if self.full() {
             self.truncated = true;
             return;
         }
-        let entries = match scan(dir) {
+        let held = match enter(dir, false) {
+            Ok(held) => held,
+            Err(error) => return self.unreadable(dir, &error),
+        };
+        if link(&held) {
+            return;
+        }
+        if !self.files.inside(&held) {
+            return self.skip(dir, "unreadable directory (ENOENT)".to_owned());
+        }
+        if !self.private(dir, held.real.as_deref()) {
+            self.walk(dir, &held);
+        }
+    }
+    fn unreadable(&mut self, dir: &str, error: &io::Error) {
+        let code = errno(error, "scandir").0;
+        self.skip(dir, format!("unreadable directory ({code})"));
+    }
+    /// A file of the walk, opened itself for `want` and judged by where the handle is. `None`: it is not
+    /// read, which is recorded when it is something to report.
+    fn opened(&mut self, path: &str, want: Want) -> io::Result<Option<Held>> {
+        let held = hold(path, want, false)?;
+        // A link in its place is passed over as a link is.
+        if link(&held) {
+            return Ok(None);
+        }
+        if !self.files.inside(&held) {
+            self.skip(path, "unreadable (ENOENT)".to_owned());
+            return Ok(None);
+        }
+        if self.private(path, held.real.as_deref()) {
+            return Ok(None);
+        }
+        let (size, most) = (held.file.metadata()?.len(), self.files.max_bytes);
+        if size > most {
+            self.skip(
+                path,
+                format!("larger than MAX_FILE_BYTES ({size} > {most} bytes)"),
+            );
+            return Ok(None);
+        }
+        Ok(Some(held))
+    }
+    /// The entries of the open directory `held`, which is named `dir`, one after another.
+    fn walk(&mut self, dir: &str, held: &Held) {
+        let entries = match scan(&held.file) {
             Ok(entries) => entries,
-            Err(error) => {
-                let code = errno(&error, "scandir").0;
-                self.skip(dir, format!("unreadable directory ({code})"));
-                return;
-            }
+            Err(error) => return self.unreadable(dir, &error),
         };
         for entry in entries {
             if self.full() {
@@ -515,7 +686,7 @@ impl Hunt<'_> {
                 return;
             }
             let path = paths::join(dir, &entry.name);
-            let real = real_target(&path, &self.files.home);
+            let (_, real) = leads(held, &entry.name, &path);
             // A link is neither walked into nor read, wherever it leads.
             if self.private(&path, real.as_deref()) || entry.link {
                 continue;
@@ -541,15 +712,16 @@ impl Hunt<'_> {
     }
     /// The matching lines of one file. An error is a file that could not be read.
     fn read(&mut self, path: &str) -> io::Result<()> {
-        let (size, most) = (fs::metadata(verbatim(path))?.len(), self.files.max_bytes);
-        if size > most {
-            self.skip(
-                path,
-                format!("larger than MAX_FILE_BYTES ({size} > {most} bytes)"),
-            );
+        // As in the reference, the size is asked before the file is opened for its bytes: a file that
+        // is too large is reported as that, also when it may not be read.
+        if self.opened(path, Want::Facts)?.is_none() {
             return Ok(());
         }
-        let raw = fs::read(verbatim(path))?;
+        let Some(held) = self.opened(path, Want::Bytes)? else {
+            return Ok(());
+        };
+        let mut raw = Vec::new();
+        (&held.file).read_to_end(&mut raw)?;
         // Binary data is passed over in silence, as in the reference.
         let (Some(query), Some((text, encoding))) = (&self.query, search::decode(&raw, legacy()))
         else {
@@ -637,16 +809,94 @@ fn stamp(time: io::Result<SystemTime>) -> String {
     }
 }
 
-/// Open for reading as Node does: a directory opens too, and is refused by name afterwards.
-fn open(path: &str) -> io::Result<File> {
+/// What a path is opened for.
+#[derive(Clone, Copy)]
+enum Want {
+    /// What it is. Nothing of its content is read through such a handle.
+    Facts,
+    /// The entries of a directory.
+    Entries,
+    /// The bytes of a file, as Node opens for reading: a directory opens too, and is refused afterwards.
+    Bytes,
+}
+
+/// Something that is open, and where it physically is: asked of the open handle and not of the name,
+/// which may lead elsewhere a moment later. What is read after the place was judged is read from this
+/// handle, so nothing can be put in its place in between. `None`: Windows does not say where it is,
+/// and it counts as being outside.
+struct Held {
+    file: File,
+    real: Option<String>,
+}
+
+/// Opens `path`. A link at its end is opened itself unless `follow`.
+fn hold(path: &str, want: Want, follow: bool) -> io::Result<Held> {
     let mut options = OpenOptions::new();
-    options.read(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0200_0000); // FILE_FLAG_BACKUP_SEMANTICS
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000; // A directory opens, too.
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const LIST_DIRECTORY: u32 = 0x0001;
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        match want {
+            Want::Facts => options.access_mode(0),
+            Want::Entries => options.access_mode(LIST_DIRECTORY | SYNCHRONIZE),
+            Want::Bytes => options.read(true),
+        };
+        let link = if follow { 0 } else { OPEN_REPARSE_POINT };
+        options.custom_flags(BACKUP_SEMANTICS | link);
     }
-    options.open(verbatim(path))
+    #[cfg(not(windows))]
+    {
+        let _ = (want, follow);
+        options.read(true);
+    }
+    let file = options.open(verbatim(path))?;
+    let real = handles::location(&file).ok().and_then(plain);
+    Ok(Held { file, real })
+}
+
+/// A directory opened for its entries. Something else under the name answers what `scandir` of the
+/// reference answers for it, also when it may not be read.
+fn enter(dir: &str, follow: bool) -> io::Result<Held> {
+    let is_dir = |held: &Held| {
+        let facts = held.file.metadata();
+        facts.is_ok_and(|meta| attributes(&meta) & DIRECTORY != 0)
+    };
+    match hold(dir, Want::Entries, follow) {
+        Err(error) if error.raw_os_error() == Some(5) => match hold(dir, Want::Facts, follow) {
+            Ok(held) if !is_dir(&held) => Err(io::Error::from_raw_os_error(267)),
+            _ => Err(error),
+        },
+        other => other,
+    }
+}
+
+/// Whether what is open is a link. What cannot be asked counts as one: it is not read.
+fn link(held: &Held) -> bool {
+    let facts = held.file.metadata();
+    !facts.is_ok_and(|meta| attributes(&meta) & REPARSE_POINT == 0)
+}
+
+/// Where `path`, the entry `name` of the open directory `dir`, leads: `realTarget` of the reference,
+/// asked of a handle of the entry. The handle is handed back for what else is asked about the entry.
+fn leads(dir: &Held, name: &str, path: &str) -> (Option<Held>, Option<String>) {
+    match hold(path, Want::Facts, true) {
+        Ok(opened) => {
+            let real = opened.real.clone();
+            (Some(opened), real)
+        }
+        // Nothing is there any more: it would be where its directory is. A link that leads nowhere is
+        // there, and where it leads is not known.
+        Err(error) if absent(&error) => match hold(path, Want::Facts, false) {
+            Err(error) if absent(&error) => {
+                (None, dir.real.as_deref().map(|dir| paths::join(dir, name)))
+            }
+            _ => (None, None),
+        },
+        Err(_) => (None, None),
+    }
 }
 
 struct Found {
@@ -656,24 +906,14 @@ struct Found {
     dir: bool,
 }
 
-/// One directory in the order Windows returns it.
-fn scan(dir: &str) -> io::Result<Vec<Found>> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(verbatim(dir))? {
-        let entry = entry?;
-        let attributes = attributes(&entry.metadata()?);
-        found.push(Found {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            link: attributes & REPARSE_POINT != 0,
-            dir: attributes & DIRECTORY != 0,
-        });
-    }
-    Ok(found)
-}
-
-/// The same for `file_list`, where a directory that cannot be read fails the call.
-fn listed(dir: &str) -> Result<Vec<Found>, String> {
-    scan(dir).map_err(|error| failure(&error, "scandir", Some(dir)))
+/// One open directory in the order Windows returns it.
+fn scan(dir: &File) -> io::Result<Vec<Found>> {
+    let found = handles::entries(dir)?.into_iter().map(|entry| Found {
+        name: entry.name.to_string_lossy().into_owned(),
+        link: entry.attributes & REPARSE_POINT != 0,
+        dir: entry.attributes & DIRECTORY != 0,
+    });
+    Ok(found.collect())
 }
 
 #[cfg(windows)]
@@ -796,6 +1036,204 @@ fn plain(path: PathBuf) -> Option<String> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(windows)]
+    const INSIDE: &str = "inside words\n";
+    #[cfg(windows)]
+    const SENTINEL: &str = "OUTSIDE-SENTINEL words";
+    /// The size of every file outside: no file inside has it.
+    #[cfg(windows)]
+    const OTHER: usize = 4321;
+
+    /// A root with a folder that is swapped for a junction to a folder outside of the root: what somebody
+    /// who can change the tree is able to do between the moment a path is judged and the moment it is used.
+    #[cfg(windows)]
+    struct Swapped {
+        base: String,
+        root: String,
+        files: Files,
+    }
+    #[cfg(windows)]
+    impl Swapped {
+        fn new(name: &str) -> Self {
+            let base = std::env::temp_dir().join(format!("mcp-swap-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            for dir in ["root/flip/deep", "outside/deep", "home"] {
+                fs::create_dir_all(base.join(dir)).unwrap();
+            }
+            let base = plain(fs::canonicalize(&base).unwrap()).unwrap();
+            let root = paths::join(&base, "root");
+            let home = paths::join(&base, "home");
+            let files = Files::new(Workspace::new(&root, "", &[]), home, "", "", "", 1 << 20);
+            let made = Self { base, root, files };
+            let other = format!("{SENTINEL}{}", " ".repeat(OTHER - SENTINEL.len()));
+            for (file, words) in [
+                ("root/flip/inside.txt", INSIDE),
+                ("root/flip/deep/inside.txt", INSIDE),
+                ("outside/inside.txt", other.as_str()),
+                ("outside/deep/inside.txt", other.as_str()),
+                ("outside/only-outside.txt", other.as_str()),
+            ] {
+                fs::write(made.at(file), words).unwrap();
+            }
+            made
+        }
+        fn at(&self, rest: &str) -> String {
+            paths::join(&self.base, &rest.replace('/', "\\"))
+        }
+        /// The folder `root\flip` goes aside and its name becomes a junction to `outside`.
+        fn swap(&self) {
+            fs::rename(self.at("root/flip"), self.at("root/kept")).unwrap();
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .args([self.at("root/flip"), self.at("outside")])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "mklink: {made:?}");
+            // The stand is real: by name, what is read now are the words outside.
+            let by_name = fs::read_to_string(self.at("root/flip/inside.txt")).unwrap();
+            assert!(by_name.starts_with(SENTINEL));
+        }
+        /// An answer as text, after a look that nothing in it comes from outside the root.
+        fn told(&self, said: Result<Json, String>) -> Result<String, String> {
+            let said = said.map(|json| json.pretty(&|text| text.to_owned()));
+            let text = match &said {
+                Ok(text) | Err(text) => text,
+            };
+            let outside = self.at("outside");
+            let escaped = outside.replace('\\', "\\\\");
+            for mark in [
+                SENTINEL,
+                "only-outside",
+                "\"size\": 4321",
+                "(4321 >",
+                outside.as_str(),
+                escaped.as_str(),
+            ] {
+                assert!(!text.contains(mark), "{mark} is in the answer: {text}");
+            }
+            said
+        }
+        fn hunt(&self, query: Option<&str>) -> Hunt<'_> {
+            Hunt {
+                files: &self.files,
+                query: query.map(|query| Query::new(query, false).unwrap()),
+                glob: None,
+                most: 100,
+                results: Vec::new(),
+                truncated: false,
+                skipped: Vec::new(),
+                skipped_total: 0,
+            }
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for Swapped {
+        fn drop(&mut self) {
+            // The junction is removed by itself, never through it: what is outside stays.
+            let _ = fs::remove_dir(self.at("root/flip"));
+            let kept = fs::read_to_string(self.at("outside/only-outside.txt"))
+                .is_ok_and(|text| text.starts_with(SENTINEL));
+            let _ = fs::remove_dir_all(&self.base);
+            if !std::thread::panicking() {
+                assert!(kept, "the folder outside lost its content");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_swapped_after_it_was_judged_is_not_read() {
+        let s = Swapped::new("read");
+        let asked = "flip/inside.txt";
+        let (target, _) = s.files.locate(asked, &s.root, Some(FILE_READ)).unwrap();
+        let read = |base64| s.told(s.files.read_at(asked, &target, base64, 0, None));
+        assert!(read(false).unwrap().contains("inside words"));
+        s.swap();
+        assert_eq!(read(false), Err(s.files.outside(asked)));
+        assert_eq!(read(true), Err(s.files.outside(asked)));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_path_swapped_after_it_was_judged_is_not_described() {
+        let s = Swapped::new("stat");
+        let asked = ["flip/inside.txt", "flip/deep", "flip"];
+        let judged = asked.map(|asked| s.files.locate(asked, &s.root, None).unwrap().0);
+        let stat = |i: usize| s.told(s.files.stat_at(asked[i], &judged[i]));
+        assert!(stat(0).unwrap().contains("\"size\": 13"));
+        assert!(stat(1).unwrap().contains("\"type\": \"directory\""));
+        assert!(stat(2).unwrap().contains("\"type\": \"directory\""));
+        s.swap();
+        // The last one is a link inside the root now: what it leads to is outside and is not described.
+        for i in 0..asked.len() {
+            assert_eq!(stat(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_swapped_after_it_was_judged_is_not_listed() {
+        let s = Swapped::new("list");
+        let asked = ["flip", "flip/deep"];
+        let judged = asked.map(|asked| s.files.locate(asked, &s.root, None).unwrap().0);
+        let list = |i: usize| s.told(s.files.list_at(asked[i], judged[i].clone(), true, 100, 0));
+        let before = list(0).unwrap();
+        assert!(
+            before.contains("inside.txt") && before.contains("\"size\": 13"),
+            "{before}"
+        );
+        assert!(list(1).unwrap().contains("inside.txt"));
+        s.swap();
+        for i in 0..asked.len() {
+            assert_eq!(list(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_swapped_after_it_was_judged_is_not_a_working_folder() {
+        let s = Swapped::new("cwd");
+        let asked = ["flip", "flip/deep"];
+        let judged = asked.map(|asked| s.files.locate(asked, &s.root, Some(SET_CWD)).unwrap().0);
+        let set = |i: usize| s.files.set_cwd_at(asked[i], judged[i].clone());
+        assert_eq!(set(0), Ok(judged[0].clone()));
+        assert_eq!(set(1), Ok(judged[1].clone()));
+        s.swap();
+        for i in 0..asked.len() {
+            assert_eq!(set(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_swapped_during_a_search_is_passed_over() {
+        let s = Swapped::new("search");
+        let (root, real) = s.files.locate("flip", &s.root, None).unwrap();
+        let search = |query: Option<&str>| {
+            s.told(
+                s.files
+                    .search_at("flip", root.clone(), &real, None, query, false, 100),
+            )
+        };
+        let before = search(Some("words")).unwrap();
+        assert_eq!(before.matches("inside words").count(), 2, "{before}");
+        assert_eq!(search(None).unwrap().matches("inside.txt").count(), 2);
+        s.swap();
+        // The folder that was asked for is elsewhere now: the call is refused.
+        assert_eq!(search(Some("words")), Err(s.files.outside("flip")));
+        assert_eq!(search(None), Err(s.files.outside("flip")));
+        // Deeper, in a walk that has begun: a folder that is a link now is passed over as a link is. A
+        // folder or a file below it is not where the walk expects it, and is reported as not found.
+        for query in [Some("words"), None] {
+            let mut hunt = s.hunt(query);
+            hunt.visit(&root);
+            assert_eq!((hunt.results.len(), hunt.skipped_total), (0, 0));
+            hunt.visit(&paths::join(&root, "deep"));
+            hunt.read(&paths::join(&root, "inside.txt")).unwrap();
+            assert!(hunt.results.is_empty());
+            let skipped = s.told(Ok(Json::List(hunt.skipped))).unwrap();
+            let gone = |reason: &str| skipped.matches(reason).count();
+            assert_eq!(gone("\"unreadable directory (ENOENT)\""), 1, "{skipped}");
+            assert_eq!(gone("\"unreadable (ENOENT)\""), 1, "{skipped}");
+        }
+    }
 
     #[test]
     fn paths_reach_windows_literally_and_come_back_plain() {
