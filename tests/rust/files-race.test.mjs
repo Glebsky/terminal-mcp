@@ -89,7 +89,8 @@ test('R3a: nothing outside FILES_ROOT is read, listed or described while a folde
       file_search: (b, args) => b.results.length > 0 && (!args.query || b.results.every(r => r.snippet === INSIDE.trim())),
       file_list: b => b.entries.some(e => e.size === INSIDE.length),
       file_read: (b, args) => (args.encoding ? Buffer.from(b.data, 'base64').toString() : b.data) === INSIDE,
-      file_stat: b => b.type === 'file' ? b.size === INSIDE.length : b.type === 'symlink',
+      // The junction itself is described only while it leads to the folder inside.
+      file_stat: b => b.type === 'file' ? b.size === INSIDE.length : b.type === 'symlink' && b.link_target === f.home,
       workspace_set_cwd: () => true,
     };
     function judge(name, args, answer) {
