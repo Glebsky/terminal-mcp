@@ -1,44 +1,69 @@
-//! Domain state without network, process, environment or filesystem access.
+//! Domain rules without network, process, environment or filesystem access.
 #![forbid(unsafe_code)]
 
+pub mod json;
+pub mod paths;
+pub mod protect;
 pub mod swarm;
+pub mod text;
 
 pub const SERVER_NAME: &str = "notion-terminal-files";
 pub const GET_CWD: &str = "workspace_get_cwd";
+pub const FILE_READ: &str = "file_read";
+pub const FILE_LIST: &str = "file_list";
+pub const FILE_STAT: &str = "file_stat";
+/// Tools that have a Rust handler, in the order the TS server registers them. Nothing else is advertised.
+pub const NATIVE_TOOLS: [&str; 4] = [FILE_READ, FILE_LIST, FILE_STAT, GET_CWD];
+pub const REDACTED: &str = "[REDACTED]";
 
 pub struct Workspace {
-    public_root: String,
-    enabled: bool,
+    root: String,
+    disabled: Vec<String>,
+    secrets: Vec<String>,
 }
 
 impl Workspace {
     /// The caller validated this path. Preserve its spelling as the TS reference does.
-    /// With no mutation handler the initial cwd is always the configured root.
+    /// With no mutation handler the working directory is always the configured root.
     pub fn new(root: &str, disabled: &str, secrets: &[&str]) -> Self {
-        let enabled = !disabled
-            .split(|c: char| c == ';' || c == ',' || c.is_whitespace())
-            .any(|name| name.eq_ignore_ascii_case(GET_CWD));
-        let mut literals: Vec<_> = secrets
+        let disabled = disabled
+            .split(|c: char| c == ';' || c == ',' || text::js_space(c))
+            .filter(|name| !name.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let units = |text: &str| text.encode_utf16().count();
+        let mut secrets: Vec<String> = secrets
+            .iter()
+            .filter(|secret| units(secret) >= 8)
+            .map(|secret| (*secret).to_owned())
+            .collect();
+        secrets.sort_unstable_by(|l, r| units(r).cmp(&units(l)).then_with(|| l.cmp(r)));
+        secrets.dedup();
+        Self {
+            root: root.to_owned(),
+            disabled,
+            secrets,
+        }
+    }
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+    /// The fixed name of a tool this server offers: it has a handler and the owner did not switch it off.
+    pub fn tool(&self, name: &str) -> Option<&'static str> {
+        NATIVE_TOOLS
             .iter()
             .copied()
-            .filter(|s| s.encode_utf16().count() >= 8)
-            .collect();
-        literals.sort_unstable_by(|l, r| r.len().cmp(&l.len()).then_with(|| l.cmp(r)));
-        literals.dedup();
-        let mut public_root = root.to_owned();
-        for literal in literals {
-            public_root = public_root.replace(literal, "[REDACTED]");
-        }
-        Self {
-            public_root,
-            enabled,
-        }
+            .find(|tool| *tool == name && !self.disabled.iter().any(|off| off.as_str() == *tool))
     }
-    pub fn listed(&self) -> bool {
-        self.enabled
+    /// Configured credential values that may not leave the server, longest first.
+    pub fn secrets(&self) -> &[String] {
+        &self.secrets
     }
-    pub fn get_cwd(&self, name: &str) -> Option<&str> {
-        (self.enabled && name == GET_CWD).then_some(self.public_root.as_str())
+    /// Tool results are not logs: replace whole configured values only, never rewrite text by pattern.
+    pub fn mask(&self, text: &str) -> String {
+        self.secrets.iter().fold(text.to_owned(), |out, secret| {
+            out.replace(secret.as_str(), REDACTED)
+        })
     }
 }
 
@@ -47,22 +72,27 @@ mod tests {
     use super::*;
     #[test]
     fn disabled_names_use_the_existing_delimiters_not_substrings() {
-        assert!(!Workspace::new("fixture", "other;\n WORKSPACE_GET_CWD,another", &[]).listed());
+        let off = Workspace::new("fixture", "other;\n WORKSPACE_GET_CWD,file_read", &[]);
+        assert_eq!(off.tool(GET_CWD), None);
+        assert_eq!(off.tool(FILE_READ), None);
+        assert_eq!(off.tool(FILE_STAT), Some(FILE_STAT));
         let w = Workspace::new("fixture", "workspace_get_cwd_extra", &[]);
-        assert_eq!(w.get_cwd(GET_CWD), Some("fixture"));
-        assert_eq!(w.get_cwd("absent"), None);
-        assert_eq!(
-            Workspace::new("fixture", GET_CWD, &[]).get_cwd(GET_CWD),
-            None
-        );
+        assert_eq!(w.tool(GET_CWD), Some(GET_CWD));
+        assert_eq!(w.tool("absent"), None);
+        assert_eq!(w.tool("terminal_execute"), None);
     }
     #[test]
-    fn root_output_preserves_ordinary_text_but_not_whole_credential_values() {
+    fn output_preserves_ordinary_text_but_not_whole_credential_values() {
         let w = Workspace::new(
             "C:/тест/fixture-secret-long/token/abc",
             "",
             &["fixture-secret", "fixture-secret-long", "abc"],
         );
-        assert_eq!(w.get_cwd(GET_CWD), Some("C:/тест/[REDACTED]/token/abc"));
+        assert_eq!(w.root(), "C:/тест/fixture-secret-long/token/abc");
+        assert_eq!(w.mask(w.root()), "C:/тест/[REDACTED]/token/abc");
+        assert_eq!(
+            w.mask("token = \"abc\"; password"),
+            "token = \"abc\"; password"
+        );
     }
 }

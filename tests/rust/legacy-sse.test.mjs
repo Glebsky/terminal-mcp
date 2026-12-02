@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { start, request, openStream, within, reserve, release } from './_native.mjs';
+import { start, request, openStream, within, reserve, release, nativeCatalog } from './_native.mjs';
 
 const jsonFile = async p => JSON.parse(await readFile(new URL(p, import.meta.url), 'utf8'));
 const reference = (await jsonFile('../../contracts/tools.json')).find(t => t.name === 'workspace_get_cwd');
@@ -55,7 +55,7 @@ test('B1/B2: endpoint event first; a POST is only accepted and its reply arrives
   assert.match(session.stream.headers['content-type'], /^text\/event-stream\b/);
   assert.equal(session.stream.headers['cache-control'], 'no-cache, no-transform');
   assert.equal((await handshake(s, session)).protocolVersion, latest);
-  assert.deepEqual((await rpc(s, session, 'tools/list')).result.tools, [reference]);
+  assert.deepEqual((await rpc(s, session, 'tools/list')).result.tools, nativeCatalog());
   assertWorkspace((await getCwd(s, session)).result, s.root);
   assert.equal((await rpc(s, session, 'fixture/unknown-method')).error.code, -32601);
   // Framing as the TS SDK writes it: one endpoint event, then only message events with single-line JSON.
@@ -72,7 +72,7 @@ test('B3: sessions are isolated; a missing, unknown or closed session answers 40
   await handshake(s, a);
   await handshake(s, b);
   const quiet = b.stream.events.length;
-  assert.deepEqual((await rpc(s, a, 'tools/list')).result.tools, [reference]);
+  assert.deepEqual((await rpc(s, a, 'tools/list')).result.tools, nativeCatalog());
   await delay(300);
   assert.equal(b.stream.events.length, quiet, 'a reply leaked into another session');
   const ping = { jsonrpc: '2.0', id: ++seq, method: 'ping' };
@@ -99,7 +99,7 @@ test('B4: the locked TS SDK SSE client lists and calls the tool on the Rust serv
   const { connect, toolContract } = await import('../conformance/_client.mjs');
   const s = await start(t), client = await connect(s, 'sse');
   try {
-    assert.deepEqual(await toolContract(client), [reference]);
+    assert.deepEqual(await toolContract(client), nativeCatalog(true));
     assertWorkspace(await client.callTool({ name: reference.name, arguments: {} }), s.root);
   } finally { await client.close(); }
   assert.equal((await request(s, '/health', { auth: false })).status, 200);

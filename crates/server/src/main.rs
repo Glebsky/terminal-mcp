@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 mod control;
+mod files;
 mod gate;
 mod handler;
+mod input;
 mod legacy;
 
 use axum::{
@@ -39,13 +41,15 @@ fn label(bytes: &[u8]) -> Option<(&'static str, Option<&'static str>)> {
     }
     let method = msg.get("method")?.as_str()?;
     let operation = match method {
-        "tools/call"
-            if msg.pointer("/params/name").and_then(Value::as_str)
-                == Some(mcp_terminal_core::GET_CWD) =>
-        {
-            mcp_terminal_core::GET_CWD
+        // A call is counted under the fixed name of a tool this server has, never under the caller's text.
+        "tools/call" => {
+            let asked = msg.pointer("/params/name").and_then(Value::as_str);
+            mcp_terminal_core::NATIVE_TOOLS
+                .iter()
+                .copied()
+                .find(|tool| Some(*tool) == asked)
+                .unwrap_or("tools/call")
         }
-        "tools/call" => "tools/call",
         "tools/list" => "tools/list",
         "initialize" => "initialize",
         "notifications/initialized" => "notifications/initialized",
@@ -131,7 +135,7 @@ async fn run() -> Result<(), Failure> {
         port,
         message,
     };
-    let tools = handler::NativeTools::new(settings.workspace)
+    let tools = handler::NativeTools::new(settings.files)
         .map_err(|_| fail("Cannot build the native tool catalog"))?;
     let stop = CancellationToken::new();
     let monitor = control::Monitor::new();

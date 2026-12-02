@@ -14,6 +14,13 @@ const exe = 'mcp-terminal-server' + (process.platform === 'win32' ? '.exe' : '')
 const binary = process.env.RUST_MCP_BIN || path.join(repo, 'target', 'debug', exe);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// Tools the Rust server implements, in the order the TS server registers them (SPEC-011). Nothing else is advertised.
+export const NATIVE_TOOLS = ['file_read', 'file_list', 'file_stat', 'workspace_get_cwd'];
+const contract = JSON.parse(await fs.readFile(new URL('../../contracts/tools.json', import.meta.url), 'utf8'));
+/** Their descriptors from the locked contract: as registered, or sorted by name the way `toolContract` returns them. */
+export const nativeCatalog = (sorted = false) =>
+  (sorted ? [...NATIVE_TOOLS].sort() : NATIVE_TOOLS).map(name => contract.find(tool => tool.name === name));
+
 export async function within(promise, ms, label) {
   let timer;
   try {
@@ -43,7 +50,8 @@ export async function start(t, options = {}) {
   assert.ok(path.isAbsolute(binary), 'RUST_MCP_BIN must be an absolute path');
   await fs.access(binary);
   const port = options.port ?? await freePort();
-  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-conf-'));
+  // `options.root` is a tree the caller prepared and removes itself.
+  const scratch = options.root ?? await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-conf-'));
   let root = scratch;
   if (options.aliasRoot) {
     const real = path.join(scratch,'physical');
@@ -89,10 +97,10 @@ export async function start(t, options = {}) {
         catch { child.kill(); await within(exit, 4500, 'Native fixture did not exit'); }
       }
       assert.ok(!stdout.includes(key) && !stderr.includes(key), 'A fixture credential appeared in child output');
-    } finally { await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3 }); }
+    } finally { if (!options.root) await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3 }); }
   });
   if (options.ready !== false) await wait('server:ready');
-  return { port, root, key, child, exit, events, wait, mcpUrl: `http://127.0.0.1:${port}/mcp` };
+  return { port, root, key, child, exit, events, wait, output: () => stdout, mcpUrl: `http://127.0.0.1:${port}/mcp` };
 }
 export async function request(s, route, { body, raw, headers = {}, auth = true } = {}) {
   // `raw` is sent exactly as given, for input that is deliberately not a valid JSON-RPC message.

@@ -5,8 +5,11 @@ on:
       - 'Cargo.*'
       - 'crates/**'
       - 'contracts/**'
+      - 'src/**'
+      - 'tsconfig.json'
       - 'tests/rust/**'
       - 'tests/conformance/_client.mjs'
+      - 'tests/conformance/_server.mjs'
       - 'package*.json'
       - '.github/workflows/rust-core.yml'
   pull_request:
@@ -14,8 +17,11 @@ on:
       - 'Cargo.*'
       - 'crates/**'
       - 'contracts/**'
+      - 'src/**'
+      - 'tsconfig.json'
       - 'tests/rust/**'
       - 'tests/conformance/_client.mjs'
+      - 'tests/conformance/_server.mjs'
       - 'package*.json'
       - '.github/workflows/rust-core.yml'
 permissions:
@@ -25,6 +31,8 @@ jobs:
   native-smoke:
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,15 +40,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Install the existing locked JS client (no install hooks)
-        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Install the locked JS dependencies (no install hooks)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the TS reference server, the oracle of the comparison below
+        run: npm run build:server
       - name: Select the tested Windows toolchain
         run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --no-self-update
       - name: Check formatting
         run: cargo +1.100.1 fmt --all -- --check
       - name: Build the native process
         run: cargo +1.100.1 build --workspace --locked
-      - name: Test the domain and parent control pipe
+      - name: Test the domain, the argument checks and the parent control pipe
         run: cargo +1.100.1 test --workspace --locked
       - name: Exercise both protocol revisions and the project's TS SDK against the native binary
         shell: pwsh
@@ -52,3 +62,8 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/legacy-sse.test.mjs
+      - name: Compare the read-only file tools with the TS reference on one prepared tree
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/files-read.test.mjs

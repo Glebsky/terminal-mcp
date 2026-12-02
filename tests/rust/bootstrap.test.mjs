@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { start, request, within, reserve, release } from './_native.mjs';
+import { start, request, within, reserve, release, NATIVE_TOOLS, nativeCatalog } from './_native.mjs';
 
 const jsonFile = async p => JSON.parse(await readFile(new URL(p, import.meta.url), 'utf8'));
 const catalog = await jsonFile('../../contracts/tools.json');
@@ -50,7 +50,7 @@ function assertWorkspace(call, root) {
 async function checkCatalog(s, rev) {
   const listing = await rpc(s,'tools/list',{},rev);
   assert.equal(listing.status, 200);
-  assert.deepEqual(listing.result.tools,[reference]);
+  assert.deepEqual(listing.result.tools,nativeCatalog());
 }
 async function checkCwd(s, rev) {
   const call = await rpc(s,'tools/call',{name:reference.name, arguments:{}},rev);
@@ -95,14 +95,14 @@ test('locked TS SDK interoperates with the Rust server, not a fallback TS child'
   const { connect, toolContract } = await import('../conformance/_client.mjs');
   const s = await start(t), client = await connect(s);
   try {
-    assert.deepEqual(await toolContract(client), [reference]);
+    assert.deepEqual(await toolContract(client), nativeCatalog(true));
     assertWorkspace(await client.callTool({name:reference.name,arguments:{}}),s.root);
   } finally { await client.close(); }
   assert.equal((await request(s,'/health',{auth:false})).status,200);
 });
 
 test('Host, Origin and credentials are enforced; disabled tool is neither listed nor callable', async t => {
-  const s = await start(t,{env:{DISABLED_TOOLS:'workspace_get_cwd'}});
+  const s = await start(t,{env:{DISABLED_TOOLS:NATIVE_TOOLS.join(';')}});
   const body = {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:legacy,capabilities:{},clientInfo}};
   assert.equal((await request(s,'/mcp',{body,auth:false})).status,401);
   assert.equal((await request(s,'/mcp',{body,headers:{Authorization:'Bearer fixture-wrong-key'}})).status,401);
