@@ -1,5 +1,7 @@
 use crate::{files::Files, input::Input};
-use mcp_terminal_core::{FILE_LIST, FILE_READ, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, json::Json};
+use mcp_terminal_core::{
+    FILE_LIST, FILE_READ, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
+};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -10,12 +12,18 @@ use rmcp::{
     service::RequestContext,
 };
 use serde_json::{Map, Value};
-use std::{borrow::Cow, io, sync::Arc};
+use std::{
+    borrow::Cow,
+    io,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 #[derive(Clone)]
 pub struct NativeTools {
     files: Arc<Files>,
     catalog: Arc<Vec<Tool>>,
+    /// The working directory. Clones share it; `session` starts another one.
+    scope: Arc<Mutex<String>>,
 }
 
 impl NativeTools {
@@ -54,25 +62,44 @@ impl NativeTools {
             }
             catalog.push(serde_json::from_value(descriptor)?);
         }
+        let scope = Arc::new(Mutex::new(files.workspace().root().to_owned()));
         Ok(Self {
             files: Arc::new(files),
             catalog: Arc::new(catalog),
+            scope,
         })
     }
+    /// The same tools for one legacy SSE session: its working directory starts where the shared one
+    /// is now and then moves on its own. `/mcp` requests use clones, which all share one directory.
+    pub fn session(&self) -> Self {
+        Self {
+            files: self.files.clone(),
+            catalog: self.catalog.clone(),
+            scope: Arc::new(Mutex::new(held(&self.scope).clone())),
+        }
+    }
+}
+
+/// A working directory is one string, replaced whole: a holder that panicked left it usable.
+fn held(scope: &Mutex<String>) -> MutexGuard<'_, String> {
+    scope.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One call from its arguments to the text of the answer: `Ok` is a result, `Err` an error result.
 fn answer(
     files: &Files,
+    scope: &Mutex<String>,
     tool: &str,
     arguments: Option<&Map<String, Value>>,
 ) -> Result<String, String> {
     let mut input = Input::new(tool, arguments);
+    let root = || Json::Str(files.workspace().root().to_owned());
+    let here = || held(scope).clone();
     let outcome = match tool {
         FILE_STAT => {
             let path = input.text("path");
             input.accept()?;
-            files.stat(path)
+            files.stat(path, &here())
         }
         FILE_LIST => {
             let path = input.text("path");
@@ -80,7 +107,13 @@ fn answer(
             let most = input.whole("max_entries", true, Some(10_000));
             let offset = input.whole("offset", false, None);
             input.accept()?;
-            files.list(path, recursive, most.unwrap_or(500), offset.unwrap_or(0))
+            files.list(
+                path,
+                &here(),
+                recursive,
+                most.unwrap_or(500),
+                offset.unwrap_or(0),
+            )
         }
         FILE_READ => {
             let path = input.text("path");
@@ -88,15 +121,29 @@ fn answer(
             let offset = input.whole("offset", false, None);
             let length = input.whole("length", true, Some(files.max_bytes()));
             input.accept()?;
-            files.read(path, base64, offset.unwrap_or(0), length)
+            files.read(path, &here(), base64, offset.unwrap_or(0), length)
         }
-        // workspace_get_cwd: no tool changes the working directory yet, so it is the root.
+        SET_CWD => {
+            let path = input.text("path");
+            input.accept()?;
+            // Held from the lookup to the change: two callers of one scope cannot interleave.
+            let mut place = held(scope);
+            files.set_cwd(path, &place).map(|dir| {
+                *place = dir.clone();
+                let message = format!("Active working directory switched to: {dir}");
+                Json::Map(vec![
+                    ("cwd", Json::Str(dir)),
+                    ("files_root", root()),
+                    ("message", Json::Str(message)),
+                ])
+            })
+        }
+        // workspace_get_cwd
         _ => {
             input.accept()?;
-            let root = files.workspace().root().to_owned();
             Ok(Json::Map(vec![
-                ("cwd", Json::Str(root.clone())),
-                ("files_root", Json::Str(root)),
+                ("cwd", Json::Str(here())),
+                ("files_root", root()),
             ]))
         }
     };
@@ -145,16 +192,48 @@ impl ServerHandler for NativeTools {
             .workspace()
             .tool(&args.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
-        let (files, arguments) = (self.files.clone(), args.arguments);
+        let (files, scope, arguments) = (self.files.clone(), self.scope.clone(), args.arguments);
         // Disk work blocks: keep it off the thread that serves every other request.
-        let outcome = tokio::task::spawn_blocking(move || answer(&files, tool, arguments.as_ref()))
-            .await
-            .map_err(|_| ErrorData::internal_error("The tool stopped unexpectedly", None))?;
+        let outcome =
+            tokio::task::spawn_blocking(move || answer(&files, &scope, tool, arguments.as_ref()))
+                .await
+                .map_err(|_| ErrorData::internal_error("The tool stopped unexpectedly", None))?;
         let block = |text: String| vec![ContentBlock::text(text)];
         Ok(match outcome {
             Ok(text) => CallToolResult::success(block(text)),
             Err(text) => CallToolResult::error(block(text)),
         }
         .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcp_terminal_core::Workspace;
+
+    #[test]
+    fn clones_share_one_working_directory_and_a_session_keeps_its_own() {
+        let root = r"C:\fixture-root";
+        let files = Files::new(
+            Workspace::new(root, "", &[]),
+            root.to_owned(),
+            "",
+            "",
+            "",
+            64,
+        );
+        let shared = NativeTools::new(files).unwrap();
+        let other = shared.clone();
+        *held(&shared.scope) = r"C:\fixture-root\a".to_owned();
+        assert_eq!(*held(&other.scope), r"C:\fixture-root\a");
+        // A session starts where the shared directory is at that moment, then the two part ways.
+        let session = other.session();
+        assert_eq!(*held(&session.scope), r"C:\fixture-root\a");
+        *held(&session.scope) = r"C:\fixture-root\b".to_owned();
+        assert_eq!(*held(&shared.scope), r"C:\fixture-root\a");
+        *held(&shared.scope) = root.to_owned();
+        assert_eq!(*held(&session.scope), r"C:\fixture-root\b");
+        assert_eq!(*held(&other.scope), root);
     }
 }

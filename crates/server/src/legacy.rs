@@ -113,7 +113,7 @@ pub async fn open(State(legacy): State<Legacy>) -> Response {
     }
     let (registry, tools, key, ended) = (
         legacy.clone(),
-        legacy.0.tools.clone(),
+        legacy.0.tools.session(),
         id.clone(),
         stop.clone(),
     );

@@ -67,3 +67,8 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/files-read.test.mjs
+      - name: Compare workspace_set_cwd and the shared and per-session working folders with the TS reference
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/files-cwd.test.mjs

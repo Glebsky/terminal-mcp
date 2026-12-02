@@ -1,7 +1,7 @@
 //! The read-only file tools on the real disk: where a path leads, whether it may be read, and the
 //! answers of `file_stat`, `file_list` and `file_read` with the fields and wording of the TS reference.
 use mcp_terminal_core::{
-    FILE_READ, Workspace,
+    FILE_READ, SET_CWD, Workspace,
     json::Json,
     paths,
     protect::{self, Protected},
@@ -113,8 +113,13 @@ impl Files {
     }
     /// The path a caller means (`resolveTarget` of the reference) and where it physically is. Refused
     /// when either lies outside FILES_ROOT. `reader` names a tool that wants the content: that is also
-    /// refused, and recorded, for server configuration.
-    fn locate(&self, input: &str, reader: Option<&str>) -> Result<(String, String), String> {
+    /// refused, and recorded, for server configuration. `cwd` is the working directory of the caller.
+    fn locate(
+        &self,
+        input: &str,
+        cwd: &str,
+        reader: Option<&str>,
+    ) -> Result<(String, String), String> {
         let root = self.workspace.root();
         let outside = || {
             format!(
@@ -128,15 +133,23 @@ impl Files {
             && lead.next().is_some_and(|c| c.is_ascii_alphabetic())
             && lead.next() == Some(':');
         let named = if slashed { &named[1..] } else { named };
-        // No tool changes the working directory yet, so it is FILES_ROOT itself.
         let target = if named.is_empty() {
-            root.to_owned()
+            cwd.to_owned()
         } else if paths::is_absolute(named) {
             paths::resolve(&[named], &self.home)
         } else {
-            paths::resolve(&[root, named], &self.home)
+            // A name that is missing in the working directory but exists under the root means the
+            // root. Like the reference, this asks only whether the two names exist.
+            let here = paths::resolve(&[cwd, named], &self.home);
+            let there = paths::resolve(&[root, named], &self.home);
+            let exists = |path: &str| fs::metadata(verbatim(path)).is_ok();
+            if here != there && !exists(&here) && exists(&there) {
+                there
+            } else {
+                here
+            }
         };
-        // The name is judged before the disk is touched: nothing outside the root is ever probed.
+        // Nothing outside the root is opened or described: the name is judged first.
         if !paths::is_inside(root, &target, &self.home) {
             return Err(outside());
         }
@@ -195,8 +208,8 @@ impl Files {
     }
 
     /// `file_stat`: metadata only, so server configuration is described too, marked as protected.
-    pub fn stat(&self, input: &str) -> Result<Json, String> {
-        let (target, real) = self.locate(input, None)?;
+    pub fn stat(&self, input: &str, cwd: &str) -> Result<Json, String> {
+        let (target, real) = self.locate(input, cwd, None)?;
         let own = fs::symlink_metadata(verbatim(&target))
             .map_err(|error| failure(&error, "lstat", Some(&target)))?;
         let mut fields = vec![("path", Json::Str(target.clone()))];
@@ -242,15 +255,27 @@ impl Files {
         Ok(Json::Map(fields))
     }
 
+    /// `workspace_set_cwd`: the directory `input` names, spelled as it resolves. It is a place to work
+    /// in, so server configuration is refused, and recorded, as for a read.
+    pub fn set_cwd(&self, input: &str, cwd: &str) -> Result<String, String> {
+        let (target, _) = self.locate(input, cwd, Some(SET_CWD))?;
+        match fs::metadata(verbatim(&target)) {
+            Err(_) => Err(format!("Directory not found: {target}")),
+            Ok(found) if !found.is_dir() => Err(format!("Not a directory: {target}")),
+            Ok(_) => Ok(target),
+        }
+    }
+
     /// `file_list`: one page of a directory, or of the tree below it, starting `offset` entries in.
     pub fn list(
         &self,
         input: &str,
+        cwd: &str,
         recursive: bool,
         max: u64,
         offset: u64,
     ) -> Result<Json, String> {
-        let (root, real) = self.locate(input, None)?;
+        let (root, real) = self.locate(input, cwd, None)?;
         let mut entries: Vec<Json> = Vec::new();
         let (mut truncated, mut seen) = (false, 0u64);
         // Depth first in directory order, like the recursion of the reference. A directory is read in
@@ -314,11 +339,12 @@ impl Files {
     pub fn read(
         &self,
         input: &str,
+        cwd: &str,
         base64: bool,
         offset: u64,
         length: Option<u64>,
     ) -> Result<Json, String> {
-        let (target, _) = self.locate(input, Some(FILE_READ))?;
+        let (target, _) = self.locate(input, cwd, Some(FILE_READ))?;
         let mut file = open(&target).map_err(|error| failure(&error, "open", Some(&target)))?;
         let meta = file
             .metadata()

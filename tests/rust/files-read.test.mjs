@@ -278,7 +278,7 @@ test('R3a: a tool switched off by the owner is neither listed nor callable', asy
   try {
     s = await start(t, { root: f.root, env: { DISABLED_TOOLS: 'file_read, FILE_LIST;file_stat_extra' } });
     client = await connect(s);
-    assert.deepEqual((await toolContract(client)).map(tool => tool.name), ['file_stat', 'workspace_get_cwd']);
+    assert.deepEqual((await toolContract(client)).map(tool => tool.name), ['file_stat', 'workspace_get_cwd', 'workspace_set_cwd']);
     for (const name of ['file_read', 'file_list']) assert.equal(kind(await ask(client, name, { path: 'a.txt' })), 'throw', `${name} is switched off`);
     assert.equal(body(await ask(client, 'file_stat', { path: 'a.txt' })).type, 'file');
   } finally { await client?.close().catch(() => {}); await stopNative(s); await f.cleanup(); }
