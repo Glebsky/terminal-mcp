@@ -451,7 +451,7 @@ Rules for agents that change the code of MCP Terminal itself (server, Electron s
   - `i18n/en.ts` is the reference dictionary: its keys type `uk.ts` and `ru.ts`, so every new key goes into all three files.
   - `styles/liquid-glass.css`: dark glass base styles. `styles/settings.css`: settings and light-theme overrides. `appTheme.css`: colour tokens.
 - `desktop/preview/flow.html`: dev-only bench for the data flow band (not part of the app bundle).
-- `docs/spec/`: specifications (Russian). Start at `docs/spec/README.md`: it is the single entry (how work is run, what must not be broken, the map of the files). Order of work, the status of every step and spec and the tasks of the current step live only in `docs/spec/PLAN.md`. Other files: `BASELINE.md` for SPEC-001…010, one `SPEC-NNN-*.md` per spec in work, `DECISIONS.md`, `ROADMAP.md`, `LOG-011.md`. If `docs/spec/README.md` is missing and `docs/spec` holds separate `SPEC-001`…`SPEC-010` files and `PLAN-010-011.md`, the checkout predates the consolidation of 2026-12-03: pull the branch before any work.
+- `docs/spec/`: specifications (Russian). Start at `docs/spec/README.md`: it is the single entry (how work is run, what must not be broken, the map of the files). Order of work, the status of every step and spec and the tasks of the current step live only in `docs/spec/PLAN.md`. Other files: `BASELINE-*.md` (four parts) for SPEC-001…010, `SPEC-NNN-*.md` for each spec in work, `DECISIONS.md`, `ROADMAP.md`, `LOG-011*.md`. No file of the set is longer than 18,000 characters: a long spec is split into parts, and the file map in `docs/spec/README.md` lists them. If `docs/spec/README.md` is missing and `docs/spec` holds separate `SPEC-001`…`SPEC-010` files and `PLAN-010-011.md`, the checkout predates the consolidation of 2026-12-03: pull the branch before any work.
 
 ### 5.2 Commands
 | Task | Command |
@@ -470,7 +470,7 @@ Run `npm run check` and `npm run build:renderer` before every commit that touche
 - **Motion.** Every animated element respects the `animation` prop (`interfaceMotion`) and `prefers-reduced-motion`, and has a static fallback. CSS animations are switched off under `.motion-off` (except `.functional-motion`).
 - **Per-frame work** goes to canvas or CSS custom properties, never to React state at 60 fps. Write CSS variables only when the value actually changes.
 - **Data flow band colours:** `#3cc8ff -> #4a92ff -> #6a6dff -> #b26bff`. Keep `BAND_STOPS` in `flowRibbonEngine.ts` and `.flow-direction-*` in `liquid-glass.css` in sync.
-- **Tunable constants** of the band (`FULL_SCALE_BYTES`, `CROSSING_SECONDS`, `ATTACK_SECONDS`, `RELEASE_SECONDS`, `STALE_MS`, `IDLE_PEAK`) are documented in `docs/spec/BASELINE.md` (SPEC-003); update the spec when you change them.
+- **Tunable constants** of the band (`FULL_SCALE_BYTES`, `CROSSING_SECONDS`, `ATTACK_SECONDS`, `RELEASE_SECONDS`, `STALE_MS`, `IDLE_PEAK`) are documented in `docs/spec/BASELINE-001-004.md` (SPEC-003); update the spec when you change them.
 - **Commits** follow Conventional Commits: `feat(desktop): ...`, `fix(auth): ...`, `docs: ...`.
 - **Line endings** are normalised by Git (LF in the index, CRLF in the Windows working tree); do not convert files by hand.
 - **Verify edits.** After `file_replace` or `file_write`, re-read the changed region or run the type-check. Pay extra attention to files with non-ASCII text (i18n dictionaries, Russian docs).
