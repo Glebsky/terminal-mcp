@@ -451,7 +451,7 @@ Rules for agents that change the code of MCP Terminal itself (server, Electron s
   - `i18n/en.ts` is the reference dictionary: its keys type `uk.ts` and `ru.ts`, so every new key goes into all three files.
   - `styles/liquid-glass.css`: dark glass base styles. `styles/settings.css`: settings and light-theme overrides. `appTheme.css`: colour tokens.
 - `desktop/preview/flow.html`: dev-only bench for the data flow band (not part of the app bundle).
-- `docs/spec/SPEC-NNN-*.md`: feature specifications (Russian): context, requirements (FR), design, task list, acceptance criteria.
+- `docs/spec/`: specifications (Russian). Start at `docs/spec/README.md`: it is the single entry, the only place with status, and it maps the other files (`BASELINE.md` for SPEC-001…010, one `SPEC-NNN-*.md` per spec in work, `DECISIONS.md`, `ROADMAP.md`, `LOG-011.md`).
 
 ### 5.2 Commands
 | Task | Command |
@@ -466,11 +466,11 @@ Rules for agents that change the code of MCP Terminal itself (server, Electron s
 Run `npm run check` and `npm run build:renderer` before every commit that touches `desktop/`.
 
 ### 5.3 Conventions
-- **Spec first.** UI or behaviour features get a `docs/spec/SPEC-NNN` file (or an update of an existing one). Keep the task checkboxes current and mark superseded requirements instead of deleting them.
+- **Spec first.** UI or behaviour features get a spec before code: an update of the matching section or file in `docs/spec/`, or a new `docs/spec/SPEC-NNN-*.md` when work on a new spec starts. Status lives only in the table of `docs/spec/README.md`: keep it current and do not add status lines or task checkboxes to other spec files. Record owner decisions in `docs/spec/DECISIONS.md`, and mark superseded requirements instead of deleting them.
 - **Motion.** Every animated element respects the `animation` prop (`interfaceMotion`) and `prefers-reduced-motion`, and has a static fallback. CSS animations are switched off under `.motion-off` (except `.functional-motion`).
 - **Per-frame work** goes to canvas or CSS custom properties, never to React state at 60 fps. Write CSS variables only when the value actually changes.
 - **Data flow band colours:** `#3cc8ff -> #4a92ff -> #6a6dff -> #b26bff`. Keep `BAND_STOPS` in `flowRibbonEngine.ts` and `.flow-direction-*` in `liquid-glass.css` in sync.
-- **Tunable constants** of the band (`FULL_SCALE_BYTES`, `CROSSING_SECONDS`, `ATTACK_SECONDS`, `RELEASE_SECONDS`, `STALE_MS`, `IDLE_PEAK`) are documented in SPEC-003; update the spec when you change them.
+- **Tunable constants** of the band (`FULL_SCALE_BYTES`, `CROSSING_SECONDS`, `ATTACK_SECONDS`, `RELEASE_SECONDS`, `STALE_MS`, `IDLE_PEAK`) are documented in `docs/spec/BASELINE.md` (SPEC-003); update the spec when you change them.
 - **Commits** follow Conventional Commits: `feat(desktop): ...`, `fix(auth): ...`, `docs: ...`.
 - **Line endings** are normalised by Git (LF in the index, CRLF in the Windows working tree); do not convert files by hand.
 - **Verify edits.** After `file_replace` or `file_write`, re-read the changed region or run the type-check. Pay extra attention to files with non-ASCII text (i18n dictionaries, Russian docs).
