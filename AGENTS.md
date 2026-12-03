@@ -451,7 +451,7 @@ Rules for agents that change the code of MCP Terminal itself (server, Electron s
   - `i18n/en.ts` is the reference dictionary: its keys type `uk.ts` and `ru.ts`, so every new key goes into all three files.
   - `styles/liquid-glass.css`: dark glass base styles. `styles/settings.css`: settings and light-theme overrides. `appTheme.css`: colour tokens.
 - `desktop/preview/flow.html`: dev-only bench for the data flow band (not part of the app bundle).
-- `docs/spec/`: specifications (Russian). Start at `docs/spec/README.md`: it is the single entry, the only place with status, and it maps the other files (`BASELINE.md` for SPEC-001…010, one `SPEC-NNN-*.md` per spec in work, `DECISIONS.md`, `ROADMAP.md`, `LOG-011.md`).
+- `docs/spec/`: specifications (Russian). Start at `docs/spec/README.md`: it is the single entry, the only place with status, and it maps the other files (`BASELINE.md` for SPEC-001…010, one `SPEC-NNN-*.md` per spec in work, `DECISIONS.md`, `ROADMAP.md`, `LOG-011.md`). If `docs/spec/README.md` is missing and `docs/spec` holds separate `SPEC-001`…`SPEC-010` files and `PLAN-010-011.md`, the checkout predates the consolidation of 2026-12-03: pull the branch before any work.
 
 ### 5.2 Commands
 | Task | Command |
