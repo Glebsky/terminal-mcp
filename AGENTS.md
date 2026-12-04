@@ -461,9 +461,12 @@ Rules for agents that change the code of MCP Terminal itself (server, Electron s
 | Full build | `npm run build` |
 | Desktop dev mode (Vite on 5173 + Electron) | `npm run app:dev` |
 | Monitor server test | `npm run test:monitor` |
+| Check the spec set in `docs/spec/` | `node scripts/spec-check/spec-check.mjs` |
 | Data flow band bench | `npx vite --port 5174`, open `http://localhost:5174/preview/flow.html#heavy` (scenarios: `idle`, `trickle`, `steady`, `bursts`, `heavy`, `upload`, `offline`) |
 
 Run `npm run check` and `npm run build:renderer` before every commit that touches `desktop/`.
+
+Run `node scripts/spec-check/spec-check.mjs` before every commit that touches `docs/spec/`: it must end with `СВЕРКА ПРОЙДЕНА`. GitHub Actions runs it on every push (workflow `Spec set check`). New requirement numbers and CI run links are recorded with the `--accept` flag; what the check covers is described in `docs/spec/SPEC-000-spec-set.md`.
 
 ### 5.3 Conventions
 - **Spec first.** UI or behaviour features get a spec before code: an update of the matching section or file in `docs/spec/`, or a new `docs/spec/SPEC-NNN-*.md` when work on a new spec starts. Status and task checkboxes live only in `docs/spec/PLAN.md`: keep it current and do not add status lines, state columns or checkboxes to other spec files. Record owner decisions in `docs/spec/DECISIONS.md`, and mark superseded requirements instead of deleting them.

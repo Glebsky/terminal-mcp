@@ -1,162 +1,138 @@
-// Сверка набора docs/spec для шага 0.3. Только читает. Запуск: node spec-check.mjs
-// SPEC_REPO: папка проверяемой копии. SPEC_BASE: коммит с исходным текстом четырёх файлов.
+// Сверка набора docs/spec. Одна команда: node scripts/spec-check/spec-check.mjs
+//   --online  дополнительно сверить ссылки на запуски CI с GitHub (нужна сеть; в Actions берётся GITHUB_TOKEN)
+//   --accept  дописать в реестр новые номера и запуски (единственное, что пишет на диск)
+// Что проверяется и почему: docs/spec/SPEC-000-spec-set.md
 import fs from 'node:fs';
 import path from 'node:path';
-import { repo, git, showBase, existsWork, readWork, readWorkRaw, links, splitTarget, resolveFrom, anchorSet, chars } from './lib.mjs';
-import { BASE, LIMIT, DIR, families, partsOf, expectedFiles, handEdited } from './manifest.mjs';
-import { cut, norm, canon, stripHeader, explicitIds } from './family.mjs';
+import { repo, git, loadWorkingCopy, REPO_SLUG } from './lib.mjs';
+import { runRules, growRegistry, printRegistry, ciClaims } from './rules.mjs';
+import { runSelftest } from './selftest.mjs';
+import { gitReader, runSplitCheck, selftestSplit, BASE, SPLIT } from './split-check.mjs';
 
-const results = [];
-function rule(id, title, fn) {
+const args = new Set(process.argv.slice(2));
+for (const a of args) {
+  if (!['--online', '--accept'].includes(a)) { console.error(`Неизвестный ключ ${a}. Допустимы: --online, --accept.`); process.exit(2); }
+}
+
+const REG = path.join(repo, 'scripts/spec-check/registry.json');
+const snap = loadWorkingCopy();
+let reg = fs.existsSync(REG) ? JSON.parse(fs.readFileSync(REG, 'utf8')) : null;
+const count = (r) => (r ? Object.values(r.ids).reduce((n, v) => n + v.length, 0) : 0);
+
+if (args.has('--accept')) {
+  const next = growRegistry(snap, reg);
+  const text = printRegistry(next);
+  if (!reg || text !== printRegistry(reg)) {
+    fs.writeFileSync(REG, text);
+    console.log(`Реестр пополнен: номеров ${count(reg)} → ${count(next)}, запусков ${reg?.runs.length ?? 0} → ${next.runs.length}.\n`);
+  } else console.log('Реестр уже полон, файл не менялся.\n');
+  reg = next;
+}
+
+function show(results) {
+  let bad = 0;
+  for (const r of results) {
+    if (r.fails.length) bad++;
+    console.log(`${r.fails.length ? 'FAIL' : 'PASS'}  ${r.id.padEnd(5)} ${r.title}`);
+    r.fails.slice(0, 12).forEach((m) => console.log(`        - ${m}`));
+    if (r.fails.length > 12) console.log(`        … и ещё ${r.fails.length - 12}`);
+    r.notes.forEach((m) => console.log(`        · ${m}`));
+  }
+  return bad;
+}
+
+// Запуск обязан существовать, идти на коммите, названном в той же строке, и быть зелёным,
+// если строка сама не называет его красным. Недоступный API не считается ошибкой набора: проверка помечается как пропущенная.
+async function online(claims) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+  const headers = { 'User-Agent': 'spec-check', Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  const get = async (id) => {
+    let why = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${REPO_SLUG}/actions/runs/${id}`, { headers, signal: AbortSignal.timeout(20000) });
+        if (r.status === 404) return { missing: true };
+        if (r.ok) { const j = await r.json(); return { sha: j.head_sha, status: j.status, conclusion: j.conclusion }; }
+        why = `HTTP ${r.status}`;
+        if (r.status === 401 || r.status === 403) break;
+      } catch (e) { why = e.name; }
+      await new Promise((done) => setTimeout(done, 1500 * (attempt + 1)));
+    }
+    return { blocked: why };
+  };
+  const runs = [...new Set(claims.map((c) => c.run).filter(Boolean))];
+  const info = new Map(await Promise.all(runs.map(async (id) => [id, await get(id)])));
   const fails = [];
-  const notes = [];
-  try { fn((m) => fails.push(m), (m) => notes.push(m)); } catch (e) { fails.push('проверка не выполнилась: ' + e.message); }
-  results.push({ id, title, fails, notes });
+  const blocked = new Map();
+  let confirmed = 0;
+  for (const c of claims) {
+    if (!c.run) continue;
+    const x = info.get(c.run);
+    const at = `${c.file}:${c.line}: запуск ${c.run}`;
+    if (x.blocked) { blocked.set(c.run, x.blocked); continue; }
+    if (x.missing) { fails.push(`${at}: на GitHub такого запуска нет`); continue; }
+    const shaOk = c.shas.some((s) => x.sha.startsWith(s));
+    const green = x.status === 'completed' && x.conclusion === 'success';
+    if (!shaOk) fails.push(`${at} шёл на коммите ${x.sha.slice(0, 7)}, а в строке названы ${c.shas.join(', ') || 'никакие'}`);
+    if (!c.red && !green) fails.push(`${at}: ${x.status}, итог ${x.conclusion}, а записан как зелёный`);
+    if (shaOk && (c.red || green)) confirmed++;
+  }
+  return { fails, blocked, confirmed, total: claims.filter((c) => c.run).length, runs: runs.length };
 }
-const firstDiff = (a, b) => {
-  const A = a.split('\n');
-  const B = b.split('\n');
-  for (let i = 0; i < Math.max(A.length, B.length); i++) {
-    if (A[i] !== B[i]) return `строка ${i + 1}: было «${(A[i] ?? '<нет>').slice(0, 90)}», стало «${(B[i] ?? '<нет>').slice(0, 90)}»`;
-  }
-  return 'различий нет';
-};
 
-const onDisk = fs.readdirSync(path.join(repo, DIR)).filter((f) => f.endsWith('.md')).map((f) => DIR + f).sort();
+const summary = [];
+let ok = true;
 
-rule('S', 'состав набора: ровно объявленные файлы', (fail, note) => {
-  const want = expectedFiles();
-  for (const f of want) if (!onDisk.includes(f)) fail(`нет файла ${f}`);
-  for (const f of onDisk) if (!want.includes(f)) fail(`лишний файл ${f}`);
-  note(`в наборе ${onDisk.length} файлов, объявлено ${want.length}`);
-});
+console.log('1. Правила набора (рабочая копия)');
+const rules = runRules(snap, reg);
+const badRules = show(rules);
+summary.push(`правил набора прошло ${rules.length - badRules} из ${rules.length}`);
+if (badRules) ok = false;
 
-rule('N1', `каждый файл набора не длиннее ${LIMIT} знаков`, (fail, note) => {
-  let max = ['', 0];
-  for (const f of onDisk) {
-    const n = chars(readWorkRaw(f));
-    if (n > max[1]) max = [f, n];
-    if (n > LIMIT) fail(`${f}: ${n} знаков`);
-  }
-  note(`самый длинный: ${max[0]}, ${max[1]} знаков (считаются знаки файла на диске, перевод строки CRLF идёт за два)`);
-});
-
-rule('N2', 'части по объявленному порядку разделов равны исходному тексту (кроме строк-заголовков и адресов ссылок)', (fail, note) => {
-  for (const fam of families) {
-    const origSegs = cut(showBase(BASE, fam.orig), fam.segments);
-    const bodies = new Map();
-    let ok = true;
-    for (const part of partsOf(fam)) {
-      if (!existsWork(part)) { fail(`${fam.orig}: нет части ${part}`); ok = false; continue; }
-      const s = stripHeader(readWork(part));
-      if (!s.ok) { fail(`${part}: ${s.why}`); ok = false; continue; }
-      try { bodies.set(part, cut(s.body, fam.segments.filter((x) => x.part === part))); } catch (e) { fail(`${part}: ${e.message}`); ok = false; }
-    }
-    if (!ok) continue;
-    const taken = new Map();
-    let same = 0;
-    for (const seg of origSegs) {
-      const k = taken.get(seg.part) || 0;
-      taken.set(seg.part, k + 1);
-      const got = norm(canon(bodies.get(seg.part)[k].text, seg.part));
-      const want = norm(canon(seg.text, fam.orig));
-      if (got === want) same++;
-      else fail(`${seg.part}, раздел «${seg.start ?? 'начало'}»: ${firstDiff(want, got)}`);
-    }
-    note(`${fam.orig}: ${same} из ${origSegs.length} разделов дословно, частей ${partsOf(fam).length}`);
-  }
-});
-
-rule('N3', 'деление только по готовым разделам: заголовок или якорь на своей строке, перед ним пустая строка', (fail, note) => {
-  let n = 0;
-  for (const fam of families) {
-    const text = showBase(BASE, fam.orig);
-    for (const seg of cut(text, fam.segments)) {
-      if (seg.start === null) continue;
-      n++;
-      if (!/^(#{1,6} .+|<a id="[^"]+"><\/a>)$/.test(seg.start)) fail(`${fam.orig}: «${seg.start}» не заголовок и не якорь`);
-      if (text.slice(seg.index - 2, seg.index) !== '\n\n') fail(`${fam.orig}: перед «${seg.start}» нет пустой строки`);
-      const fences = (text.slice(0, seg.index).match(/^(```|~~~)/gm) || []).length;
-      if (fences % 2) fail(`${fam.orig}: «${seg.start}» стоит внутри блока кода`);
-    }
-  }
-  note(`разрезов: ${n}`);
-});
-
-const allDocs = git('ls-files', '-co', '--exclude-standard', '-z', '--', '*.md').split('\0').filter(Boolean).filter(existsWork);
-
-rule('N4', 'ссылки ведут к существующим файлам и якорям; явные якоря четырёх файлов на месте', (fail, note) => {
-  const cache = new Map();
-  const anchorsOf = (f) => { if (!cache.has(f)) cache.set(f, anchorSet(readWork(f))); return cache.get(f); };
-  let total = 0;
-  for (const f of allDocs) {
-    for (const l of links(readWork(f))) {
-      total++;
-      const { p, frag } = splitTarget(l.target);
-      const file = p ? resolveFrom(f, p) : f;
-      if (!existsWork(file)) { fail(`${f}:${l.line}: ${l.target}: нет файла`); continue; }
-      if (frag && /\.md$/i.test(file) && !anchorsOf(file).has(decodeURIComponent(frag))) fail(`${f}:${l.line}: ${l.target}: нет якоря`);
-    }
-  }
-  note(`относительных ссылок: ${total} в ${allDocs.length} документах`);
-  for (const fam of families) {
-    const want = explicitIds(showBase(BASE, fam.orig));
-    const got = partsOf(fam).filter(existsWork).flatMap((part) => explicitIds(readWork(part)));
-    for (const id of want) {
-      const k = got.filter((x) => x === id).length;
-      if (k !== 1) fail(`${fam.orig}: якорь ${id} встречается в частях ${k} раз`);
-    }
-    for (const id of got) if (!want.includes(id)) fail(`${fam.orig}: в частях появился новый якорь ${id}`);
-  }
-  for (const fam of families.filter((x) => !partsOf(x).includes(x.orig))) {
-    const name = path.posix.basename(fam.orig).replace(/\./g, '\\.');
-    let out = '';
-    try { out = git('grep', '--untracked', '-n', '-I', '-E', `(^|[^-A-Za-z0-9_])${name}`, '--', '.', ':!package-lock.json'); } catch { out = ''; }
-    const lines = out.split('\n').filter(Boolean);
-    note(`прежнее имя ${path.posix.basename(fam.orig)} упомянуто в ${lines.length} строках: ${[...new Set(lines.map((x) => x.split(':').slice(0, 2).join(':')))].join(', ') || 'нигде'}`);
-  }
-});
-
-rule('N5', 'изменены только документы; аудиты не изменены', (fail, note) => {
-  note('сама сверка в scripts/spec-check/ под правило не считается: она добавлена отдельным коммитом после деления');
-  const changed = git('diff', '--name-only', BASE).split('\n').filter(Boolean);
-  const untracked = git('ls-files', '-o', '--exclude-standard').split('\n').filter(Boolean);
-  const known = /^desktop\/icon\.old\.(ico|png|svg)\.bak$/;
-  for (const f of [...changed, ...untracked]) {
-    if (f.startsWith('docs/audit/')) fail(`изменён аудит ${f}`);
-    else if (known.test(f)) note(`вне git, записано в долгах: ${f}`);
-    else if (f.startsWith('scripts/spec-check/')) continue;
-    else if (!/\.md$/i.test(f)) fail(`изменён не документ: ${f}`);
-  }
-  note(`изменено относительно ${BASE}: ${changed.length} файлов, новых вне индекса: ${untracked.filter((f) => !known.test(f)).length}`);
-});
-
-rule('X', 'остальные документы отличаются от исходных только адресами ссылок', (fail, note) => {
-  const baseDocs = git('ls-tree', '-r', '--name-only', BASE).split('\n').filter((f) => /\.md$/i.test(f));
-  const partFiles = families.flatMap(partsOf);
-  let same = 0;
-  for (const f of baseDocs) {
-    if (families.some((x) => x.orig === f) || partFiles.includes(f)) continue;
-    if (!existsWork(f)) { fail(`пропал документ ${f}`); continue; }
-    const a = canon(showBase(BASE, f), f);
-    const b = canon(readWork(f), f);
-    if (a === b) { same++; continue; }
-    const A = a.split('\n');
-    const B = new Set(b.split('\n'));
-    const gone = A.filter((x) => !B.has(x)).length;
-    if (handEdited.includes(f)) note(`${f}: объявленная правка руками, изменённых строк исходного текста: ${gone}`);
-    else fail(`${f}: ${firstDiff(a, b)}`);
-  }
-  note(`без отличий, кроме адресов: ${same} документов`);
-});
-
-let bad = 0;
-for (const r of results) {
-  if (r.fails.length) bad++;
-  console.log(`${r.fails.length ? 'FAIL' : 'PASS'}  ${r.id.padEnd(3)} ${r.title}`);
-  r.fails.slice(0, 12).forEach((m) => console.log(`        - ${m}`));
-  if (r.fails.length > 12) console.log(`        … и ещё ${r.fails.length - 12}`);
-  r.notes.forEach((m) => console.log(`        · ${m}`));
+console.log('\n2. Проверка самой сверки: испорченные примеры и законные правки (в памяти, диск не меняется)');
+if (badRules) {
+  console.log('SKIP  примеры проверяются только на исправном наборе: сначала должны пройти правила из пункта 1');
+  summary.push('примеры не проверялись');
+} else {
+  const st = runSelftest(snap, reg);
+  st.lines.forEach((l) => console.log(l));
+  summary.push(`примеров верно ${st.spoiled + st.legit - st.bad} из ${st.spoiled + st.legit} (порча ${st.spoiled}, законные правки ${st.legit})`);
+  if (st.bad) ok = false;
 }
-console.log(`\n${bad ? 'СВЕРКА НЕ ПРОЙДЕНА' : 'СВЕРКА ПРОЙДЕНА'}: правил ${results.length}, с ошибками ${bad}. Копия: ${repo}. Исходный текст: ${BASE}. HEAD: ${git('rev-parse', '--short', 'HEAD').trim()}`);
-process.exit(bad ? 1 : 0);
+
+console.log('\n3. Ссылки на запуски CI по данным GitHub');
+if (!args.has('--online')) {
+  console.log('SKIP  не запрошено (ключ --online)');
+} else {
+  const o = await online(ciClaims(snap));
+  const state = o.fails.length ? 'FAIL' : o.blocked.size ? 'SKIP' : 'PASS';
+  console.log(`${state}  запуск существует, шёл на названном коммите и зелёный`);
+  o.fails.forEach((m) => console.log(`        - ${m}`));
+  if (o.blocked.size) console.log(`        · GitHub не ответил по ${o.blocked.size} запускам из ${o.runs} (${[...new Set(o.blocked.values())].join(', ')}): эти ссылки не проверены`);
+  console.log(`        · ссылок подтверждено: ${o.confirmed} из ${o.total}, разных запусков: ${o.runs}`);
+  summary.push(`ссылок на CI подтверждено по GitHub ${o.confirmed} из ${o.total}`);
+  if (o.fails.length) ok = false;
+}
+
+console.log(`\n4. Разовое деление ${BASE.slice(0, 7)} → ${SPLIT.slice(0, 7)} (читаются только эти два коммита)`);
+const rd = gitReader();
+if (!rd.available()) {
+  console.log('SKIP  в этой копии нет истории с этими коммитами (мелкая копия)');
+  summary.push('деление не проверялось: нет истории');
+} else {
+  const split = runSplitCheck(rd);
+  const badSplit = show(split);
+  const st = selftestSplit(rd);
+  st.lines.forEach((l) => console.log(l));
+  summary.push(`деление ${BASE.slice(0, 7)} → ${SPLIT.slice(0, 7)}: правил ${split.length - badSplit} из ${split.length}, примеров порчи ${st.total - st.bad} из ${st.total}`);
+  if (badSplit || st.bad) ok = false;
+}
+
+const sha = (process.env.GITHUB_SHA || git('rev-parse', 'HEAD').trim()).slice(0, 7);
+const dirty = git('status', '--porcelain', '--untracked-files=no').trim() ? ' (в рабочей копии есть незакоммиченные правки)' : '';
+const verdict = `${ok ? 'СВЕРКА ПРОЙДЕНА' : 'СВЕРКА НЕ ПРОЙДЕНА'} на ${sha}${dirty}: ${summary.join('; ')}.`;
+console.log('\n' + verdict);
+if (process.env.GITHUB_ACTIONS) {
+  console.log(`::${ok ? 'notice' : 'error'} title=Spec set check::${verdict.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
+}
+process.exit(ok ? 0 : 1);

@@ -1,0 +1,28 @@
+name: Spec set check
+on: [push, pull_request]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  spec-check:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the one-off split proof reads two pinned commits.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check the spec set (rules, self-test, CI links, split proof)
+        run: node scripts/spec-check/spec-check.mjs --online
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: The check leaves the working copy untouched
+        shell: bash
+        run: |
+          changes="$(git status --porcelain)"
+          if [ -n "$changes" ]; then echo "$changes"; exit 1; fi

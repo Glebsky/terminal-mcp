@@ -1,6 +1,8 @@
 // Объявленное деление шага 0.3: какие разделы исходного файла в какой части лежат и какие строки-заголовки добавлены.
 // Исходный текст берётся из коммита BASE. Раздел начинается со своей строки start и идёт до следующей.
-export const BASE = process.env.SPEC_BASE || '6e691bc';
+// Оба коммита закреплены: BASE хранит текст до деления, SPLIT сам коммит деления. Проверка читает только их.
+export const BASE = '6e691bce5fd8151c05924279fdc485241219de35';
+export const SPLIT = '1164abd12b919fe89e229ac10ffa52ad99deaf5c';
 export const LIMIT = 18000;
 export const DIR = 'docs/spec/';
 const d = DIR;
@@ -9,7 +11,7 @@ const d = DIR;
 export const unsplit = ['README.md', 'PLAN.md', 'DECISIONS.md', 'ROADMAP.md', 'SPEC-016-tools-parity.md', 'SPEC-018-public-launch.md', 'SPEC-021-agent-swarm.md'].map((f) => d + f);
 
 // Документы, где кроме адресов ссылок есть объявленные правки руками (карта файлов, состояние, задачи).
-export const handEdited = [d + 'README.md', d + 'PLAN.md', d + 'DECISIONS.md', 'AGENTS.md'];
+export const handEdited = [d + 'README.md', d + 'PLAN.md', 'AGENTS.md'];
 
 export const HEADER_OPEN = '<!-- part-header -->';
 export const HEADER_CLOSE = '<!-- /part-header -->';
