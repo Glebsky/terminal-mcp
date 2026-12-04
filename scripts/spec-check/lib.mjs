@@ -57,6 +57,13 @@ export function links(text) {
     if (isExternal(m[1])) continue;
     out.push({ target: m[1], line: text.slice(0, m.index).split('\n').length });
   }
+  // Ссылки-сноски `[метка]: цель` и адреса в href и src. Блоки кода и код в строке пропускаются: там это примеры.
+  for (const { l, n } of outsideFences(text)) {
+    const plain = l.replace(/`[^`]*`/g, '');
+    const def = /^ {0,3}\[(?!\^)[^\]\n]+\]:\s+<?([^\s>]+)>?/.exec(plain);
+    if (def && !isExternal(def[1])) out.push({ target: def[1], line: n });
+    for (const m of plain.matchAll(/\b(?:href|src)=["']([^"'\s]+)["']/g)) if (!isExternal(m[1])) out.push({ target: m[1], line: n });
+  }
   return out;
 }
 export function mapLinks(text, fn) {

@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { repo, git, loadWorkingCopy, REPO_SLUG } from './lib.mjs';
-import { runRules, growRegistry, printRegistry, ciClaims } from './rules.mjs';
+import { runRules, growRegistry, printRegistry, ciClaims, judgeRun } from './rules.mjs';
+import { historyReader, runHistory, selftestHistory } from './history-check.mjs';
 import { runSelftest } from './selftest.mjs';
 import { gitReader, runSplitCheck, selftestSplit, BASE, SPLIT } from './split-check.mjs';
 
@@ -67,15 +68,10 @@ async function online(claims) {
   let confirmed = 0;
   for (const c of claims) {
     if (!c.run) continue;
-    const x = info.get(c.run);
-    const at = `${c.file}:${c.line}: запуск ${c.run}`;
-    if (x.blocked) { blocked.set(c.run, x.blocked); continue; }
-    if (x.missing) { fails.push(`${at}: на GitHub такого запуска нет`); continue; }
-    const shaOk = c.shas.some((s) => x.sha.startsWith(s));
-    const green = x.status === 'completed' && x.conclusion === 'success';
-    if (!shaOk) fails.push(`${at} шёл на коммите ${x.sha.slice(0, 7)}, а в строке названы ${c.shas.join(', ') || 'никакие'}`);
-    if (!c.red && !green) fails.push(`${at}: ${x.status}, итог ${x.conclusion}, а записан как зелёный`);
-    if (shaOk && (c.red || green)) confirmed++;
+    const j = judgeRun(c, info.get(c.run));
+    if (j.blocked) { blocked.set(c.run, j.blocked); continue; }
+    for (const m of j.fails) fails.push(`${c.file}:${c.line}: запуск ${c.run}: ${m}`);
+    if (!j.fails.length) confirmed++;
   }
   return { fails, blocked, confirmed, total: claims.filter((c) => c.run).length, runs: runs.length };
 }
@@ -96,7 +92,8 @@ if (badRules) {
 } else {
   const st = runSelftest(snap, reg);
   st.lines.forEach((l) => console.log(l));
-  summary.push(`примеров верно ${st.spoiled + st.legit - st.bad} из ${st.spoiled + st.legit} (порча ${st.spoiled}, законные правки ${st.legit})`);
+  const all = st.spoiled + st.legit + st.judge;
+  summary.push(`примеров верно ${all - st.bad} из ${all} (порча ${st.spoiled}, законные правки ${st.legit}, решения по запускам ${st.judge})`);
   if (st.bad) ok = false;
 }
 
@@ -126,6 +123,20 @@ if (!rd.available()) {
   st.lines.forEach((l) => console.log(l));
   summary.push(`деление ${BASE.slice(0, 7)} → ${SPLIT.slice(0, 7)}: правил ${split.length - badSplit} из ${split.length}, примеров порчи ${st.total - st.bad} из ${st.total}`);
   if (badSplit || st.bad) ok = false;
+}
+
+console.log('\n5. История этапа 0 (читаются только закреплённые коммиты)');
+const hr = historyReader();
+if (!hr.available()) {
+  console.log('SKIP  в этой копии нет истории с этими коммитами (мелкая копия)');
+  summary.push('история этапа 0 не проверялась: нет истории');
+} else {
+  const proofs = runHistory(hr);
+  const badProofs = show(proofs);
+  const st = selftestHistory(hr);
+  st.lines.forEach((l) => console.log(l));
+  summary.push(`история этапа 0: доказательств ${proofs.length - badProofs} из ${proofs.length}, примеров порчи ${st.total - st.bad} из ${st.total}`);
+  if (badProofs || st.bad) ok = false;
 }
 
 const sha = (process.env.GITHUB_SHA || git('rev-parse', 'HEAD').trim()).slice(0, 7);

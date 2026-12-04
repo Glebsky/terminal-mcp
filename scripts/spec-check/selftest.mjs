@@ -1,7 +1,7 @@
 // Проверка самой сверки. Набор портится в памяти, диск не меняется.
 // Испорченный пример обязан уронить ровно названные правила; законная правка обязана пройти все.
 import { DIR, REPO_SLUG, cloneSnap } from './lib.mjs';
-import { runRules, growRegistry, stepRows, STATES } from './rules.mjs';
+import { runRules, growRegistry, stepRows, STATES, judgeRun, ciClaims } from './rules.mjs';
 
 const f = (name) => DIR + name;
 const PLAN = f('PLAN.md');
@@ -22,6 +22,14 @@ const mapLines = (t, test, fn) => t.split('\n').map((l) => (test(l) ? fn(l) : l)
 const lastCell = (l, value) => l.replace(/\|[^|]*\|\s*$/, `| ${value} |`);
 const isRow = (id) => (l) => l.startsWith(`| ${id} `);
 const stateOf = (r) => STATES.find((w) => r.state.startsWith(w));
+function swapRows(t, x, y) {
+  const lines = t.split('\n');
+  const a = lines.findIndex(isRow(x));
+  const b = lines.findIndex(isRow(y));
+  if (a < 0 || b < 0) throw new Error(`нет строк шагов ${x} и ${y}`);
+  [lines[a], lines[b]] = [lines[b], lines[a]];
+  return lines.join('\n');
+}
 
 // Раздел «Сейчас» переписывается по таблице шагов: так выглядит честный переход шага в новое состояние.
 function syncNow(plan) {
@@ -62,6 +70,11 @@ const SPOILED = [
   ['флажок задачи вне PLAN', ['STATE'], (s) => append(s, README, '\n- [ ] проверить набор\n')],
   ['колонка «Состояние» вне PLAN', ['STATE'], (s) => append(s, f('ROADMAP.md'), '\n| Спека | Состояние |\n|---|---|\n| 012 | не начата |\n')],
   ['строка «Статус» вне PLAN', ['STATE'], (s) => append(s, f('SPEC-021-agent-swarm.md'), '\nСтатус: в работе\n')],
+  ['документ во вложенной папке набора', ['SET'], (s) => add(s, f('parts/SPEC-098-nested.md'), '# SPEC-098 · Вложенный файл\n')],
+  ['ссылка-сноска на файл, которого нет', ['LINKS'], (s) => append(s, f('ROADMAP.md'), '\n[план]: PLAN-2.md\n')],
+  ['адрес в href на файл, которого нет', ['LINKS'], (s) => append(s, f('ROADMAP.md'), '\n<a href="PLAN-2.md">план</a>\n')],
+  ['строки шагов R1 и R2a переставлены', ['STEPS'], (s) => edit(s, PLAN, (t) => swapRows(t, 'R1', 'R2a'))],
+  ['шаг с буквой R зависит от шага, который стоит ниже', ['STEPS'], (s) => edit(s, PLAN, (t) => mapLines(t, isRow('R2a'), (l) => l.replace('| R1 |', '| R3b |')))],
 ];
 
 const LEGIT = [
@@ -91,6 +104,20 @@ const LEGIT = [
   }],
   ['слова «состояние» и «в работе» в обычном тексте вне PLAN', (s) => append(s, f('ROADMAP.md'), '\nСостояние дел записано в плане, а эта спека сейчас в работе.\n')],
   ['флажок внутри блока кода вне PLAN', (s) => append(s, README, '\n```\n- [ ] пример флажка в блоке кода\n```\n')],
+  ['ссылка-сноска и адрес в href на существующий файл; href в коде как пример', (s) => append(s, f('ROADMAP.md'), '\n[план]: PLAN.md#now\n\n<a href="PLAN.md">план</a>, а `href="NOPE.md"` здесь только пример.\n\n```\n<a href="NOPE.md">пример в блоке кода</a>\n```\n')],
+];
+
+const claim = (red) => ({ shas: ['abc1234'], red });
+const ghRun = (conclusion, sha = 'abc1234def0', status = 'completed') => ({ sha, status, conclusion });
+const JUDGE = [
+  ['зелёная ссылка, запуск прошёл', claim(false), ghRun('success'), 'ok'],
+  ['зелёная ссылка, запуск не прошёл', claim(false), ghRun('failure'), 'fail'],
+  ['красная ссылка, запуск не прошёл', claim(true), ghRun('failure'), 'ok'],
+  ['красная ссылка, а запуск прошёл', claim(true), ghRun('success'), 'fail'],
+  ['запуск шёл на другом коммите', claim(false), ghRun('success', 'fff0000aaa1'), 'fail'],
+  ['запуск ещё идёт', claim(false), ghRun(null, 'abc1234def0', 'in_progress'), 'fail'],
+  ['запуска нет на GitHub', claim(false), { missing: true }, 'fail'],
+  ['GitHub не ответил', claim(false), { blocked: 'HTTP 403' }, 'blocked'],
 ];
 
 export function runSelftest(snap, reg) {
@@ -119,5 +146,22 @@ export function runSelftest(snap, reg) {
     if (!ok) bad++;
     lines.push(`${ok ? 'OK  ' : 'BAD '} законная правка: ${name}: ${ok ? 'все правила прошли' : 'упали ' + got.join(', ')}`);
   }
-  return { lines, bad, spoiled: SPOILED.length, legit: LEGIT.length };
+  const words = { ok: 'принят', fail: 'отклонён', blocked: 'не проверен' };
+  for (const [name, c, x, expect] of JUDGE) {
+    const j = judgeRun(c, x);
+    const got = j.blocked ? 'blocked' : j.fails.length ? 'fail' : 'ok';
+    if (got !== expect) bad++;
+    lines.push(`${got === expect ? 'OK  ' : 'BAD '} решение по запуску: ${name}: ${words[got]}${got === expect ? '' : `; ожидалось: ${words[expect]}`}`);
+  }
+  // Красным запуск называет только текст самой ссылки, а не слова рядом.
+  let marks = 'ОШИБКА ПРИМЕРА';
+  try {
+    const s = cloneSnap(snap);
+    append(s, PLAN, `\nПроба: \`abcdef1\`, [красный запуск](${RUN}1), рядом [CI](${RUN}2), который раньше упал.\n`);
+    const red = (run) => ciClaims(s).find((c) => c.run === run)?.red;
+    marks = `${red('1')}, ${red('2')}`;
+  } catch (e) { marks += ': ' + e.message; }
+  if (marks !== 'true, false') bad++;
+  lines.push(`${marks === 'true, false' ? 'OK  ' : 'BAD '} решение по запуску: красной считается ссылка с текстом «красный запуск», а не слово «упал» рядом: ${marks}`);
+  return { lines, bad, spoiled: SPOILED.length, legit: LEGIT.length, judge: JUDGE.length + 1 };
 }

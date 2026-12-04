@@ -23,7 +23,11 @@ function checkSet(snap, fail, note) {
   }
   for (const f of set) if (!listed.has(f)) fail(`${f}: файла нет в карте файлов README`);
   for (const f of listed) if (!snap.md.has(f)) fail(`${f}: назван в карте файлов README, а файла нет`);
-  for (const p of snap.paths) if (p.startsWith(DIR) && !/\.md$/i.test(p)) fail(`${p}: в наборе лежит не документ`);
+  for (const p of snap.paths) {
+    if (!p.startsWith(DIR)) continue;
+    if (p.slice(DIR.length).includes('/')) fail(`${p}: в наборе нет вложенных папок`);
+    else if (!/\.md$/i.test(p)) fail(`${p}: в наборе лежит не документ`);
+  }
   note(`файлов в наборе: ${set.length}`);
 }
 
@@ -113,17 +117,21 @@ function checkIds(snap, reg, fail, note) {
 }
 
 // ---------- CI: ссылки на запуски GitHub Actions ----------
-const RUN_ANY = /https?:\/\/github\.com\/[^\s)>\]]*actions\/runs\/[^\s)>\]]*/g;
+const RUN_ANY = /(?:\[([^\]]*)\]\()?(https?:\/\/github\.com\/[^\s)>\]]*actions\/runs\/[^\s)>\]]*)/g;
 const RUN_OK = new RegExp(`^https://github\\.com/${REPO_SLUG}/actions/runs/(\\d+)$`);
 export function ciClaims(snap) {
   const out = [];
   for (const f of setFiles(snap)) {
     snap.md.get(f).split('\n').forEach((l, i) => {
-      const urls = (l.match(RUN_ANY) || []).map((u) => u.replace(/[.,;:]+$/, ''));
-      if (!urls.length) return;
+      const found = [...l.matchAll(RUN_ANY)];
+      if (!found.length) return;
       const shas = [...l.matchAll(/`([0-9a-f]{7,40})`/g)].map((m) => m[1]);
-      const red = /красн|упал|не прошл/i.test(l);
-      for (const url of urls) out.push({ file: f, line: i + 1, url, run: RUN_OK.exec(url)?.[1] ?? null, shas, red });
+      for (const m of found) {
+        const url = m[2].replace(/[.,;:]+$/, '');
+        // Красным запуск называет только текст самой ссылки: [красный запуск](адрес). Слова рядом ничего не меняют.
+        const red = /красн|упал|не прош/i.test(m[1] ?? '');
+        out.push({ file: f, line: i + 1, url, run: RUN_OK.exec(url)?.[1] ?? null, shas, red });
+      }
     });
   }
   return out;
@@ -143,8 +151,23 @@ function checkCi(snap, reg, fail, note) {
   note(`ссылок на запуски: ${claims.length}, разных запусков: ${have.size}`);
 }
 
+// Решение по одной ссылке на запуск по данным GitHub. Чистая функция: сеть спрашивает spec-check.mjs.
+// x: { blocked } когда GitHub не ответил, { missing } когда запуска нет, иначе { sha, status, conclusion }.
+export function judgeRun(c, x) {
+  if (x.blocked) return { blocked: x.blocked, fails: [] };
+  if (x.missing) return { fails: ['на GitHub такого запуска нет'] };
+  const fails = [];
+  if (!c.shas.some((s) => x.sha.startsWith(s))) fails.push(`шёл на коммите ${x.sha.slice(0, 7)}, а в строке названы ${c.shas.join(', ') || 'никакие'}`);
+  const green = x.status === 'completed' && x.conclusion === 'success';
+  if (x.status !== 'completed') fails.push(`ещё не завершён (${x.status})`);
+  else if (c.red && green) fails.push('записан как красный, а на GitHub он зелёный');
+  else if (!c.red && !green) fails.push(`итог ${x.conclusion}, а записан как зелёный`);
+  return { fails };
+}
+
 // ---------- STEPS: таблицы шагов в PLAN ----------
 const STEP = /(?<![\d.])\d\.\d(?![\d.])|П\.\d/g;
+const RSTEP = /(?<![\p{L}\p{N}_-])R\d[a-z]?(?:, часть \d)?/gu;
 const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
 const stateWord = (s) => STATES.find((w) => s === w || (s.startsWith(w) && !/[\p{L}\p{N}]/u.test(s[w.length])));
 export function stepRows(plan, fail = () => {}) {
@@ -161,7 +184,21 @@ export function stepRows(plan, fail = () => {}) {
       if (c.length !== head.length) { fail(`PLAN:${i + 1}: в строке шага ${c.length} ячеек вместо ${head.length}`); continue; }
       const num = /^(\d)\.(\d)/.exec(c[0]);
       const par = /^П\.(\d)/.exec(c[0]);
-      rows.push({ line: i + 1, name: c[0], id: num ? num[0] : par ? par[0] : null, order: num ? Number(num[1]) * 10 + Number(num[2]) : par ? 1000 + Number(par[1]) : null, deps: dep < 0 ? '' : c[dep], state: c[c.length - 1] });
+      const rk = !num && !par ? /^R(\d)([a-z]?)(?:, часть (\d))?/.exec(c[0]) : null;
+      rows.push({
+        line: i + 1,
+        name: c[0],
+        id: num ? num[0] : par ? par[0] : null,
+        order: num ? Number(num[1]) * 10 + Number(num[2]) : par ? 1000 + Number(par[1]) : null,
+        // Шаг с буквой R: «R2a», «R3a, часть 1». Порядок: номер, буква, часть.
+        rname: rk ? rk[0] : null,
+        rbase: rk ? `R${rk[1]}${rk[2]}` : null,
+        rorder: rk ? Number(rk[1]) * 10000 + (rk[2] ? rk[2].charCodeAt(0) - 96 : 0) * 100 + Number(rk[3] ?? 0) : null,
+        // У строки вида «1.2 · R3b» имя с буквой R служит вторым именем шага.
+        aliases: num || par ? [...c[0].matchAll(RSTEP)].map((m) => m[0]) : [],
+        deps: dep < 0 ? '' : c[dep],
+        state: c[c.length - 1],
+      });
     }
   }
   return rows;
@@ -174,17 +211,27 @@ function checkSteps(snap, fail, note) {
   const seen = new Set();
   const before = new Set();
   let last = -1;
+  let lastR = -1;
   for (const r of rows) {
     if (!stateWord(r.state)) fail(`шаг ${r.name}: состояние «${r.state.slice(0, 40)}» начинается не с разрешённого слова (${STATES.join(' / ')})`);
     if (seen.has(r.name)) fail(`шаг ${r.name} записан дважды`);
     seen.add(r.name);
-    if (r.id === null) continue;
-    if (r.order <= last) fail(`шаг ${r.id} стоит не по порядку`);
-    last = r.order;
-    for (const m of r.deps.split(/\.\s/)[0].matchAll(STEP)) {
-      if (!before.has(m[0])) fail(`шаг ${r.id} зависит от шага ${m[0]}, которого нет выше по плану`);
+    const key = r.id ?? r.rname;
+    if (key === null) { fail(`шаг «${r.name.slice(0, 30)}»: номер шага должен быть вида 0.1, П.1 или R1`); continue; }
+    if (r.id !== null) {
+      if (r.order <= last) fail(`шаг ${r.id} стоит не по порядку`);
+      last = r.order;
+    } else {
+      if (r.rorder <= lastR) fail(`шаг ${r.rname} стоит не по порядку`);
+      lastR = r.rorder;
     }
-    before.add(r.id);
+    const deps = r.deps.split(/\.\s/)[0];
+    for (const m of [...deps.matchAll(STEP), ...deps.matchAll(RSTEP)]) {
+      if (!before.has(m[0])) fail(`шаг ${key} зависит от шага ${m[0]}, которого нет выше по плану`);
+    }
+    before.add(key);
+    if (r.rbase) before.add(r.rbase);
+    for (const a of r.aliases) before.add(a);
   }
   const now = section(plan, 'Сейчас');
   if (now === null) { fail('в PLAN нет раздела «Сейчас»'); return; }
