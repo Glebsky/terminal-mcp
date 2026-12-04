@@ -12,4 +12,8 @@ if (!process.env.MCP_URL) node(['node_modules/typescript/bin/tsc','-p','tsconfig
 const files=readdirSync(new URL('../tests/conformance/',import.meta.url)).filter(x=>x.endsWith('.test.mjs')).sort();
 if (!files.length) throw new Error('No conformance tests found');
 // Explicit files work on Windows and Node 20; no shell-specific wildcard expansion.
-node(['--test','--test-concurrency=1',...files.map(name=>'tests/conformance/'+name)]);
+// On GitHub Actions the reason of each failure and the recorded evidence also go to the run page.
+const report = process.env.GITHUB_ACTIONS
+  ? ['--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter='+new URL('./test-annotations.mjs',import.meta.url).href,'--test-reporter-destination=stdout']
+  : [];
+node(['--test','--test-concurrency=1',...report,...files.map(name=>'tests/conformance/'+name)]);
