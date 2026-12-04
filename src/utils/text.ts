@@ -1,5 +1,6 @@
 // Boundary-safe helpers for tools that return text in pieces (SPEC-005 FR-5, SPEC-006).
 import { execFileSync } from "node:child_process";
+import * as path from "node:path";
 
 export const isUtf8Continuation = (byte: number) => (byte & 0xc0) === 0x80;
 
@@ -91,13 +92,25 @@ export function snippetAround(line: string, index: number, maxChars = 500): stri
 const ANSI_LABELS: Record<string, string> = { "932": "shift_jis", "936": "gbk", "949": "euc-kr", "950": "big5" };
 let legacy: TextDecoder | null | undefined;
 
+/**
+ * Full path of the system reg.exe (SPEC-006 FR-3.5). A bare "reg" is looked up in the working folder first,
+ * then in PATH, so a file planted there would be run. Null unless SystemRoot is a full path with a drive
+ * letter: any other value would lead back into the working folder (FR-3.6).
+ */
+function systemReg(): string | null {
+  const root = process.env.SystemRoot;
+  return root && /^[A-Za-z]:[\\/]/.test(root) ? path.win32.join(root, "System32", "reg.exe") : null;
+}
+
 /** Decoder for the system ANSI code page (e.g. windows-1251) on Windows; null elsewhere or for UTF-8 systems. */
 export function legacyDecoder(): TextDecoder | null {
   if (legacy !== undefined) return legacy;
   legacy = null;
   if (process.platform !== "win32") return legacy;
+  const reg = systemReg();
+  if (!reg) return legacy;
   try {
-    const out = execFileSync("reg", ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "/v", "ACP"], {
+    const out = execFileSync(reg, ["query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage", "/v", "ACP"], {
       encoding: "utf8",
       windowsHide: true,
       timeout: 3000,
