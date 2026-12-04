@@ -131,9 +131,9 @@ if (!hr.available()) {
   console.log('SKIP  в этой копии нет истории с этими коммитами (мелкая копия)');
   summary.push('история этапа 0 не проверялась: нет истории');
 } else {
-  const proofs = runHistory(hr);
+  const proofs = await runHistory(hr);
   const badProofs = show(proofs);
-  const st = selftestHistory(hr);
+  const st = await selftestHistory(hr);
   st.lines.forEach((l) => console.log(l));
   summary.push(`история этапа 0: доказательств ${proofs.length - badProofs} из ${proofs.length}, примеров порчи ${st.total - st.bad} из ${st.total}`);
   if (badProofs || st.bad) ok = false;

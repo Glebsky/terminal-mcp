@@ -66,6 +66,20 @@ function sectionIds(rd, c) {
 }
 const tokens = (rd, c, re) => new Set(setOf(rd, c).flatMap((f) => [...rd.read(c, f).matchAll(re)].map((m) => m[0])));
 
+// Правила сверки из закреплённого коммита, загруженные в память: на диск ничего не пишется.
+// В тексте меняются ровно два места, оба вне правил: откуда rules.mjs берёт lib.mjs и как lib.mjs узнаёт свою папку.
+const once = (text, find, to, where) => {
+  if (text.split(find).length !== 2) throw new Error(`${where}: ожидалось одно место «${find}»`);
+  return text.replace(find, () => to);
+};
+const dataUrl = (src) => 'data:text/javascript;base64,' + Buffer.from(src, 'utf8').toString('base64');
+async function pinnedCheck(rd, commit) {
+  const lib = dataUrl(once(rd.read(commit, 'scripts/spec-check/lib.mjs'), 'fileURLToPath(import.meta.url)', 'process.cwd()', 'lib.mjs'));
+  const rules = dataUrl(once(rd.read(commit, 'scripts/spec-check/rules.mjs'), "from './lib.mjs'", `from '${lib}'`, 'rules.mjs'));
+  const [r, l] = await Promise.all([import(rules), import(lib)]);
+  return { runRules: r.runRules, growRegistry: r.growRegistry, makeSnap: l.makeSnap };
+}
+
 const PROOFS = [
   ['HM3', 'M3', `шаг 0.2 (${short(PINS.b)}): состояние, порядок работ и долги есть только в PLAN; README, ROADMAP и AGENTS ведут в PLAN`, (rd, fail, note) => {
     const { a, b } = PINS;
@@ -143,7 +157,7 @@ const PROOFS = [
     if (!changed.length) fail('между коммитами нет изменений');
     note(`изменено файлов: ${changed.length}`);
   }],
-  ['HK7', 'K7', `перед шагом 0.4 (${short(PINS.c)}): в наборе были ошибки, которые ловит правило STEPS, и не было реестра`, (rd, fail, note) => {
+  ['HK7', 'K7', `сверка шага 0.4 (правила из ${short(PINS.d)}) падает на наборе перед шагом (${short(PINS.c)}) по нужной причине; реестра тогда не было`, async (rd, fail, note) => {
     const { c } = PINS;
     if (rd.tree(c).includes('scripts/spec-check/registry.json')) fail('реестр уже был в репозитории');
     const plan = rd.read(c, PLAN);
@@ -154,6 +168,22 @@ const PROOFS = [
     const working = rows.filter((r) => r[r.length - 1].startsWith('в работе')).map((r) => r[0]);
     if (!(now && now[1] === '0.3' && working.length === 0)) fail(`ожидалось: «Сейчас» называет в работе шаг 0.3, а в таблицах в работе нет ни одного; найдено: «Сейчас» ${now?.[1] ?? 'ничего'}, в таблицах ${working.join(', ') || 'ничего'}`);
     note(`строк шагов: ${rows.length}; шаг 0.3 записан словом «отправлен»; «Сейчас» называл в работе шаг 0.3, в таблицах в работе не было ни одного`);
+    // Сама сверка шага 0.4: её правила берутся из коммита шага и запускаются в памяти на наборе до шага.
+    const old = await pinnedCheck(rd, PINS.d);
+    const tree = rd.tree(c);
+    const md = new Map(tree.filter((p) => /\.md$/i.test(p) && !/(^|\/)node_modules\//.test(p)).map((p) => [p, rd.read(c, p)]));
+    const snap = old.makeSnap(md, new Set(tree));
+    const failed = (reg) => old.runRules(snap, reg).filter((r) => r.fails.length);
+    const bare = failed(null).map((r) => r.id).sort().join(', ');
+    if (bare !== 'CI, IDS, STEPS') fail(`без реестра сверка шага 0.4 должна упасть на CI, IDS и STEPS; упала на: ${bare || 'ни на чём'}`);
+    const withReg = failed(old.growRegistry(snap, null));
+    const steps = withReg.length === 1 && withReg[0].id === 'STEPS' ? withReg[0].fails : null;
+    if (!steps) fail(`с реестром, собранным из того же набора, сверка шага 0.4 должна упасть только на STEPS; упала на: ${withReg.map((r) => r.id).join(', ') || 'ни на чём'}`);
+    else {
+      if (!steps.some((m) => m.includes('шаг 0.3') && m.includes('отправлен'))) fail('среди ошибок STEPS нет ошибки о состоянии шага 0.3');
+      if (!steps.some((m) => m.includes('«Сейчас»'))) fail('среди ошибок STEPS нет ошибки о разделе «Сейчас»');
+      note(`правила из ${short(PINS.d)} на наборе ${short(c)}: без реестра упали ${bare}; с реестром только STEPS, ошибок ${steps.length}: ${steps.map((m) => m.slice(0, 60)).join(' / ')}`);
+    }
   }],
   ['HK8', 'K8', `шаг 0.4 (${short(PINS.c)} → ${short(PINS.d)}): изменены только разрешённые файлы; критерии шагов 0.2 и 0.3 перенесены дословно`, (rd, fail, note) => {
     const { c, d } = PINS;
@@ -178,17 +208,19 @@ const PROOFS = [
   }],
 ];
 
-export function runHistory(rd = historyReader()) {
-  return PROOFS.map(([id, criterion, title, fn]) => {
+export async function runHistory(rd = historyReader()) {
+  const results = [];
+  for (const [id, criterion, title, fn] of PROOFS) {
     const fails = [];
     const notes = [];
-    try { fn(rd, (m) => fails.push(m), (m) => notes.push(m)); } catch (e) { fails.push('доказательство не выполнилось: ' + e.message); }
-    return { id, title: `${title} (критерий ${criterion})`, fails, notes };
-  });
+    try { await fn(rd, (m) => fails.push(m), (m) => notes.push(m)); } catch (e) { fails.push('доказательство не выполнилось: ' + e.message); }
+    results.push({ id, title: `${title} (критерий ${criterion})`, fails, notes });
+  }
+  return results;
 }
 
 // Проверка самих доказательств: порча в памяти обязана уронить ровно названное доказательство.
-export function selftestHistory(rd = historyReader()) {
+export async function selftestHistory(rd = historyReader()) {
   const { pre, a, b, c, d } = PINS;
   const text = (commit, file, fn) => ({ read: (cc, p) => { const t = rd.read(cc, p); return cc === commit && p === file ? fn(t) : t; } });
   const diff = (x, y, extra, only) => ({ changed: (p, q, ...paths) => { const list = rd.changed(p, q, ...paths); return p === x && q === y && (!only || paths.includes(only)) ? [...list, extra] : list; } });
@@ -200,14 +232,15 @@ export function selftestHistory(rd = historyReader()) {
     ['шаг 0.2 изменил аудит', diff(pre, b, 'docs/audit/2026-11-28-zeroide-parity.md', 'docs/audit'), 'HM5'],
     ['шаг 0.2 изменил код', diff(a, b, 'src/index.ts'), 'HM7'],
     ['перед шагом 0.4 раздел «Сейчас» сходился с таблицей', text(c, PLAN, (t) => t.replace(/^- \*\*В работе:\*\* шаг 0\.3/m, '- **В работе:** ничего; раньше шаг 0.3')), 'HK7'],
+    ['сверка шага 0.4 не замечает ошибок в шагах прежнего набора', text(d, 'scripts/spec-check/rules.mjs', (t) => t.replace('function checkSteps(snap, fail, note) {', 'function checkSteps(snap, fail, note) { return;')), 'HK7'],
     ['шаг 0.4 изменил код сервера', diff(c, d, 'src/index.ts'), 'HK8'],
     ['критерий M3 перенесён с правкой', text(d, SPEC000, (t) => t.replace('- M3. В README нет таблиц состояния', '- M3. В README нет таблиц')), 'HK8'],
   ];
   const lines = [];
   let bad = 0;
-  const base = runHistory(rd).filter((r) => r.fails.length).length;
+  const base = (await runHistory(rd)).filter((r) => r.fails.length).length;
   for (const [name, patch, expect] of cases) {
-    const failed = runHistory({ ...rd, ...patch }).filter((r) => r.fails.length).map((r) => r.id);
+    const failed = (await runHistory({ ...rd, ...patch })).filter((r) => r.fails.length).map((r) => r.id);
     const ok = base === 0 && failed.join() === expect;
     if (!ok) bad++;
     lines.push(`${ok ? 'OK  ' : 'BAD '} порча: ${name}: упали ${failed.join(', ') || 'никакие'}${ok ? '' : `; ожидалось ${expect}`}`);
