@@ -44,6 +44,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build the TS reference server, the oracle of the comparison below
         run: npm run build:server
+      - name: Prove the comparison of trees that checks what the mutating file tools leave on disk
+        run: node --test tests/rust/tree-snapshot.test.mjs
       - name: Select the tested Windows toolchain
         run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --no-self-update
       - name: Check formatting
