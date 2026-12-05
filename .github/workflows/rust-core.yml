@@ -93,3 +93,8 @@ jobs:
           # The log of a run needs a sign-in. Why a test failed is also said on the page of the run.
           $report | Where-Object { $_ -match 'AssertionError' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
           exit $failed
+      - name: Ask every tool that changes files to change a folder that keeps being swapped for one outside FILES_ROOT
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/files-write-race.test.mjs
