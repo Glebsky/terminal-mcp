@@ -88,4 +88,8 @@ jobs:
         shell: pwsh
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
-          node --test tests/rust/files-write.test.mjs
+          node --test tests/rust/files-write.test.mjs | Tee-Object -Variable report
+          $failed = $LASTEXITCODE
+          # The log of a run needs a sign-in. Why a test failed is also said on the page of the run.
+          $report | Where-Object { $_ -match 'AssertionError' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
+          exit $failed
