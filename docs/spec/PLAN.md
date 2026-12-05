@@ -122,7 +122,7 @@
 - [x] 2. Снимок дерева: `tests/rust/_tree.mjs`. Проверка первой: `node --test tests/rust/tree-snapshot.test.mjs`.
 - [x] 3. Rust 1.100.1 на рабочем ПК; `cargo test` и шесть прежних наборов `tests/rust/` зелёные на `1fa1715`.
 - [ ] 4. Проверка первой: `tests/rust/files-write.test.mjs` и шаг в `rust-core.yml`; красный запуск по причине «в каталоге шесть инструментов» записан в журнал (AC1).
-- [ ] 5. Проба вызовов Windows относительно открытого объекта: `crates/handles` и его тесты.
+- [x] 5. Проба вызовов Windows относительно открытого объекта: `crates/handles` и его тесты.
 - [ ] 6. Деление `files.rs` и типизированные ошибки отдельным коммитом; прежние наборы без правки ожиданий (AC16).
 - [ ] 7. Общие части записи; `file_mkdir`, `file_write`, `file_replace`: по коммиту на инструмент.
 - [ ] 8. `file_delete`, `file_move`; `tests/rust/files-write-race.test.mjs` (AC14).
