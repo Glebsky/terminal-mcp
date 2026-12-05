@@ -15,7 +15,7 @@ const binary = process.env.RUST_MCP_BIN || path.join(repo, 'target', 'debug', ex
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Tools the Rust server implements, in the order the TS server registers them (SPEC-011). Nothing else is advertised.
-export const NATIVE_TOOLS = ['file_read', 'file_write', 'file_search', 'file_list', 'file_stat', 'file_mkdir', 'workspace_get_cwd', 'workspace_set_cwd'];
+export const NATIVE_TOOLS = ['file_read', 'file_write', 'file_replace', 'file_search', 'file_list', 'file_stat', 'file_mkdir', 'workspace_get_cwd', 'workspace_set_cwd'];
 const contract = JSON.parse(await fs.readFile(new URL('../../contracts/tools.json', import.meta.url), 'utf8'));
 /** Their descriptors from the locked contract: as registered, or sorted by name the way `toolContract` returns them. */
 export const nativeCatalog = (sorted = false) =>

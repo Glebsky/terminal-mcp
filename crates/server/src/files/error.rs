@@ -29,6 +29,12 @@ pub enum Refusal {
     Invalid(String),
     /// More bytes than `MAX_FILE_BYTES`. `what` has them: `Write`, `File` or `Result`.
     TooLarge { what: &'static str, most: u64 },
+    /// The file is not UTF-8 text, so a replace would spoil it. It is named as the caller named it.
+    NotUtf8(String),
+    /// The text to replace is not in the file.
+    NotFound(String),
+    /// The text to replace is in the file more than once, and one place was asked for.
+    Repeated { times: u64, input: String },
 }
 
 impl fmt::Display for Refusal {
@@ -58,6 +64,18 @@ impl fmt::Display for Refusal {
             Self::IsDirectory(target) => write!(f, "Path is a directory: {target}"),
             Self::Invalid(words) => f.write_str(words),
             Self::TooLarge { what, most } => write!(f, "{what} exceeds MAX_FILE_BYTES ({most})"),
+            Self::NotUtf8(input) => write!(
+                f,
+                "File \"{input}\" is not valid UTF-8 (for example cp1251), so file_replace would corrupt it. Read it with encoding=base64 and write it back with file_write instead."
+            ),
+            Self::NotFound(input) => write!(
+                f,
+                "Target content was not found in file \"{input}\". Verify exact whitespace, indentation, and newlines."
+            ),
+            Self::Repeated { times, input } => write!(
+                f,
+                "Target content appears {times} times in file \"{input}\". Provide more unique surrounding context or set allow_multiple: true."
+            ),
         }
     }
 }

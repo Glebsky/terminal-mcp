@@ -10,7 +10,8 @@ use super::{
     stat::stamp,
 };
 use mcp_terminal_core::{
-    FILE_MKDIR, FILE_READ, FILE_WRITE, SET_CWD, Workspace, json::Json, paths, search::Query,
+    FILE_MKDIR, FILE_READ, FILE_REPLACE, FILE_WRITE, SET_CWD, Workspace, json::Json, paths,
+    search::Query,
 };
 use std::{
     fs, io,
@@ -452,4 +453,28 @@ fn a_link_to_a_file_is_written_through_and_a_whole_new_file_takes_its_name() {
     );
     assert_eq!(fs::read_to_string(&link).unwrap(), "+");
     assert_eq!(fs::read_to_string(&to).unwrap(), format!("{INSIDE}+"));
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_gets_nothing_replaced() {
+    let s = Swapped::new("replace");
+    let placed = s
+        .files
+        .place("flip/inside.txt", &s.root, FILE_REPLACE, false);
+    let judged = placed.unwrap().0;
+    let replace = || {
+        let target = judged.clone();
+        let files = &s.files;
+        s.told(files.replace_at("flip/inside.txt", target, "words", "WORDS", false))
+    };
+    assert!(replace().is_ok());
+    let inside = fs::read_to_string(s.at("root/flip/inside.txt")).unwrap();
+    assert_eq!(inside, "inside WORDS\n");
+    s.swap();
+    // The file of the same name outside has the text that was asked for: by its name it would change.
+    assert_eq!(replace(), Err(s.files.outside("flip/inside.txt")));
+    let outside = s.at("outside");
+    assert_eq!(listed(&outside), ["deep", "inside.txt", "only-outside.txt"]);
+    let kept = fs::read_to_string(s.at("outside/inside.txt")).unwrap();
+    assert!(kept.starts_with(SENTINEL) && kept.len() == OTHER);
 }

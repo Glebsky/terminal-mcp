@@ -1,7 +1,7 @@
 use crate::{files::Files, input::Input};
 use mcp_terminal_core::{
-    FILE_LIST, FILE_MKDIR, FILE_READ, FILE_SEARCH, FILE_STAT, FILE_WRITE, NATIVE_TOOLS,
-    SERVER_NAME, SET_CWD, json::Json,
+    FILE_LIST, FILE_MKDIR, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT, FILE_WRITE,
+    NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -155,6 +155,14 @@ fn answer(
             let append = input.flag("append");
             input.accept()?;
             files.write(path, &here(), data, base64, append)
+        }
+        FILE_REPLACE => {
+            let path = input.text("path");
+            let find = input.text("target");
+            let with = input.any("replacement");
+            let every = input.flag("allow_multiple");
+            input.accept()?;
+            files.replace(path, &here(), find, with, every)
         }
         FILE_MKDIR => {
             let path = input.text("path");

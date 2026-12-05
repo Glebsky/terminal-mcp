@@ -8,14 +8,14 @@ use super::{
     error::{EEXIST, EISDIR, ENOTDIR, EPERM, Refusal, absent, errno, failure, moved, node},
     held::{Held, Want, enter, held, hold, is_folder, link, verbatim},
 };
-use mcp_terminal_core::{FILE_MKDIR, FILE_WRITE, json::Json, paths, text};
+use mcp_terminal_core::{FILE_MKDIR, FILE_REPLACE, FILE_WRITE, json::Json, paths, text};
 use mcp_terminal_handles::{self as handles, Existing, Kind, Request};
 use std::{
     collections::hash_map::RandomState,
     ffi::OsStr,
     fs::{File, OpenOptions},
     hash::BuildHasher,
-    io::{self, Write},
+    io::{self, Read, Write},
     sync::atomic::{AtomicU32, Ordering},
     thread,
     time::Duration,
@@ -333,5 +333,116 @@ impl Files {
         let to = held(to.map_err(|error| failure(&error, "open", Some(file.target)))?);
         self.admit(&to, file.input, file.target, Some(file.tool))?;
         Ok(to.file)
+    }
+}
+
+impl Files {
+    /// `file_replace`: one text in a file for another. The rest of the file stays as it is.
+    pub fn replace(
+        &self,
+        input: &str,
+        cwd: &str,
+        find: &str,
+        with: &str,
+        every: bool,
+    ) -> Result<Json, Refusal> {
+        let (target, _) = self.place(input, cwd, FILE_REPLACE, false)?;
+        self.replace_at(input, target, find, with, every)
+    }
+    /// What `replace` answers about `target`, the path `place` let through for `input`.
+    pub(super) fn replace_at(
+        &self,
+        input: &str,
+        target: String,
+        find: &str,
+        with: &str,
+        every: bool,
+    ) -> Result<Json, Refusal> {
+        // From the read to the write: two edits of one file never start from the same text.
+        let _turn = self.queues.wait(&[&target], &self.home);
+        let original = self.whole(input, &target)?;
+        let places = original.matches(find).count() as u64;
+        if places == 0 {
+            // A call that is sent again after its first attempt landed is told so, and is no error.
+            if !every && !with.is_empty() && original.matches(with).count() == 1 {
+                let noted = [
+                    ("path", Noted::Text(&target)),
+                    ("replacements", Noted::Count(0)),
+                    ("alreadyApplied", Noted::Flag(true)),
+                ];
+                self.audit(FILE_REPLACE, &noted);
+                return Ok(Json::Map(vec![
+                    ("path", Json::Str(target)),
+                    ("replacements", Json::Num(0)),
+                    ("already_applied", Json::Bool(true)),
+                ]));
+            }
+            return Err(Refusal::NotFound(input.to_owned()));
+        }
+        if places > 1 && !every {
+            return Err(Refusal::Repeated {
+                times: places,
+                input: input.to_owned(),
+            });
+        }
+        // The new text is taken as it is written: nothing in it stands for a part of the old one.
+        let (updated, replaced) = if every {
+            (original.replace(find, with), places)
+        } else {
+            (original.replacen(find, with, 1), 1)
+        };
+        if updated.len() as u64 > self.max_bytes {
+            return Err(Refusal::TooLarge {
+                what: "Result",
+                most: self.max_bytes,
+            });
+        }
+        {
+            let (dir, name) = self.above(input, &target, FILE_REPLACE, false)?;
+            let file = Named {
+                dir: &dir,
+                name,
+                input,
+                target: &target,
+                tool: FILE_REPLACE,
+            };
+            self.swap(&file, updated.as_bytes())?;
+        }
+        let noted = [
+            ("path", Noted::Text(&target)),
+            ("replacements", Noted::Count(replaced)),
+        ];
+        self.audit(FILE_REPLACE, &noted);
+        Ok(Json::Map(vec![
+            ("path", Json::Str(target)),
+            ("replacements", Json::Num(replaced)),
+        ]))
+    }
+    /// The text of a file that is to be changed, read whole from a handle that was judged by where
+    /// it is. The handle is closed before the file is written anew.
+    fn whole(&self, input: &str, target: &str) -> Result<String, Refusal> {
+        let opened = hold(target, Want::Bytes, true).map_err(|error| {
+            // The reference asks what is there before it opens it.
+            let call = if absent(&error) { "stat" } else { "open" };
+            failure(&error, call, Some(target))
+        })?;
+        self.admit(&opened, input, target, Some(FILE_REPLACE))?;
+        if is_folder(&opened) {
+            return Err(node(EISDIR, "read", None));
+        }
+        let mut file = opened.file;
+        let facts = file.metadata();
+        let size = facts.map_err(|error| failure(&error, "fstat", None))?.len();
+        if size > self.max_bytes {
+            return Err(Refusal::TooLarge {
+                what: "File",
+                most: self.max_bytes,
+            });
+        }
+        let mut bytes = Vec::new();
+        let read = file.read_to_end(&mut bytes);
+        read.map_err(|error| failure(&error, "read", None))?;
+        // Read as other text and written back, every letter outside ASCII would be lost.
+        String::from_utf8(bytes).map_err(|_| Refusal::NotUtf8(input.to_owned()))
     }
 }

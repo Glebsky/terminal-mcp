@@ -14,14 +14,16 @@ pub const GET_CWD: &str = "workspace_get_cwd";
 pub const SET_CWD: &str = "workspace_set_cwd";
 pub const FILE_READ: &str = "file_read";
 pub const FILE_WRITE: &str = "file_write";
+pub const FILE_REPLACE: &str = "file_replace";
 pub const FILE_SEARCH: &str = "file_search";
 pub const FILE_LIST: &str = "file_list";
 pub const FILE_STAT: &str = "file_stat";
 pub const FILE_MKDIR: &str = "file_mkdir";
 /// Tools that have a Rust handler, in the order the TS server registers them. Nothing else is advertised.
-pub const NATIVE_TOOLS: [&str; 8] = [
+pub const NATIVE_TOOLS: [&str; 9] = [
     FILE_READ,
     FILE_WRITE,
+    FILE_REPLACE,
     FILE_SEARCH,
     FILE_LIST,
     FILE_STAT,
