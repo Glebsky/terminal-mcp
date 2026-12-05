@@ -53,6 +53,17 @@ impl<'a> Input<'a> {
         }
         ""
     }
+    /// `z.string()`: any text, an empty one too.
+    pub fn any(&mut self, name: &str) -> &'a str {
+        match self.value(name) {
+            Some(Value::String(text)) => text.as_str(),
+            other => {
+                let text = format!("Invalid input: expected string, received {}", kind(other));
+                self.issue(name, text);
+                ""
+            }
+        }
+    }
     /// `z.string().optional()`
     pub fn maybe(&mut self, name: &str) -> Option<&'a str> {
         match self.value(name) {
@@ -262,6 +273,18 @@ mod tests {
             });
             assert_eq!(text, expected, "{shown}");
         }
+    }
+    #[test]
+    fn a_required_string_may_be_empty_and_nothing_else() {
+        let wrong = said(json!({"data": "", "other": 5}), |input| {
+            assert_eq!(input.any("data"), "");
+            assert_eq!(input.any("other"), "");
+            assert_eq!(input.any("absent"), "");
+        });
+        assert_eq!(
+            wrong,
+            "Invalid input: expected string, received number at other\nInvalid input: expected string, received undefined at absent"
+        );
     }
     #[test]
     fn absent_arguments_are_one_mistake_and_unknown_keys_are_none() {

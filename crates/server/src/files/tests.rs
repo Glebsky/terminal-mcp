@@ -10,7 +10,7 @@ use super::{
     stat::stamp,
 };
 use mcp_terminal_core::{
-    FILE_MKDIR, FILE_READ, SET_CWD, Workspace, json::Json, paths, search::Query,
+    FILE_MKDIR, FILE_READ, FILE_WRITE, SET_CWD, Workspace, json::Json, paths, search::Query,
 };
 use std::{
     fs, io,
@@ -373,4 +373,83 @@ fn a_folder_is_not_made_where_a_file_is() {
         failure(&taken, "mkdir", Some(r"C:\x")).to_string(),
         r"EEXIST: file already exists, mkdir 'C:\x'"
     );
+}
+
+/// The names in a folder, in the order of the alphabet.
+#[cfg(windows)]
+fn listed(dir: &str) -> Vec<String> {
+    let names = fs::read_dir(dir).unwrap();
+    let mut names: Vec<String> = names
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_gets_nothing_written() {
+    let s = Swapped::new("write");
+    let asked = ["flip/inside.txt", "flip/new.txt", "flip/made/new.txt"];
+    let judged = asked.map(|asked| {
+        let placed = s.files.place(asked, &s.root, FILE_WRITE, false);
+        placed.unwrap().0
+    });
+    let write = |i: usize, append: bool| {
+        let target = judged[i].clone();
+        s.told(s.files.write_at(asked[i], target, "written", false, append))
+    };
+    assert!(write(0, false).is_ok() && write(0, true).is_ok() && write(1, true).is_ok());
+    let inside = fs::read_to_string(s.at("root/flip/inside.txt")).unwrap();
+    assert_eq!(inside, "writtenwritten");
+    assert_eq!(
+        listed(&s.at("root/flip")),
+        ["deep", "inside.txt", "new.txt"]
+    );
+    fs::remove_file(s.at("root/flip/new.txt")).unwrap();
+    s.swap();
+    // The stand is real: written by its name, a file lands outside.
+    fs::write(s.at("root/flip/by-name.txt"), "x").unwrap();
+    fs::remove_file(s.at("outside/by-name.txt")).unwrap();
+    for i in 0..asked.len() {
+        for append in [false, true] {
+            let refused = Err(s.files.outside(asked[i]));
+            assert_eq!(write(i, append), refused, "{} {append}", asked[i]);
+        }
+    }
+    // Nothing new outside, no temporary file either, and the file of the same name is as it was.
+    let outside = s.at("outside");
+    assert_eq!(listed(&outside), ["deep", "inside.txt", "only-outside.txt"]);
+    let kept = fs::read_to_string(s.at("outside/inside.txt")).unwrap();
+    assert!(kept.starts_with(SENTINEL) && kept.len() == OTHER);
+}
+#[cfg(windows)]
+#[test]
+fn a_link_to_a_file_is_written_through_and_a_whole_new_file_takes_its_name() {
+    let s = Swapped::new("link");
+    let (to, link) = (s.at("root/flip/inside.txt"), s.at("root/flip/link.txt"));
+    if let Err(error) = std::os::windows::fs::symlink_file(&to, &link) {
+        eprintln!("not checked: no symbolic link could be made here ({error})");
+        return;
+    }
+    let write = |append: bool| {
+        let placed = s.files.place("flip/link.txt", &s.root, FILE_WRITE, false);
+        s.told(
+            s.files
+                .write_at("flip/link.txt", placed.unwrap().0, "+", false, append),
+        )
+    };
+    // More at the end goes where the link leads, as in the reference.
+    assert!(write(true).is_ok());
+    assert_eq!(fs::read_to_string(&to).unwrap(), format!("{INSIDE}+"));
+    // A whole new file takes the name of the link. What the link led to stays as it was.
+    assert!(write(false).is_ok());
+    assert!(
+        !fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&link).unwrap(), "+");
+    assert_eq!(fs::read_to_string(&to).unwrap(), format!("{INSIDE}+"));
 }

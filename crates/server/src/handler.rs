@@ -1,7 +1,7 @@
 use crate::{files::Files, input::Input};
 use mcp_terminal_core::{
-    FILE_LIST, FILE_MKDIR, FILE_READ, FILE_SEARCH, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, SET_CWD,
-    json::Json,
+    FILE_LIST, FILE_MKDIR, FILE_READ, FILE_SEARCH, FILE_STAT, FILE_WRITE, NATIVE_TOOLS,
+    SERVER_NAME, SET_CWD, json::Json,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -147,6 +147,14 @@ fn answer(
                     ("message", Json::Str(message)),
                 ])
             })
+        }
+        FILE_WRITE => {
+            let path = input.text("path");
+            let data = input.any("data");
+            let base64 = input.choice("encoding", &["utf8", "base64"]) == 1;
+            let append = input.flag("append");
+            input.accept()?;
+            files.write(path, &here(), data, base64, append)
         }
         FILE_MKDIR => {
             let path = input.text("path");

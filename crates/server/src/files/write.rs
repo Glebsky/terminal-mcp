@@ -5,15 +5,29 @@
 use super::{
     Files,
     audit::Noted,
-    error::{EEXIST, ENOTDIR, Refusal, absent, failure, node},
-    held::{Held, Want, held, hold, is_folder},
+    error::{EEXIST, EISDIR, ENOTDIR, EPERM, Refusal, absent, errno, failure, moved, node},
+    held::{Held, Want, enter, held, hold, is_folder, link, verbatim},
 };
-use mcp_terminal_core::{FILE_MKDIR, json::Json, paths};
+use mcp_terminal_core::{FILE_MKDIR, FILE_WRITE, json::Json, paths, text};
 use mcp_terminal_handles::{self as handles, Existing, Kind, Request};
-use std::{ffi::OsStr, io};
+use std::{
+    collections::hash_map::RandomState,
+    ffi::OsStr,
+    fs::{File, OpenOptions},
+    hash::BuildHasher,
+    io::{self, Write},
+    sync::atomic::{AtomicU32, Ordering},
+    thread,
+    time::Duration,
+};
 
 // Rights, sharing and errors as Windows counts them.
 const LIST_DIRECTORY: u32 = 0x0001;
+const FILE_APPEND_DATA: u32 = 0x0004;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const DELETE: u32 = 0x0001_0000;
+/// What the reference tries a rename again after.
+const BUSY: [&str; 3] = ["EPERM", "EBUSY", "EACCES"];
 const SHARE_ALL: u32 = 7;
 const ACCESS_DENIED: i32 = 5;
 const NAME_TAKEN: i32 = 183;
@@ -85,5 +99,239 @@ impl Files {
             }
         }
         Err(taken())
+    }
+}
+
+/// A file by its name in an open folder, with what is said about it: what the caller asked for,
+/// the path that was judged for it and the tool that asks.
+struct Named<'a> {
+    dir: &'a Held,
+    name: &'a str,
+    input: &'a str,
+    target: &'a str,
+    tool: &'a str,
+}
+
+impl Named<'_> {
+    /// Whether a folder, or a link to one, has the name.
+    fn is_folder(&self) -> bool {
+        let facts = Request {
+            access: 0,
+            share: SHARE_ALL,
+            existing: Existing::Open,
+            kind: Kind::Either,
+        };
+        let itself = handles::open_in(&self.dir.file, OsStr::new(self.name), facts);
+        itself.is_ok_and(|itself| is_folder(&held(itself)))
+    }
+}
+
+fn refused(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(ACCESS_DENIED)
+}
+
+/// Whether a rename failed in a way the reference tries again after.
+fn busy(error: &io::Error) -> bool {
+    BUSY.contains(&errno(error, "rename").0)
+}
+
+/// A number for the name of a temporary file. It differs from call to call and from run to run.
+fn unique() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    RandomState::new().hash_one(NEXT.fetch_add(1, Ordering::Relaxed)) as u32
+}
+
+impl Files {
+    /// `file_write`: the whole file, or more at its end. Folders that are missing above it are made.
+    pub fn write(
+        &self,
+        input: &str,
+        cwd: &str,
+        data: &str,
+        base64: bool,
+        append: bool,
+    ) -> Result<Json, Refusal> {
+        let (target, _) = self.place(input, cwd, FILE_WRITE, false)?;
+        self.write_at(input, target, data, base64, append)
+    }
+    /// What `write` answers about `target`, the path `place` let through for `input`.
+    pub(super) fn write_at(
+        &self,
+        input: &str,
+        target: String,
+        data: &str,
+        base64: bool,
+        append: bool,
+    ) -> Result<Json, Refusal> {
+        let decoded;
+        let bytes = if base64 {
+            decoded = text::base64_lenient(data);
+            decoded.as_slice()
+        } else {
+            data.as_bytes()
+        };
+        let size = bytes.len() as u64;
+        if size > self.max_bytes {
+            return Err(Refusal::TooLarge {
+                what: "Write",
+                most: self.max_bytes,
+            });
+        }
+        {
+            let _turn = self.queues.wait(&[&target], &self.home);
+            let (dir, name) = self.above(input, &target, FILE_WRITE, true)?;
+            let file = Named {
+                dir: &dir,
+                name,
+                input,
+                target: &target,
+                tool: FILE_WRITE,
+            };
+            if append {
+                self.append(&file, bytes)?;
+            } else {
+                self.swap(&file, bytes)?;
+            }
+        }
+        let noted = [
+            ("path", Noted::Text(&target)),
+            ("bytes", Noted::Count(size)),
+            ("appended", Noted::Flag(append)),
+        ];
+        self.audit(FILE_WRITE, &noted);
+        Ok(Json::Map(vec![
+            ("path", Json::Str(target)),
+            ("bytes_written", Json::Num(size)),
+            ("appended", Json::Bool(append)),
+        ]))
+    }
+    /// The open folder that holds `target`, and the name of `target` in it. With `make`, folders
+    /// that are missing are made, as `mkdir` makes them.
+    fn above<'a>(
+        &self,
+        input: &str,
+        target: &'a str,
+        tool: &str,
+        make: bool,
+    ) -> Result<(Held, &'a str), Refusal> {
+        let Some(parent) = paths::parent(target) else {
+            return Err(node(EPERM, "open", Some(target)));
+        };
+        let dir = if make {
+            self.folder(input, parent, tool, true)?
+        } else {
+            let dir = enter(parent, true);
+            let dir = dir.map_err(|error| failure(&error, "open", Some(target)))?;
+            self.admit(&dir, input, parent, Some(tool))?;
+            dir
+        };
+        let name = paths::file_name(target);
+        // By where the folder is, the name may be server configuration that its path did not show.
+        let real = dir.real.as_deref().map(|dir| paths::join(dir, name));
+        if self.blocked(target, real.as_deref()) {
+            return Err(self.denied(tool, target));
+        }
+        Ok((dir, name))
+    }
+    /// More at the end of a file (`appendFile` of the reference). A file that is not there is made.
+    fn append(&self, file: &Named<'_>, bytes: &[u8]) -> Result<(), Refusal> {
+        let more = Request {
+            access: FILE_APPEND_DATA,
+            share: SHARE_ALL,
+            existing: Existing::OpenOrCreate,
+            kind: Kind::File,
+        };
+        let opened = match handles::open_in(&file.dir.file, OsStr::new(file.name), more) {
+            Ok(opened) => opened,
+            // The reference opens a folder, and fails when it writes to it.
+            Err(error) if refused(&error) && file.is_folder() => {
+                return if bytes.is_empty() {
+                    Ok(())
+                } else {
+                    Err(node(EISDIR, "write", None))
+                };
+            }
+            Err(error) => return Err(failure(&error, "open", Some(file.target))),
+        };
+        let mut options = OpenOptions::new();
+        options.append(true);
+        let mut opened = self.led(file, opened, &options)?;
+        let written = opened.write_all(bytes);
+        written.map_err(|error| failure(&error, "write", None))
+    }
+    /// The whole of a file (`atomicWrite` of the reference): written to a new file beside it, which
+    /// then takes its name, so a reader sees the old file or the new one and never a part of one.
+    /// When another program keeps the name through every attempt, the bytes are written in place.
+    fn swap(&self, file: &Named<'_>, bytes: &[u8]) -> Result<(), Refusal> {
+        let beside = format!(".{}.{}.{:08x}.tmp", file.name, std::process::id(), unique());
+        let path = paths::join(paths::parent(file.target).unwrap_or(file.target), &beside);
+        let new = Request {
+            access: GENERIC_WRITE | DELETE,
+            share: SHARE_ALL,
+            existing: Existing::Create,
+            kind: Kind::File,
+        };
+        let made = handles::open_in(&file.dir.file, OsStr::new(&beside), new);
+        let mut temp = made.map_err(|error| failure(&error, "open", Some(&path)))?;
+        if let Err(error) = temp.write_all(bytes) {
+            let _ = handles::remove(&temp);
+            return Err(failure(&error, "write", None));
+        }
+        // Antivirus, indexers and editors hold a file for a moment: five more attempts, each after
+        // twice the pause of the one before.
+        let mut pause = Duration::from_millis(40);
+        let kept = loop {
+            let name = OsStr::new(file.name);
+            let Err(error) = handles::rename_into(&temp, &file.dir.file, name, true) else {
+                return Ok(());
+            };
+            if !busy(&error) || pause > Duration::from_millis(640) {
+                break error;
+            }
+            thread::sleep(pause);
+            pause *= 2;
+        };
+        let _ = handles::remove(&temp);
+        drop(temp);
+        if !busy(&kept) {
+            return Err(moved(&kept, &path, file.target));
+        }
+        self.in_place(file, bytes)
+    }
+    /// The whole of a file written into the file itself (`writeFile` of the reference), for a name
+    /// that another program does not let go of. A reader may see the file half written.
+    fn in_place(&self, file: &Named<'_>, bytes: &[u8]) -> Result<(), Refusal> {
+        let whole = Request {
+            access: GENERIC_WRITE,
+            share: SHARE_ALL,
+            existing: Existing::OpenOrCreate,
+            kind: Kind::File,
+        };
+        let opened = match handles::open_in(&file.dir.file, OsStr::new(file.name), whole) {
+            Ok(opened) => opened,
+            Err(error) if refused(&error) && file.is_folder() => {
+                return Err(node(EISDIR, "open", Some(file.target)));
+            }
+            Err(error) => return Err(failure(&error, "open", Some(file.target))),
+        };
+        let mut options = OpenOptions::new();
+        options.write(true);
+        let mut opened = self.led(file, opened, &options)?;
+        let written = opened.set_len(0).and_then(|()| opened.write_all(bytes));
+        written.map_err(|error| failure(&error, "write", None))
+    }
+    /// A file that was opened under its folder, or what it leads to when it is a link to a file,
+    /// which the reference follows. What a link leads to is opened by its path with `options`, is
+    /// never made, and is judged by where its handle is before anything is written to it.
+    fn led(&self, file: &Named<'_>, opened: File, options: &OpenOptions) -> Result<File, Refusal> {
+        let opened = held(opened);
+        if !link(&opened) {
+            return Ok(opened.file);
+        }
+        drop(opened);
+        let to = options.open(verbatim(file.target));
+        let to = held(to.map_err(|error| failure(&error, "open", Some(file.target)))?);
+        self.admit(&to, file.input, file.target, Some(file.tool))?;
+        Ok(to.file)
     }
 }

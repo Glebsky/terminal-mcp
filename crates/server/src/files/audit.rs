@@ -7,10 +7,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// One value of an audit record: text is shown without credentials, a count as it is.
+/// One value of an audit record: text is shown without credentials, a count and a flag as they are.
 pub(super) enum Noted<'a> {
     Text(&'a str),
     Count(u64),
+    Flag(bool),
 }
 
 impl Files {
@@ -29,6 +30,7 @@ impl Files {
                     (Json::quoted(&clean), clean.is_empty())
                 }
                 Noted::Count(count) => (count.to_string(), false),
+                Noted::Flag(flag) => (flag.to_string(), false),
             };
             if !empty {
                 shown.push(format!("{key}={value}"));

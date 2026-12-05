@@ -89,6 +89,33 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// Base64 as `Buffer.from(text, "base64")` of the reference reads it: both alphabets, everything
+/// else passed over, and the first `=` ends the data. Node looks at the low byte of a UTF-16 unit
+/// only, so a letter outside Latin-1 counts as the Latin letter that has this byte.
+pub fn base64_lenient(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    let (mut held, mut bits) = (0u32, 0u32);
+    for unit in text.encode_utf16() {
+        let value = match (unit & 0xff) as u8 {
+            b'=' => break,
+            byte @ b'A'..=b'Z' => byte - b'A',
+            byte @ b'a'..=b'z' => byte - b'a' + 26,
+            byte @ b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => continue,
+        };
+        // At most 12 bits are held: up to 6 that are left over and the 6 of this letter.
+        held = (held << 6 | u32::from(value)) & 0xfff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+        }
+    }
+    out
+}
+
 /// A file time as Node reports it: `new Date(Math.round(sec * 1e3 + nsec / 1e6)).toISOString()`.
 /// The arithmetic is done in the same floating point steps, so the last digit agrees with the reference.
 pub fn iso_time(sec: i64, nsec: u32) -> String {
@@ -179,6 +206,26 @@ mod tests {
         ] {
             assert_eq!(base64(bytes), expected);
         }
+    }
+    #[test]
+    fn base64_is_read_as_leniently_as_node_reads_it() {
+        let cases: [(&str, &[u8]); 9] = [
+            ("AP+AQQ==", &[0x00, 0xff, 0x80, 0x41]),
+            ("AP-AQQ", &[0x00, 0xff, 0x80, 0x41]),
+            (" AP+A QQ==\n", &[0x00, 0xff, 0x80, 0x41]),
+            ("QQ==QUJD", b"A"),
+            ("=QUJD", b""),
+            ("QUJ\u{141}", &[0x41, 0x42, 0x40]),
+            ("@@not base64!!", &[0x9e, 0x8b, 0x5b, 0x6a, 0xc7, 0xba]),
+            ("Q", b""),
+            ("", b""),
+        ];
+        for (text, bytes) in cases {
+            assert_eq!(base64_lenient(text), bytes, "{text:?}");
+        }
+        // What `base64` writes is read back whole.
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(base64_lenient(&base64(&all)), all);
     }
     #[test]
     fn file_times_round_to_the_millisecond_as_the_reference_does() {

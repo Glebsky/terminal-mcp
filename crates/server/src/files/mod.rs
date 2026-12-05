@@ -13,6 +13,7 @@ mod audit;
 mod error;
 mod held;
 mod list;
+mod queue;
 mod read;
 mod resolve;
 mod search;
@@ -27,6 +28,7 @@ use mcp_terminal_core::{
     protect::{self, Protected},
     text,
 };
+use queue::Queues;
 use resolve::real_target;
 use std::fs;
 
@@ -38,6 +40,8 @@ pub struct Files {
     protected: Protected,
     max_bytes: u64,
     audit_file: Option<String>,
+    /// Who waits for which path: the tools that change files take turns on a path.
+    queues: Queues,
 }
 
 impl Files {
@@ -106,6 +110,7 @@ impl Files {
             protected,
             max_bytes,
             audit_file,
+            queues: Queues::default(),
         }
     }
     pub fn workspace(&self) -> &Workspace {

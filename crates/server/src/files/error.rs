@@ -16,6 +16,8 @@ pub enum Refusal {
         text: &'static str,
         call: &'static str,
         path: Option<String>,
+        /// The name a rename was to give.
+        to: Option<String>,
     },
     /// Nothing that can be opened is under the name of a working directory.
     NoDirectory(String),
@@ -25,6 +27,8 @@ pub enum Refusal {
     IsDirectory(String),
     /// A pattern or an expression of the caller cannot be used. The words are those of the check.
     Invalid(String),
+    /// More bytes than `MAX_FILE_BYTES`. `what` has them: `Write`, `File` or `Result`.
+    TooLarge { what: &'static str, most: u64 },
 }
 
 impl fmt::Display for Refusal {
@@ -43,14 +47,17 @@ impl fmt::Display for Refusal {
                 text,
                 call,
                 path,
-            } => match path {
-                Some(path) => write!(f, "{code}: {text}, {call} '{path}'"),
-                None => write!(f, "{code}: {text}, {call}"),
+                to,
+            } => match (path, to) {
+                (Some(path), Some(to)) => write!(f, "{code}: {text}, {call} '{path}' -> '{to}'"),
+                (Some(path), None) => write!(f, "{code}: {text}, {call} '{path}'"),
+                _ => write!(f, "{code}: {text}, {call}"),
             },
             Self::NoDirectory(target) => write!(f, "Directory not found: {target}"),
             Self::NotDirectory(target) => write!(f, "Not a directory: {target}"),
             Self::IsDirectory(target) => write!(f, "Path is a directory: {target}"),
             Self::Invalid(words) => f.write_str(words),
+            Self::TooLarge { what, most } => write!(f, "{what} exceeds MAX_FILE_BYTES ({most})"),
         }
     }
 }
@@ -63,6 +70,19 @@ pub(super) fn failure(error: &io::Error, call: &'static str, path: Option<&str>)
         text,
         call,
         path: path.map(str::to_owned),
+        to: None,
+    }
+}
+
+/// A Windows error about a rename in the words of the reference: `..., rename 'C:\a' -> 'C:\b'`.
+pub(super) fn moved(error: &io::Error, from: &str, to: &str) -> Refusal {
+    let (code, text) = errno(error, "rename");
+    Refusal::System {
+        code,
+        text,
+        call: "rename",
+        path: Some(from.to_owned()),
+        to: Some(to.to_owned()),
     }
 }
 
@@ -70,6 +90,8 @@ pub(super) fn failure(error: &io::Error, call: &'static str, path: Option<&str>)
 pub(super) type Words = (&'static str, &'static str);
 pub(super) const EEXIST: Words = ("EEXIST", "file already exists");
 pub(super) const ENOTDIR: Words = ("ENOTDIR", "not a directory");
+pub(super) const EISDIR: Words = ("EISDIR", "illegal operation on a directory");
+pub(super) const EPERM: Words = ("EPERM", "operation not permitted");
 
 /// An error the reference names where Windows names none, or names another one.
 pub(super) fn node(words: Words, call: &'static str, path: Option<&str>) -> Refusal {
@@ -78,6 +100,7 @@ pub(super) fn node(words: Words, call: &'static str, path: Option<&str>) -> Refu
         text: words.1,
         call,
         path: path.map(str::to_owned),
+        to: None,
     }
 }
 
