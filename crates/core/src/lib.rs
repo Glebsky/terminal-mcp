@@ -20,8 +20,9 @@ pub const FILE_LIST: &str = "file_list";
 pub const FILE_STAT: &str = "file_stat";
 pub const FILE_MKDIR: &str = "file_mkdir";
 pub const FILE_MOVE: &str = "file_move";
+pub const FILE_DELETE: &str = "file_delete";
 /// Tools that have a Rust handler, in the order the TS server registers them. Nothing else is advertised.
-pub const NATIVE_TOOLS: [&str; 10] = [
+pub const NATIVE_TOOLS: [&str; 11] = [
     FILE_READ,
     FILE_WRITE,
     FILE_REPLACE,
@@ -30,6 +31,7 @@ pub const NATIVE_TOOLS: [&str; 10] = [
     FILE_STAT,
     FILE_MKDIR,
     FILE_MOVE,
+    FILE_DELETE,
     GET_CWD,
     SET_CWD,
 ];

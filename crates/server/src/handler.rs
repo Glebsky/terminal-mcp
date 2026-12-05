@@ -1,7 +1,7 @@
 use crate::{files::Files, input::Input};
 use mcp_terminal_core::{
-    FILE_LIST, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT, FILE_WRITE,
-    NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
+    FILE_DELETE, FILE_LIST, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT,
+    FILE_WRITE, NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -25,6 +25,9 @@ pub struct NativeTools {
     catalog: Arc<Vec<Tool>>,
     /// The working directory. Clones share it; `session` starts another one.
     scope: Arc<Mutex<String>>,
+    /// The working directory of the `/mcp` requests, which for them is `scope` itself. A removal of
+    /// the tree it is in moves it back to the root, whoever asked for the removal.
+    shared: Arc<Mutex<String>>,
 }
 
 impl NativeTools {
@@ -67,6 +70,7 @@ impl NativeTools {
         Ok(Self {
             files: Arc::new(files),
             catalog: Arc::new(catalog),
+            shared: scope.clone(),
             scope,
         })
     }
@@ -77,6 +81,7 @@ impl NativeTools {
             files: self.files.clone(),
             catalog: self.catalog.clone(),
             scope: Arc::new(Mutex::new(held(&self.scope).clone())),
+            shared: self.shared.clone(),
         }
     }
 }
@@ -90,6 +95,7 @@ fn held(scope: &Mutex<String>) -> MutexGuard<'_, String> {
 fn answer(
     files: &Files,
     scope: &Mutex<String>,
+    shared: &Mutex<String>,
     tool: &str,
     arguments: Option<&Map<String, Value>>,
 ) -> Result<String, String> {
@@ -176,6 +182,24 @@ fn answer(
             input.accept()?;
             files.rename(source, destination, &here(), overwrite)
         }
+        FILE_DELETE => {
+            let path = input.text("path");
+            let recursive = input.flag("recursive");
+            input.accept()?;
+            files
+                .delete(path, &here(), recursive)
+                .map(|(answer, gone)| {
+                    // A working directory in the tree that went is the root again: the one of this
+                    // caller and the shared one.
+                    for scope in [scope, shared] {
+                        let mut place = held(scope);
+                        if files.within(&gone, &place) {
+                            *place = files.workspace().root().to_owned();
+                        }
+                    }
+                    answer
+                })
+        }
         // workspace_get_cwd
         _ => {
             input.accept()?;
@@ -232,12 +256,14 @@ impl ServerHandler for NativeTools {
             .workspace()
             .tool(&args.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
-        let (files, scope, arguments) = (self.files.clone(), self.scope.clone(), args.arguments);
+        let (files, arguments) = (self.files.clone(), args.arguments);
+        let (scope, shared) = (self.scope.clone(), self.shared.clone());
         // Disk work blocks: keep it off the thread that serves every other request.
-        let outcome =
-            tokio::task::spawn_blocking(move || answer(&files, &scope, tool, arguments.as_ref()))
-                .await
-                .map_err(|_| ErrorData::internal_error("The tool stopped unexpectedly", None))?;
+        let outcome = tokio::task::spawn_blocking(move || {
+            answer(&files, &scope, &shared, tool, arguments.as_ref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("The tool stopped unexpectedly", None))?;
         let block = |text: String| vec![ContentBlock::text(text)];
         Ok(match outcome {
             Ok(text) => CallToolResult::success(block(text)),

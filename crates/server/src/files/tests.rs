@@ -10,8 +10,8 @@ use super::{
     stat::stamp,
 };
 use mcp_terminal_core::{
-    FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_WRITE, SET_CWD, Workspace, json::Json,
-    paths, search::Query,
+    FILE_DELETE, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_WRITE, SET_CWD, Workspace,
+    json::Json, paths, search::Query,
 };
 use std::{
     fs, io,
@@ -580,4 +580,50 @@ fn what_was_replaced_and_cannot_be_removed_is_left_and_told() {
     );
     assert_eq!(inside.as_deref(), Some("stuck"));
     assert_eq!(fs::read_to_string(s.at("root/old")).unwrap(), "new");
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_loses_nothing_outside() {
+    let s = Swapped::new("delete");
+    let judge = |asked: &str| {
+        let placed = s.files.place(asked, &s.root, FILE_DELETE, true);
+        placed.unwrap().0
+    };
+    let delete = |asked: &str, judged: &str, deep: bool| {
+        s.told(s.files.delete_at(asked, judged.to_owned(), deep))
+    };
+    // A folder goes with all that is in it, and only when that is asked for.
+    fs::create_dir_all(s.at("root/gone/deep")).unwrap();
+    fs::write(s.at("root/gone/deep/file.txt"), "x").unwrap();
+    let gone = judge("gone");
+    let flag = Refusal::Fixed("recursive=true is required to delete a directory");
+    assert_eq!(delete("gone", &gone, false), Err(flag));
+    assert!(delete("gone", &gone, true).is_ok());
+    assert!(fs::metadata(s.at("root/gone")).is_err());
+    let asked = ["flip/inside.txt", "flip/deep", "flip"];
+    let judged = asked.map(judge);
+    s.swap();
+    // The stand is real: removed by its name, a file outside goes.
+    fs::write(s.at("outside/by-name.txt"), "x").unwrap();
+    fs::remove_file(s.at("root/flip/by-name.txt")).unwrap();
+    assert!(fs::metadata(s.at("outside/by-name.txt")).is_err());
+    for i in 0..2 {
+        let refused = Err(s.files.outside(asked[i]));
+        assert_eq!(delete(asked[i], &judged[i], true), refused, "{}", asked[i]);
+    }
+    // The link itself goes. What it led to is not entered and stays.
+    assert!(delete(asked[2], &judged[2], true).is_ok());
+    assert!(fs::symlink_metadata(s.at("root/flip")).is_err());
+    let outside = s.at("outside");
+    assert_eq!(listed(&outside), ["deep", "inside.txt", "only-outside.txt"]);
+    assert_eq!(listed(&s.at("outside/deep")), ["inside.txt"]);
+    let kept = fs::read_to_string(s.at("outside/inside.txt")).unwrap();
+    assert!(kept.starts_with(SENTINEL) && kept.len() == OTHER);
+    // Nothing that holds FILES_ROOT goes, whatever else may be said about it.
+    let root = Refusal::Fixed("Refusing to delete FILES_ROOT or a directory that contains it");
+    assert_eq!(delete(".", &s.root, true), Err(root.clone()));
+    assert_eq!(delete("..", &s.base, true), Err(root));
+    let volume = Refusal::Fixed("Refusing to delete a filesystem root directory");
+    assert_eq!(delete("/", &s.root[..3], true), Err(volume));
+    assert!(fs::metadata(s.at("root/kept/inside.txt")).is_ok());
 }

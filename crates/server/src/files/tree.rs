@@ -8,7 +8,7 @@ use super::{
     held::{Held, held, is_folder, link, scan},
     write::{DELETE, LIST_DIRECTORY, SHARE_ALL},
 };
-use mcp_terminal_core::{FILE_MOVE, json::Json, paths};
+use mcp_terminal_core::{FILE_DELETE, FILE_MOVE, json::Json, paths};
 use mcp_terminal_handles::{self as handles, Existing, Kind, Request};
 use std::{
     ffi::OsStr,
@@ -178,5 +178,61 @@ impl Files {
             fields.push(("backup_left", Json::Str(left)));
         }
         Ok(Json::Map(fields))
+    }
+}
+
+impl Files {
+    /// `file_delete`: a file, a link itself or, with `recursive`, a folder and all that is in it.
+    /// The path that went is answered too, for the working directories that were in it.
+    pub fn delete(
+        &self,
+        input: &str,
+        cwd: &str,
+        recursive: bool,
+    ) -> Result<(Json, String), Refusal> {
+        let (target, _) = self.place(input, cwd, FILE_DELETE, true)?;
+        let answer = self.delete_at(input, target.clone(), recursive)?;
+        Ok((answer, target))
+    }
+    /// What `delete` answers about `target`, the path `place` let through for `input`.
+    pub(super) fn delete_at(
+        &self,
+        input: &str,
+        target: String,
+        recursive: bool,
+    ) -> Result<Json, Refusal> {
+        if paths::parent(&target).is_none() {
+            let words = "Refusing to delete a filesystem root directory";
+            return Err(Refusal::Fixed(words));
+        }
+        let root = self.workspace.root();
+        let real = self.real_root.as_str();
+        let same = self.within(&target, real) && self.within(real, &target);
+        if same || self.within(&target, root) {
+            let words = "Refusing to delete FILES_ROOT or a directory that contains it";
+            return Err(Refusal::Fixed(words));
+        }
+        let _turn = self.queues.wait(&[&target], &self.home);
+        let (dir, name) = self.above(input, &target, FILE_DELETE, Some("lstat"))?;
+        let object = grip(&dir.file, name, false).map_err(|error| {
+            // The reference looks before it removes: what is not there fails the look.
+            let call = if absent(&error) { "lstat" } else { "unlink" };
+            failure(&error, call, Some(&target))
+        })?;
+        self.guard(&object, input, &target, FILE_DELETE)?;
+        if real_folder(&object) && !recursive {
+            let words = "recursive=true is required to delete a directory";
+            return Err(Refusal::Fixed(words));
+        }
+        wipe(&dir.file, name, object, &target)?;
+        let noted = [
+            ("path", Noted::Text(&target)),
+            ("recursive", Noted::Flag(recursive)),
+        ];
+        self.audit(FILE_DELETE, &noted);
+        Ok(Json::Map(vec![
+            ("path", Json::Str(target)),
+            ("deleted", Json::Bool(true)),
+        ]))
     }
 }

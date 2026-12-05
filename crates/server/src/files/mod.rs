@@ -117,6 +117,10 @@ impl Files {
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
     }
+    /// Whether `path` is `folder` or is below it, as two names are compared.
+    pub fn within(&self, folder: &str, path: &str) -> bool {
+        paths::is_inside(folder, path, &self.home)
+    }
     /// The most one `file_read` returns (`MAX_FILE_BYTES`).
     pub fn max_bytes(&self) -> u64 {
         self.max_bytes
