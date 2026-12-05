@@ -16,12 +16,14 @@ pub const FILE_READ: &str = "file_read";
 pub const FILE_SEARCH: &str = "file_search";
 pub const FILE_LIST: &str = "file_list";
 pub const FILE_STAT: &str = "file_stat";
+pub const FILE_MKDIR: &str = "file_mkdir";
 /// Tools that have a Rust handler, in the order the TS server registers them. Nothing else is advertised.
-pub const NATIVE_TOOLS: [&str; 6] = [
+pub const NATIVE_TOOLS: [&str; 7] = [
     FILE_READ,
     FILE_SEARCH,
     FILE_LIST,
     FILE_STAT,
+    FILE_MKDIR,
     GET_CWD,
     SET_CWD,
 ];

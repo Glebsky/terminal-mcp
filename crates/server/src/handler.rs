@@ -1,6 +1,7 @@
 use crate::{files::Files, input::Input};
 use mcp_terminal_core::{
-    FILE_LIST, FILE_READ, FILE_SEARCH, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
+    FILE_LIST, FILE_MKDIR, FILE_READ, FILE_SEARCH, FILE_STAT, NATIVE_TOOLS, SERVER_NAME, SET_CWD,
+    json::Json,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -146,6 +147,11 @@ fn answer(
                     ("message", Json::Str(message)),
                 ])
             })
+        }
+        FILE_MKDIR => {
+            let path = input.text("path");
+            input.accept()?;
+            files.mkdir(path, &here())
         }
         // workspace_get_cwd
         _ => {

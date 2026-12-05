@@ -62,8 +62,24 @@ impl Files {
         cwd: &str,
         reader: Option<&str>,
     ) -> Result<(String, String), Refusal> {
-        let root = self.workspace.root();
-        let outside = || self.outside(input);
+        self.judge(input, self.named(input, cwd, true), reader, false)
+    }
+    /// The path a tool that changes files means, and where it physically is. A name is counted from
+    /// the working directory and from nowhere else, so the same call always changes the same place.
+    /// Server configuration is refused and recorded. With `tree`, so is a folder that holds any: for
+    /// a tool that takes a folder with all that is in it.
+    pub(super) fn place(
+        &self,
+        input: &str,
+        cwd: &str,
+        tool: &str,
+        tree: bool,
+    ) -> Result<(String, String), Refusal> {
+        self.judge(input, self.named(input, cwd, false), Some(tool), tree)
+    }
+    /// The path `input` names for a caller that works in `cwd`. `reading`: a name that is missing in
+    /// the working directory but exists under the root means the root.
+    fn named(&self, input: &str, cwd: &str, reading: bool) -> String {
         let named = input.trim_matches(text::js_space);
         // "/C:/dir" is how some clients spell "C:/dir".
         let mut lead = named.chars();
@@ -71,35 +87,54 @@ impl Files {
             && lead.next().is_some_and(|c| c.is_ascii_alphabetic())
             && lead.next() == Some(':');
         let named = if slashed { &named[1..] } else { named };
-        let target = if named.is_empty() {
-            cwd.to_owned()
-        } else if paths::is_absolute(named) {
-            paths::resolve(&[named], &self.home)
+        if named.is_empty() {
+            return cwd.to_owned();
+        }
+        if paths::is_absolute(named) {
+            return paths::resolve(&[named], &self.home);
+        }
+        let here = paths::resolve(&[cwd, named], &self.home);
+        if !reading {
+            return here;
+        }
+        // Like the reference, this asks only whether the two names exist.
+        let there = paths::resolve(&[self.workspace.root(), named], &self.home);
+        let exists = |path: &str| fs::metadata(verbatim(path)).is_ok();
+        if here != there && !exists(&here) && exists(&there) {
+            there
         } else {
-            // A name that is missing in the working directory but exists under the root means the
-            // root. Like the reference, this asks only whether the two names exist.
-            let here = paths::resolve(&[cwd, named], &self.home);
-            let there = paths::resolve(&[root, named], &self.home);
-            let exists = |path: &str| fs::metadata(verbatim(path)).is_ok();
-            if here != there && !exists(&here) && exists(&there) {
-                there
-            } else {
-                here
-            }
-        };
+            here
+        }
+    }
+    /// Whether `target`, which was asked for as `input`, may be used: by its name and by where it
+    /// physically is. `tool` is as `reader` for `locate`, `tree` as for `place`.
+    fn judge(
+        &self,
+        input: &str,
+        target: String,
+        tool: Option<&str>,
+        tree: bool,
+    ) -> Result<(String, String), Refusal> {
+        let outside = || self.outside(input);
         // Nothing outside the root is opened or described: the name is judged first.
-        if !paths::is_inside(root, &target, &self.home) {
+        if !paths::is_inside(self.workspace.root(), &target, &self.home) {
             return Err(outside());
         }
         let real = real_target(&target, &self.home)
             .filter(|real| paths::is_inside(&self.real_root, real, &self.home))
             .ok_or_else(&outside)?;
-        if let Some(tool) = reader
-            && self.blocked(&target, Some(&real))
+        if let Some(tool) = tool
+            && (self.blocked(&target, Some(&real)) || (tree && self.holds(&target, &real)))
         {
             return Err(self.denied(tool, &target));
         }
         Ok((target, real))
+    }
+    /// Whether the folder `target`, which physically is `real`, holds server configuration.
+    fn holds(&self, target: &str, real: &str) -> bool {
+        let named = paths::policy_key(target, &self.home);
+        let real = paths::policy_key(real, &self.home);
+        self.protected.holds(&named, &real)
     }
 
     /// `workspace_set_cwd`: the directory `input` names, spelled as it resolves. It is a place to work

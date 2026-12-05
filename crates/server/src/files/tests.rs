@@ -9,7 +9,9 @@ use super::{
     search::Hunt,
     stat::stamp,
 };
-use mcp_terminal_core::{FILE_READ, SET_CWD, Workspace, json::Json, paths, search::Query};
+use mcp_terminal_core::{
+    FILE_MKDIR, FILE_READ, SET_CWD, Workspace, json::Json, paths, search::Query,
+};
 use std::{
     fs, io,
     path::PathBuf,
@@ -319,4 +321,56 @@ fn a_refusal_is_told_in_the_words_of_the_reference() {
     assert_eq!(told(Refusal::NotDirectory), r"Not a directory: C:\x");
     assert_eq!(told(Refusal::IsDirectory), r"Path is a directory: C:\x");
     assert_eq!(told(Refusal::Invalid), r"C:\x");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_gets_no_new_folder() {
+    let s = Swapped::new("mkdir");
+    let asked = ["flip/new/deep", "flip/deep/new", "flip"];
+    let judged = asked.map(|asked| {
+        let placed = s.files.place(asked, &s.root, FILE_MKDIR, false);
+        placed.unwrap().0
+    });
+    let mkdir = |i: usize| s.told(s.files.mkdir_at(asked[i], judged[i].clone()));
+    assert!(mkdir(0).unwrap().contains("\"created\": true"));
+    assert!(fs::metadata(s.at("root/flip/new/deep")).unwrap().is_dir());
+    fs::remove_dir_all(s.at("root/flip/new")).unwrap();
+    s.swap();
+    // The stand is real: made by its name, a folder lands outside.
+    fs::create_dir(s.at("root/flip/by-name")).unwrap();
+    assert!(fs::metadata(s.at("outside/by-name")).unwrap().is_dir());
+    fs::remove_dir(s.at("outside/by-name")).unwrap();
+    for i in 0..asked.len() {
+        assert_eq!(mkdir(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    }
+    assert!(fs::metadata(s.at("outside/new")).is_err());
+    assert!(fs::metadata(s.at("outside/deep/new")).is_err());
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_is_not_made_where_a_file_is() {
+    let s = Swapped::new("taken");
+    let mkdir = |asked: &str| {
+        let judged = s.files.place(asked, &s.root, FILE_MKDIR, false).unwrap().0;
+        let said = s.told(s.files.mkdir_at(asked, judged));
+        said.map_err(|refusal| refusal.to_string())
+    };
+    let file = s.at("root/flip/inside.txt");
+    assert_eq!(
+        mkdir("flip/inside.txt"),
+        Err(format!("EEXIST: file already exists, mkdir '{file}'"))
+    );
+    assert_eq!(
+        mkdir("flip/inside.txt/a/b"),
+        Err(format!("ENOTDIR: not a directory, mkdir '{file}'"))
+    );
+    // A folder that is there is answered like one that was made.
+    assert!(mkdir("flip/deep").is_ok() && mkdir("flip/a/b/c").is_ok() && mkdir("").is_ok());
+    assert!(fs::metadata(s.at("root/flip/a/b/c")).unwrap().is_dir());
+    let taken = io::Error::from_raw_os_error(183);
+    assert_eq!(
+        failure(&taken, "mkdir", Some(r"C:\x")).to_string(),
+        r"EEXIST: file already exists, mkdir 'C:\x'"
+    );
 }

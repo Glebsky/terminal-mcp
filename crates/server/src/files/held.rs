@@ -167,3 +167,15 @@ pub(super) fn plain(path: PathBuf) -> Option<String> {
         },
     })
 }
+
+/// What was opened or made under an open folder, with where it physically is.
+pub(super) fn held(file: File) -> Held {
+    let real = handles::location(&file).ok().and_then(plain);
+    Held { file, real }
+}
+
+/// Whether what is open is a directory.
+pub(super) fn is_folder(held: &Held) -> bool {
+    let facts = held.file.metadata();
+    facts.is_ok_and(|meta| attributes(&meta) & DIRECTORY != 0)
+}

@@ -40,6 +40,13 @@ impl Protected {
     pub fn blocked(&self, named: &str, real: Option<&str>) -> bool {
         real.is_none_or(|real| self.reserved(named) || (real != named && self.reserved(real)))
     }
+    /// Whether a folder holds a protected path: what a move or a removal of the folder would take
+    /// along. `named` and `real` are the keys of the folder as it is spelled and where it is.
+    pub fn holds(&self, named: &str, real: &str) -> bool {
+        self.roots
+            .iter()
+            .any(|root| is_inside(named, root, &self.cwd) || is_inside(real, root, &self.cwd))
+    }
 }
 
 /// What the audit trail may show of a value (`redact` of the reference): no configured credential, with
@@ -199,6 +206,20 @@ mod tests {
         // A link with an innocent name that leads to a protected file, and a path that cannot be followed.
         assert!(set.blocked("c:\\app\\link.txt", Some("c:\\real\\audit.jsonl")));
         assert!(set.blocked("c:\\app\\notes.txt", None));
+    }
+    #[test]
+    fn a_folder_that_holds_configuration_is_known_under_either_spelling() {
+        let set = Protected::new(
+            r"c:\app",
+            vec![r"c:\app\.env".into(), r"c:\cfg\deep".into()],
+            vec![r"c:\app".into()],
+        );
+        let same = |key: &str| set.holds(key, key);
+        assert!(same(r"c:\app") && same(r"c:\cfg") && same(r"c:\cfg\deep") && same(r"c:\"));
+        assert!(!same(r"c:\app\sub") && !same(r"c:\cfg\deep\file.txt") && !same(r"c:\cfgx"));
+        // A folder with an innocent name that physically is the one with the configuration.
+        assert!(set.holds(r"c:\app\link", r"c:\cfg"));
+        assert!(!set.holds(r"c:\app\link", r"c:\other"));
     }
     #[test]
     fn the_audit_trail_shows_labels_but_not_what_follows_them() {

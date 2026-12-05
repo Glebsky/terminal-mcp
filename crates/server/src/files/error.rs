@@ -66,6 +66,21 @@ pub(super) fn failure(error: &io::Error, call: &'static str, path: Option<&str>)
     }
 }
 
+/// The code of an error and what Node says about it.
+pub(super) type Words = (&'static str, &'static str);
+pub(super) const EEXIST: Words = ("EEXIST", "file already exists");
+pub(super) const ENOTDIR: Words = ("ENOTDIR", "not a directory");
+
+/// An error the reference names where Windows names none, or names another one.
+pub(super) fn node(words: Words, call: &'static str, path: Option<&str>) -> Refusal {
+    Refusal::System {
+        code: words.0,
+        text: words.1,
+        call,
+        path: path.map(str::to_owned),
+    }
+}
+
 /// Nothing is there (`ENOENT` of the reference).
 pub(super) fn absent(error: &io::Error) -> bool {
     matches!(
@@ -83,6 +98,7 @@ pub(super) fn errno(error: &io::Error, call: &str) -> (&'static str, &'static st
             ("ENOENT", "no such file or directory")
         }
         Some(5 | 1314) => ("EPERM", "operation not permitted"),
+        Some(80 | 183) => EEXIST,
         Some(32 | 33) => ("EBUSY", "resource busy or locked"),
         Some(740 | 998 | 1920) => ("EACCES", "permission denied"),
         Some(4) => ("EMFILE", "too many open files"),

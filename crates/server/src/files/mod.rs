@@ -1,6 +1,5 @@
-//! The read-only file tools on the real disk: where a path leads, whether it may be read, and the
-//! answers of `file_stat`, `file_list`, `file_read` and `file_search` with the fields and wording of
-//! the TS reference.
+//! The file tools on the real disk: where a path leads, whether it may be used, and the answers of
+//! the tools with the fields and wording of the TS reference.
 //!
 //! A path is judged twice. First by its name, as the reference judges it (`locate`): nothing outside
 //! FILES_ROOT is opened. Then, once it is open, by where the open handle is (`Held`): a name can be
@@ -8,7 +7,8 @@
 //! handle is read. This is stricter than the reference, which works by name throughout.
 //!
 //! `resolve` judges a path, `held` opens it and says where it is, `error` words a refusal and `audit`
-//! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool.
+//! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool, and
+//! `write` answers the tools that change files.
 mod audit;
 mod error;
 mod held;
@@ -19,6 +19,7 @@ mod search;
 mod stat;
 #[cfg(test)]
 mod tests;
+mod write;
 
 use held::{plain, verbatim};
 use mcp_terminal_core::{
