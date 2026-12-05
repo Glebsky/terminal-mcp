@@ -35,6 +35,10 @@ pub enum Refusal {
     NotFound(String),
     /// The text to replace is in the file more than once, and one place was asked for.
     Repeated { times: u64, input: String },
+    /// What a tool never does, or does only when it is asked to. The words are those of the reference.
+    Fixed(&'static str),
+    /// Something has the name a move was to give, and the caller did not ask to replace it.
+    Taken(String),
 }
 
 impl fmt::Display for Refusal {
@@ -71,6 +75,11 @@ impl fmt::Display for Refusal {
             Self::NotFound(input) => write!(
                 f,
                 "Target content was not found in file \"{input}\". Verify exact whitespace, indentation, and newlines."
+            ),
+            Self::Fixed(words) => f.write_str(words),
+            Self::Taken(to) => write!(
+                f,
+                "Destination already exists: {to}. Set overwrite=true to replace it."
             ),
             Self::Repeated { times, input } => write!(
                 f,
@@ -140,6 +149,8 @@ pub(super) fn errno(error: &io::Error, call: &str) -> (&'static str, &'static st
         }
         Some(5 | 1314) => ("EPERM", "operation not permitted"),
         Some(80 | 183) => EEXIST,
+        Some(145) => ("ENOTEMPTY", "directory not empty"),
+        Some(17) => ("EXDEV", "cross-device link not permitted"),
         Some(32 | 33) => ("EBUSY", "resource busy or locked"),
         Some(740 | 998 | 1920) => ("EACCES", "permission denied"),
         Some(4) => ("EMFILE", "too many open files"),

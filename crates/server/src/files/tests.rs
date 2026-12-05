@@ -10,8 +10,8 @@ use super::{
     stat::stamp,
 };
 use mcp_terminal_core::{
-    FILE_MKDIR, FILE_READ, FILE_REPLACE, FILE_WRITE, SET_CWD, Workspace, json::Json, paths,
-    search::Query,
+    FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_WRITE, SET_CWD, Workspace, json::Json,
+    paths, search::Query,
 };
 use std::{
     fs, io,
@@ -477,4 +477,107 @@ fn a_folder_swapped_after_it_was_judged_gets_nothing_replaced() {
     assert_eq!(listed(&outside), ["deep", "inside.txt", "only-outside.txt"]);
     let kept = fs::read_to_string(s.at("outside/inside.txt")).unwrap();
     assert!(kept.starts_with(SENTINEL) && kept.len() == OTHER);
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_gives_and_takes_nothing_in_a_move() {
+    let s = Swapped::new("move");
+    fs::write(s.at("root/plain.txt"), "plain").unwrap();
+    let judge = |asked: &str| {
+        let placed = s.files.place(asked, &s.root, FILE_MOVE, true);
+        placed.unwrap().0
+    };
+    let cases = [
+        ("flip/inside.txt", "taken.txt", false, "flip/inside.txt"),
+        ("plain.txt", "flip/new.txt", false, "flip/new.txt"),
+        ("plain.txt", "flip/inside.txt", true, "flip/inside.txt"),
+        ("plain.txt", "flip/made/new.txt", false, "flip/made/new.txt"),
+    ];
+    let judged = cases.map(|(from, to, ..)| (judge(from), judge(to)));
+    let link = (judge("flip"), judge("link-moved"));
+    let go = |from: &str, to: &str, over: bool, judged: &(String, String)| {
+        let (source, target) = judged.clone();
+        s.told(s.files.move_at((from, source), (to, target), over))
+    };
+    // A folder moves into folders that are made for it.
+    let deep = (judge("flip/deep"), judge("flip/deeper/deep"));
+    assert!(go("flip/deep", "flip/deeper/deep", false, &deep).is_ok());
+    let inside = fs::read_to_string(s.at("root/flip/deeper/deep/inside.txt"));
+    assert_eq!(inside.unwrap(), INSIDE);
+    s.swap();
+    // The stand is real: moved by its name, a file lands outside.
+    fs::write(s.at("root/by-name.txt"), "x").unwrap();
+    fs::rename(s.at("root/by-name.txt"), s.at("root/flip/by-name.txt")).unwrap();
+    fs::remove_file(s.at("outside/by-name.txt")).unwrap();
+    for (i, (from, to, over, refused)) in cases.into_iter().enumerate() {
+        let refused = Err(s.files.outside(refused));
+        assert_eq!(go(from, to, over, &judged[i]), refused, "{from} -> {to}");
+    }
+    // The link itself moves. What it leads to stays where it is.
+    assert!(go("flip", "link-moved", false, &link).is_ok());
+    assert!(fs::symlink_metadata(s.at("root/flip")).is_err());
+    assert!(fs::symlink_metadata(s.at("root/link-moved")).is_ok());
+    let outside = s.at("outside");
+    assert_eq!(listed(&outside), ["deep", "inside.txt", "only-outside.txt"]);
+    let kept = fs::read_to_string(s.at("outside/inside.txt")).unwrap();
+    assert!(kept.starts_with(SENTINEL) && kept.len() == OTHER);
+    assert_eq!(fs::read_to_string(s.at("root/plain.txt")).unwrap(), "plain");
+    assert!(fs::metadata(s.at("root/taken.txt")).is_err());
+    // The junction is removed by itself before the stand goes.
+    fs::remove_dir(s.at("root/link-moved")).unwrap();
+}
+#[cfg(windows)]
+#[test]
+fn what_was_replaced_and_cannot_be_removed_is_left_and_told() {
+    let s = Swapped::new("backup");
+    fs::write(s.at("root/new.txt"), "new").unwrap();
+    fs::create_dir(s.at("root/old")).unwrap();
+    fs::write(s.at("root/old/stuck.txt"), "stuck").unwrap();
+    let icacls = |path: String, rest: &[&str]| {
+        let ran = std::process::Command::new("icacls")
+            .arg(path)
+            .args(rest)
+            .output();
+        ran.is_ok_and(|ran| ran.status.success())
+    };
+    // Nobody may remove the file: neither by its own rights nor by those of its folder.
+    let denied = icacls(s.at("root/old/stuck.txt"), &["/deny", "*S-1-1-0:(DE)"])
+        && icacls(s.at("root/old"), &["/deny", "*S-1-1-0:(DC)"]);
+    let stuck = fs::remove_file(s.at("root/old/stuck.txt")).is_err();
+    let judge = |asked: &str| {
+        let placed = s.files.place(asked, &s.root, FILE_MOVE, true);
+        placed.unwrap().0
+    };
+    let said = if denied && stuck {
+        let (from, to) = (judge("new.txt"), judge("old"));
+        Some(s.told(s.files.move_at(("new.txt", from), ("old", to), true)))
+    } else {
+        None
+    };
+    let left: Vec<String> = listed(&s.root)
+        .into_iter()
+        .filter(|name| name.starts_with("old.mcp-backup-"))
+        .collect();
+    let inside = left.first().map(|left| {
+        let file = s.at(&format!("root/{left}/stuck.txt"));
+        fs::read_to_string(file).unwrap_or_default()
+    });
+    // The rights go back before anything is judged, so the stand can be removed.
+    for name in left.iter().map(String::as_str).chain(["old"]) {
+        let _ = icacls(s.at(&format!("root/{name}")), &["/reset", "/T", "/Q"]);
+    }
+    let Some(said) = said else {
+        eprintln!("not checked: the rights of a file could not be taken away here");
+        return;
+    };
+    let said = said.unwrap();
+    assert_eq!(left.len(), 1, "{said}");
+    assert!(said.contains("\"replaced\": true"), "{said}");
+    let told = format!("\\\\{}\"", left[0]);
+    assert!(
+        said.contains("\"backup_left\": ") && said.contains(&told),
+        "{said}"
+    );
+    assert_eq!(inside.as_deref(), Some("stuck"));
+    assert_eq!(fs::read_to_string(s.at("root/old")).unwrap(), "new");
 }

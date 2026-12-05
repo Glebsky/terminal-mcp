@@ -22,13 +22,13 @@ use std::{
 };
 
 // Rights, sharing and errors as Windows counts them.
-const LIST_DIRECTORY: u32 = 0x0001;
+pub(super) const LIST_DIRECTORY: u32 = 0x0001;
 const FILE_APPEND_DATA: u32 = 0x0004;
 const GENERIC_WRITE: u32 = 0x4000_0000;
-const DELETE: u32 = 0x0001_0000;
+pub(super) const DELETE: u32 = 0x0001_0000;
 /// What the reference tries a rename again after.
 const BUSY: [&str; 3] = ["EPERM", "EBUSY", "EACCES"];
-const SHARE_ALL: u32 = 7;
+pub(super) const SHARE_ALL: u32 = 7;
 const ACCESS_DENIED: i32 = 5;
 const NAME_TAKEN: i32 = 183;
 
@@ -52,7 +52,13 @@ impl Files {
     /// with `recursive` of the reference). Each level is opened and judged by where its handle is,
     /// and the next one is made under that handle. `last`: `dir` is the folder that was asked for and
     /// not one above it, which decides what the reference says when something else has the name.
-    fn folder(&self, input: &str, dir: &str, tool: &str, last: bool) -> Result<Held, Refusal> {
+    pub(super) fn folder(
+        &self,
+        input: &str,
+        dir: &str,
+        tool: &str,
+        last: bool,
+    ) -> Result<Held, Refusal> {
         let mkdir = |error: &io::Error| failure(error, "mkdir", Some(dir));
         let taken = || node(if last { EEXIST } else { ENOTDIR }, "mkdir", Some(dir));
         // Twice at most: a name that somebody takes in between is opened like one that was there.
@@ -179,7 +185,7 @@ impl Files {
         }
         {
             let _turn = self.queues.wait(&[&target], &self.home);
-            let (dir, name) = self.above(input, &target, FILE_WRITE, true)?;
+            let (dir, name) = self.above(input, &target, FILE_WRITE, None)?;
             let file = Named {
                 dir: &dir,
                 name,
@@ -205,25 +211,27 @@ impl Files {
             ("appended", Json::Bool(append)),
         ]))
     }
-    /// The open folder that holds `target`, and the name of `target` in it. With `make`, folders
-    /// that are missing are made, as `mkdir` makes them.
-    fn above<'a>(
+    /// The open folder that holds `target`, and the name of `target` in it. `call` is what the
+    /// reference calls first for `target`: a folder that is missing fails that call. Without one,
+    /// folders that are missing are made, as `mkdir` makes them.
+    pub(super) fn above<'a>(
         &self,
         input: &str,
         target: &'a str,
         tool: &str,
-        make: bool,
+        call: Option<&'static str>,
     ) -> Result<(Held, &'a str), Refusal> {
         let Some(parent) = paths::parent(target) else {
-            return Err(node(EPERM, "open", Some(target)));
+            return Err(node(EPERM, call.unwrap_or("open"), Some(target)));
         };
-        let dir = if make {
-            self.folder(input, parent, tool, true)?
-        } else {
-            let dir = enter(parent, true);
-            let dir = dir.map_err(|error| failure(&error, "open", Some(target)))?;
-            self.admit(&dir, input, parent, Some(tool))?;
-            dir
+        let dir = match call {
+            None => self.folder(input, parent, tool, true)?,
+            Some(call) => {
+                let dir = enter(parent, true);
+                let dir = dir.map_err(|error| failure(&error, call, Some(target)))?;
+                self.admit(&dir, input, parent, Some(tool))?;
+                dir
+            }
         };
         let name = paths::file_name(target);
         // By where the folder is, the name may be server configuration that its path did not show.
@@ -398,7 +406,7 @@ impl Files {
             });
         }
         {
-            let (dir, name) = self.above(input, &target, FILE_REPLACE, false)?;
+            let (dir, name) = self.above(input, &target, FILE_REPLACE, Some("open"))?;
             let file = Named {
                 dir: &dir,
                 name,

@@ -8,7 +8,7 @@
 //!
 //! `resolve` judges a path, `held` opens it and says where it is, `error` words a refusal and `audit`
 //! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool, and
-//! `write` answers the tools that change files.
+//! `write` and `tree` answer the tools that change files.
 mod audit;
 mod error;
 mod held;
@@ -20,6 +20,7 @@ mod search;
 mod stat;
 #[cfg(test)]
 mod tests;
+mod tree;
 mod write;
 
 use held::{plain, verbatim};

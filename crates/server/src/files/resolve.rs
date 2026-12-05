@@ -131,7 +131,7 @@ impl Files {
         Ok((target, real))
     }
     /// Whether the folder `target`, which physically is `real`, holds server configuration.
-    fn holds(&self, target: &str, real: &str) -> bool {
+    pub(super) fn holds(&self, target: &str, real: &str) -> bool {
         let named = paths::policy_key(target, &self.home);
         let real = paths::policy_key(real, &self.home);
         self.protected.holds(&named, &real)

@@ -1,6 +1,6 @@
 use crate::{files::Files, input::Input};
 use mcp_terminal_core::{
-    FILE_LIST, FILE_MKDIR, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT, FILE_WRITE,
+    FILE_LIST, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT, FILE_WRITE,
     NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
 };
 use rmcp::{
@@ -168,6 +168,13 @@ fn answer(
             let path = input.text("path");
             input.accept()?;
             files.mkdir(path, &here())
+        }
+        FILE_MOVE => {
+            let source = input.text("source");
+            let destination = input.text("destination");
+            let overwrite = input.flag("overwrite");
+            input.accept()?;
+            files.rename(source, destination, &here(), overwrite)
         }
         // workspace_get_cwd
         _ => {
