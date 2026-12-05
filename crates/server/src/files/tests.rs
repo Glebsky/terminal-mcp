@@ -1,0 +1,322 @@
+//! The file tools on a stand where a folder is swapped for a link after its path was judged, and the
+//! small parts by themselves.
+#![cfg_attr(not(windows), allow(unused_imports))]
+use super::{
+    Files,
+    error::{Refusal, absent, failure},
+    held::{plain, verbatim},
+    read::chunk,
+    search::Hunt,
+    stat::stamp,
+};
+use mcp_terminal_core::{FILE_READ, SET_CWD, Workspace, json::Json, paths, search::Query};
+use std::{
+    fs, io,
+    path::PathBuf,
+    time::{Duration, UNIX_EPOCH},
+};
+
+#[cfg(windows)]
+const INSIDE: &str = "inside words\n";
+#[cfg(windows)]
+const SENTINEL: &str = "OUTSIDE-SENTINEL words";
+/// The size of every file outside: no file inside has it.
+#[cfg(windows)]
+const OTHER: usize = 4321;
+
+/// A root with a folder that is swapped for a junction to a folder outside of the root: what somebody
+/// who can change the tree is able to do between the moment a path is judged and the moment it is used.
+#[cfg(windows)]
+struct Swapped {
+    base: String,
+    root: String,
+    files: Files,
+}
+#[cfg(windows)]
+impl Swapped {
+    fn new(name: &str) -> Self {
+        let base = std::env::temp_dir().join(format!("mcp-swap-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        for dir in ["root/flip/deep", "outside/deep", "home"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+        }
+        let base = plain(fs::canonicalize(&base).unwrap()).unwrap();
+        let root = paths::join(&base, "root");
+        let home = paths::join(&base, "home");
+        let files = Files::new(Workspace::new(&root, "", &[]), home, "", "", "", 1 << 20);
+        let made = Self { base, root, files };
+        let other = format!("{SENTINEL}{}", " ".repeat(OTHER - SENTINEL.len()));
+        for (file, words) in [
+            ("root/flip/inside.txt", INSIDE),
+            ("root/flip/deep/inside.txt", INSIDE),
+            ("outside/inside.txt", other.as_str()),
+            ("outside/deep/inside.txt", other.as_str()),
+            ("outside/only-outside.txt", other.as_str()),
+        ] {
+            fs::write(made.at(file), words).unwrap();
+        }
+        made
+    }
+    fn at(&self, rest: &str) -> String {
+        paths::join(&self.base, &rest.replace('/', "\\"))
+    }
+    /// The folder `root\flip` goes aside and its name becomes a junction to `outside`.
+    fn swap(&self) {
+        fs::rename(self.at("root/flip"), self.at("root/kept")).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([self.at("root/flip"), self.at("outside")])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "mklink: {made:?}");
+        // The stand is real: by name, what is read now are the words outside.
+        let by_name = fs::read_to_string(self.at("root/flip/inside.txt")).unwrap();
+        assert!(by_name.starts_with(SENTINEL));
+    }
+    /// An answer as text, after a look that nothing in it comes from outside the root.
+    fn told(&self, said: Result<Json, Refusal>) -> Result<String, Refusal> {
+        let said = said.map(|json| json.pretty(&|text| text.to_owned()));
+        let text = match &said {
+            Ok(text) => text.clone(),
+            Err(refusal) => refusal.to_string(),
+        };
+        let outside = self.at("outside");
+        let escaped = outside.replace('\\', "\\\\");
+        for mark in [
+            SENTINEL,
+            "only-outside",
+            "\"size\": 4321",
+            "(4321 >",
+            outside.as_str(),
+            escaped.as_str(),
+        ] {
+            assert!(!text.contains(mark), "{mark} is in the answer: {text}");
+        }
+        said
+    }
+    fn hunt(&self, query: Option<&str>) -> Hunt<'_> {
+        Hunt {
+            files: &self.files,
+            query: query.map(|query| Query::new(query, false).unwrap()),
+            glob: None,
+            most: 100,
+            results: Vec::new(),
+            truncated: false,
+            skipped: Vec::new(),
+            skipped_total: 0,
+        }
+    }
+}
+#[cfg(windows)]
+impl Drop for Swapped {
+    fn drop(&mut self) {
+        // The junction is removed by itself, never through it: what is outside stays.
+        let _ = fs::remove_dir(self.at("root/flip"));
+        let kept = fs::read_to_string(self.at("outside/only-outside.txt"))
+            .is_ok_and(|text| text.starts_with(SENTINEL));
+        let _ = fs::remove_dir_all(&self.base);
+        if !std::thread::panicking() {
+            assert!(kept, "the folder outside lost its content");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_swapped_after_it_was_judged_is_not_read() {
+    let s = Swapped::new("read");
+    let asked = "flip/inside.txt";
+    let (target, _) = s.files.locate(asked, &s.root, Some(FILE_READ)).unwrap();
+    let read = |base64| s.told(s.files.read_at(asked, &target, base64, 0, None));
+    assert!(read(false).unwrap().contains("inside words"));
+    s.swap();
+    assert_eq!(read(false), Err(s.files.outside(asked)));
+    assert_eq!(read(true), Err(s.files.outside(asked)));
+}
+#[cfg(windows)]
+#[test]
+fn a_path_swapped_after_it_was_judged_is_not_described() {
+    let s = Swapped::new("stat");
+    let asked = ["flip/inside.txt", "flip/deep", "flip"];
+    let judged = asked.map(|asked| s.files.locate(asked, &s.root, None).unwrap().0);
+    let stat = |i: usize| s.told(s.files.stat_at(asked[i], &judged[i]));
+    assert!(stat(0).unwrap().contains("\"size\": 13"));
+    assert!(stat(1).unwrap().contains("\"type\": \"directory\""));
+    assert!(stat(2).unwrap().contains("\"type\": \"directory\""));
+    s.swap();
+    // The last one is a link inside the root now: what it leads to is outside and is not described.
+    for i in 0..asked.len() {
+        assert_eq!(stat(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    }
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_is_not_listed() {
+    let s = Swapped::new("list");
+    let asked = ["flip", "flip/deep"];
+    let judged = asked.map(|asked| s.files.locate(asked, &s.root, None).unwrap().0);
+    let list = |i: usize| s.told(s.files.list_at(asked[i], judged[i].clone(), true, 100, 0));
+    let before = list(0).unwrap();
+    assert!(
+        before.contains("inside.txt") && before.contains("\"size\": 13"),
+        "{before}"
+    );
+    assert!(list(1).unwrap().contains("inside.txt"));
+    s.swap();
+    for i in 0..asked.len() {
+        assert_eq!(list(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    }
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_after_it_was_judged_is_not_a_working_folder() {
+    let s = Swapped::new("cwd");
+    let asked = ["flip", "flip/deep"];
+    let judged = asked.map(|asked| s.files.locate(asked, &s.root, Some(SET_CWD)).unwrap().0);
+    let set = |i: usize| s.files.set_cwd_at(asked[i], judged[i].clone());
+    assert_eq!(set(0), Ok(judged[0].clone()));
+    assert_eq!(set(1), Ok(judged[1].clone()));
+    s.swap();
+    for i in 0..asked.len() {
+        assert_eq!(set(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    }
+}
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_during_a_search_is_passed_over() {
+    let s = Swapped::new("search");
+    let (root, real) = s.files.locate("flip", &s.root, None).unwrap();
+    let search = |query: Option<&str>| {
+        s.told(
+            s.files
+                .search_at("flip", root.clone(), &real, None, query, false, 100),
+        )
+    };
+    let before = search(Some("words")).unwrap();
+    assert_eq!(before.matches("inside words").count(), 2, "{before}");
+    assert_eq!(search(None).unwrap().matches("inside.txt").count(), 2);
+    s.swap();
+    // The folder that was asked for is elsewhere now: the call is refused.
+    assert_eq!(search(Some("words")), Err(s.files.outside("flip")));
+    assert_eq!(search(None), Err(s.files.outside("flip")));
+    // Deeper, in a walk that has begun: a folder that is a link now is passed over as a link is. A
+    // folder or a file below it is not where the walk expects it, and is reported as not found.
+    for query in [Some("words"), None] {
+        let mut hunt = s.hunt(query);
+        hunt.visit(&root);
+        assert_eq!((hunt.results.len(), hunt.skipped_total), (0, 0));
+        hunt.visit(&paths::join(&root, "deep"));
+        hunt.read(&paths::join(&root, "inside.txt")).unwrap();
+        assert!(hunt.results.is_empty());
+        let skipped = s.told(Ok(Json::List(hunt.skipped))).unwrap();
+        let gone = |reason: &str| skipped.matches(reason).count();
+        assert_eq!(gone("\"unreadable directory (ENOENT)\""), 1, "{skipped}");
+        assert_eq!(gone("\"unreadable (ENOENT)\""), 1, "{skipped}");
+    }
+}
+
+#[test]
+fn paths_reach_windows_literally_and_come_back_plain() {
+    for (path, expected) in [
+        (r"C:\root\NUL", r"\\?\C:\root\NUL"),
+        (r"c:\", r"\\?\c:\"),
+        (r"\\server\share\x", r"\\?\UNC\server\share\x"),
+        (r"\\?\C:\x", r"\\?\C:\x"),
+        (r"\\.\NUL", r"\\.\NUL"),
+        (r"relative\x", r"relative\x"),
+    ] {
+        assert_eq!(verbatim(path), PathBuf::from(expected), "{path}");
+    }
+    for (path, expected) in [
+        (r"\\?\C:\root\a.txt", r"C:\root\a.txt"),
+        (r"\\?\UNC\server\share\x", r"\\server\share\x"),
+        (r"C:\root", r"C:\root"),
+    ] {
+        assert_eq!(
+            plain(PathBuf::from(path)).as_deref(),
+            Some(expected),
+            "{path}"
+        );
+    }
+}
+#[test]
+fn windows_errors_read_like_the_reference() {
+    let said = |code: i32, call: &'static str| {
+        failure(&io::Error::from_raw_os_error(code), call, Some(r"C:\x")).to_string()
+    };
+    assert_eq!(
+        said(2, "lstat"),
+        r"ENOENT: no such file or directory, lstat 'C:\x'"
+    );
+    assert_eq!(
+        said(123, "open"),
+        r"ENOENT: no such file or directory, open 'C:\x'"
+    );
+    assert_eq!(
+        said(267, "scandir"),
+        r"ENOTDIR: not a directory, scandir 'C:\x'"
+    );
+    assert_eq!(
+        said(267, "lstat"),
+        r"ENOENT: no such file or directory, lstat 'C:\x'"
+    );
+    assert_eq!(
+        said(5, "open"),
+        r"EPERM: operation not permitted, open 'C:\x'"
+    );
+    assert_eq!(
+        said(32, "open"),
+        r"EBUSY: resource busy or locked, open 'C:\x'"
+    );
+    assert_eq!(said(99_999, "open"), r"UNKNOWN: unknown error, open 'C:\x'");
+    let closed = io::Error::from_raw_os_error(6);
+    assert_eq!(
+        failure(&closed, "read", None).to_string(),
+        "EBADF: bad file descriptor, read"
+    );
+    assert!(absent(&io::Error::from_raw_os_error(3)) && !absent(&io::Error::from_raw_os_error(5)));
+}
+#[test]
+fn file_times_keep_their_instant_on_both_sides_of_1970() {
+    let after = UNIX_EPOCH + Duration::from_millis(1_500);
+    assert_eq!(stamp(Ok(after)), "1970-01-01T00:00:01.500Z");
+    let before = UNIX_EPOCH - Duration::from_millis(1_500);
+    assert_eq!(stamp(Ok(before)), "1969-12-31T23:59:58.500Z");
+    assert_eq!(
+        stamp(Ok(UNIX_EPOCH - Duration::from_secs(2))),
+        "1969-12-31T23:59:58.000Z"
+    );
+}
+#[test]
+fn a_chunk_reports_where_the_next_one_starts_only_when_there_is_one() {
+    let show = |json: Json| json.pretty(&|text| text.to_owned());
+    assert_eq!(
+        show(chunk("p", 5, 1, b"ab", false)),
+        "{\n  \"path\": \"p\",\n  \"size\": 5,\n  \"offset\": 1,\n  \"bytes_read\": 2,\n  \"truncated\": true,\n  \"next_offset\": 3,\n  \"encoding\": \"utf8\",\n  \"data\": \"ab\"\n}"
+    );
+    assert_eq!(
+        show(chunk("p", 3, 1, &[0xff, 0x80], true)),
+        "{\n  \"path\": \"p\",\n  \"size\": 3,\n  \"offset\": 1,\n  \"bytes_read\": 2,\n  \"truncated\": false,\n  \"encoding\": \"base64\",\n  \"data\": \"/4A=\"\n}"
+    );
+}
+
+#[test]
+fn a_refusal_is_told_in_the_words_of_the_reference() {
+    let outside = Refusal::Outside {
+        input: "../x".to_owned(),
+        root: r"C:\root".to_owned(),
+    };
+    assert_eq!(
+        outside.to_string(),
+        r#"Access denied: path "../x" is outside sandbox directory (C:\root). Set FULL_ACCESS=true to permit arbitrary paths."#
+    );
+    assert_eq!(
+        Refusal::Protected(r"C:\root\.env".to_owned()).to_string(),
+        r#"Access denied: "C:\root\.env" is protected server configuration"#
+    );
+    let told = |refusal: fn(String) -> Refusal| refusal(r"C:\x".to_owned()).to_string();
+    assert_eq!(told(Refusal::NoDirectory), r"Directory not found: C:\x");
+    assert_eq!(told(Refusal::NotDirectory), r"Not a directory: C:\x");
+    assert_eq!(told(Refusal::IsDirectory), r"Path is a directory: C:\x");
+    assert_eq!(told(Refusal::Invalid), r"C:\x");
+}

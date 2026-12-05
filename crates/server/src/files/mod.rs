@@ -1,0 +1,117 @@
+//! The read-only file tools on the real disk: where a path leads, whether it may be read, and the
+//! answers of `file_stat`, `file_list`, `file_read` and `file_search` with the fields and wording of
+//! the TS reference.
+//!
+//! A path is judged twice. First by its name, as the reference judges it (`locate`): nothing outside
+//! FILES_ROOT is opened. Then, once it is open, by where the open handle is (`Held`): a name can be
+//! made to lead elsewhere between the two, a handle cannot, and after the second judgment only the
+//! handle is read. This is stricter than the reference, which works by name throughout.
+//!
+//! `resolve` judges a path, `held` opens it and says where it is, `error` words a refusal and `audit`
+//! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool.
+mod audit;
+mod error;
+mod held;
+mod list;
+mod read;
+mod resolve;
+mod search;
+mod stat;
+#[cfg(test)]
+mod tests;
+
+use held::{plain, verbatim};
+use mcp_terminal_core::{
+    Workspace, paths,
+    protect::{self, Protected},
+    text,
+};
+use resolve::real_target;
+use std::fs;
+
+pub struct Files {
+    workspace: Workspace,
+    /// Where the server was started: relative settings resolve from it and its `.env` files are private.
+    home: String,
+    real_root: String,
+    protected: Protected,
+    max_bytes: u64,
+    audit_file: Option<String>,
+}
+
+impl Files {
+    /// `dotenv`, `audit` and `extra` are the owner's settings as text: the environment file, the audit
+    /// file and a `;` separated list of other private paths. Nothing is read from any of them.
+    pub fn new(
+        workspace: Workspace,
+        home: String,
+        dotenv: &str,
+        audit: &str,
+        extra: &str,
+        max_bytes: u64,
+    ) -> Self {
+        let real_root = fs::canonicalize(verbatim(workspace.root()))
+            .ok()
+            .and_then(plain)
+            .unwrap_or_else(|| paths::resolve(&[workspace.root()], &home));
+        // Both spellings of a path that belongs to the server: as it is named and where it physically is.
+        let forms = |path: &str| {
+            let named = paths::policy_key(path, &home);
+            match real_target(path, &home).map(|real| paths::policy_key(&real, &home)) {
+                Some(real) if real != named => vec![named, real],
+                _ => vec![named],
+            }
+        };
+        let mut roots: Vec<String> = Vec::new();
+        let mut add = |path: &str| {
+            for form in forms(path) {
+                if !roots.contains(&form) {
+                    roots.push(form);
+                }
+            }
+        };
+        add(&paths::join(&home, ".env")); // Private before it exists, too.
+        if !dotenv.is_empty() {
+            let file = paths::resolve(&[dotenv], &home);
+            add(dotenv);
+            add(paths::parent(&file).unwrap_or(&file));
+        }
+        if !audit.is_empty() {
+            add(audit);
+        }
+        for path in extra
+            .split(';')
+            .map(|path| path.trim_matches(text::js_space))
+        {
+            if !path.is_empty() {
+                add(path);
+            }
+        }
+        // Environment files already there are pinned to where they physically are. Names only, never contents.
+        if let Ok(entries) = fs::read_dir(verbatim(&home)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if protect::env_name(&name) {
+                    add(&paths::join(&home, &name));
+                }
+            }
+        }
+        let protected = Protected::new(&home, roots, forms(&home));
+        let audit_file = (!audit.is_empty()).then(|| paths::resolve(&[audit], &home));
+        Self {
+            workspace,
+            home,
+            real_root,
+            protected,
+            max_bytes,
+            audit_file,
+        }
+    }
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+    /// The most one `file_read` returns (`MAX_FILE_BYTES`).
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
+    }
+}

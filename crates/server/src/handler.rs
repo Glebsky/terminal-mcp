@@ -160,7 +160,9 @@ fn answer(
     let mask = |text: &str| files.workspace().mask(text);
     match outcome {
         Ok(value) => Ok(value.pretty(&mask)),
-        Err(message) => Err(Json::Map(vec![("error", Json::Str(message))]).pretty(&mask)),
+        Err(message) => {
+            Err(Json::Map(vec![("error", Json::Str(message.to_string()))]).pretty(&mask))
+        }
     }
 }
 

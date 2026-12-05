@@ -1,0 +1,152 @@
+//! Where a path leads and whether it may be used. The name is judged as the reference judges it, and
+//! what is open is judged again by where its handle is.
+use super::{
+    Files,
+    audit::Noted,
+    error::{Refusal, absent},
+    held::{Held, Want, hold, plain, verbatim},
+};
+use mcp_terminal_core::{SET_CWD, paths, text};
+use std::fs;
+
+impl Files {
+    /// Server configuration. `real` is where `target` physically is, when that is known.
+    pub(super) fn blocked(&self, target: &str, real: Option<&str>) -> bool {
+        let named = paths::policy_key(target, &self.home);
+        let real = real.map(|real| paths::policy_key(real, &self.home));
+        self.protected.blocked(&named, real.as_deref())
+    }
+    /// The refusal for a path that is, or leads, outside FILES_ROOT.
+    pub(super) fn outside(&self, input: &str) -> Refusal {
+        Refusal::Outside {
+            input: input.to_owned(),
+            root: self.workspace.root().to_owned(),
+        }
+    }
+    /// The refusal, recorded for the owner, for a tool that wants the content of server configuration.
+    pub(super) fn denied(&self, tool: &str, target: &str) -> Refusal {
+        let details = [("tool", Noted::Text(tool)), ("path", Noted::Text(target))];
+        self.audit("protected_denied", &details);
+        Refusal::Protected(target.to_owned())
+    }
+    /// Whether what is open is physically inside FILES_ROOT. Nothing else is read, listed or described.
+    pub(super) fn inside(&self, held: &Held) -> bool {
+        let real = held.real.as_deref();
+        real.is_some_and(|real| paths::is_inside(&self.real_root, real, &self.home))
+    }
+    /// The last word on `target`, which `locate` let through by its name for `input`: now it is open,
+    /// and it is judged by where the open handle is. `reader` is as for `locate`.
+    pub(super) fn admit(
+        &self,
+        held: &Held,
+        input: &str,
+        target: &str,
+        reader: Option<&str>,
+    ) -> Result<(), Refusal> {
+        if !self.inside(held) {
+            return Err(self.outside(input));
+        }
+        match reader {
+            Some(tool) if self.blocked(target, held.real.as_deref()) => {
+                Err(self.denied(tool, target))
+            }
+            _ => Ok(()),
+        }
+    }
+    /// The path a caller means (`resolveTarget` of the reference) and where it physically is. Refused
+    /// when either lies outside FILES_ROOT. `reader` names a tool that wants the content: that is also
+    /// refused, and recorded, for server configuration. `cwd` is the working directory of the caller.
+    pub(super) fn locate(
+        &self,
+        input: &str,
+        cwd: &str,
+        reader: Option<&str>,
+    ) -> Result<(String, String), Refusal> {
+        let root = self.workspace.root();
+        let outside = || self.outside(input);
+        let named = input.trim_matches(text::js_space);
+        // "/C:/dir" is how some clients spell "C:/dir".
+        let mut lead = named.chars();
+        let slashed = matches!(lead.next(), Some('/' | '\\'))
+            && lead.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && lead.next() == Some(':');
+        let named = if slashed { &named[1..] } else { named };
+        let target = if named.is_empty() {
+            cwd.to_owned()
+        } else if paths::is_absolute(named) {
+            paths::resolve(&[named], &self.home)
+        } else {
+            // A name that is missing in the working directory but exists under the root means the
+            // root. Like the reference, this asks only whether the two names exist.
+            let here = paths::resolve(&[cwd, named], &self.home);
+            let there = paths::resolve(&[root, named], &self.home);
+            let exists = |path: &str| fs::metadata(verbatim(path)).is_ok();
+            if here != there && !exists(&here) && exists(&there) {
+                there
+            } else {
+                here
+            }
+        };
+        // Nothing outside the root is opened or described: the name is judged first.
+        if !paths::is_inside(root, &target, &self.home) {
+            return Err(outside());
+        }
+        let real = real_target(&target, &self.home)
+            .filter(|real| paths::is_inside(&self.real_root, real, &self.home))
+            .ok_or_else(&outside)?;
+        if let Some(tool) = reader
+            && self.blocked(&target, Some(&real))
+        {
+            return Err(self.denied(tool, &target));
+        }
+        Ok((target, real))
+    }
+
+    /// `workspace_set_cwd`: the directory `input` names, spelled as it resolves. It is a place to work
+    /// in, so server configuration is refused, and recorded, as for a read.
+    pub fn set_cwd(&self, input: &str, cwd: &str) -> Result<String, Refusal> {
+        let (target, _) = self.locate(input, cwd, Some(SET_CWD))?;
+        self.set_cwd_at(input, target)
+    }
+    /// What `set_cwd` answers about `target`, the path `locate` let through for `input`.
+    pub(super) fn set_cwd_at(&self, input: &str, target: String) -> Result<String, Refusal> {
+        let Ok(held) = hold(&target, Want::Facts, true) else {
+            return Err(Refusal::NoDirectory(target));
+        };
+        self.admit(&held, input, &target, Some(SET_CWD))?;
+        match held.file.metadata() {
+            Err(_) => Err(Refusal::NoDirectory(target)),
+            Ok(found) if !found.is_dir() => Err(Refusal::NotDirectory(target)),
+            Ok(_) => Ok(target),
+        }
+    }
+}
+
+/// `realTarget` of the reference: where a path physically is, following links in the part of it that
+/// exists. `None` when that cannot be established, which every caller treats as a refusal.
+pub(super) fn real_target(target: &str, home: &str) -> Option<String> {
+    let mut current = paths::resolve(&[target], home);
+    let mut tail: Vec<String> = Vec::new();
+    loop {
+        match fs::canonicalize(verbatim(&current)) {
+            Ok(real) => {
+                let real = plain(real)?;
+                return Some(
+                    tail.iter()
+                        .rev()
+                        .fold(real, |path, name| paths::join(&path, name)),
+                );
+            }
+            Err(error) if !absent(&error) => return None,
+            Err(_) => {}
+        }
+        // Something is there but cannot be followed, for example a link whose target is gone.
+        match fs::symlink_metadata(verbatim(&current)) {
+            Err(error) if absent(&error) => {}
+            _ => return None,
+        }
+        let parent = paths::parent(&current)?.to_owned();
+        tail.push(paths::file_name(&current).to_owned());
+        current = parent;
+    }
+}

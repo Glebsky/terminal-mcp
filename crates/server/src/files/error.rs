@@ -1,0 +1,97 @@
+//! Why a call is refused, in the words of the TS reference. A refusal is a value until it is told to
+//! the client: its text is put together here and nowhere else.
+use std::{fmt, io};
+
+/// Why a file tool refuses a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The path is, or leads, outside FILES_ROOT.
+    Outside { input: String, root: String },
+    /// The path is server configuration.
+    Protected(String),
+    /// Windows refused a call. It is named as Node names it: the code, what the code says, the call
+    /// of Node and the path the call was about.
+    System {
+        code: &'static str,
+        text: &'static str,
+        call: &'static str,
+        path: Option<String>,
+    },
+    /// Nothing that can be opened is under the name of a working directory.
+    NoDirectory(String),
+    /// Something else than a directory is under that name.
+    NotDirectory(String),
+    /// A directory is where a file was to be read.
+    IsDirectory(String),
+    /// A pattern or an expression of the caller cannot be used. The words are those of the check.
+    Invalid(String),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Outside { input, root } => write!(
+                f,
+                "Access denied: path \"{input}\" is outside sandbox directory ({root}). Set FULL_ACCESS=true to permit arbitrary paths."
+            ),
+            Self::Protected(target) => write!(
+                f,
+                "Access denied: \"{target}\" is protected server configuration"
+            ),
+            Self::System {
+                code,
+                text,
+                call,
+                path,
+            } => match path {
+                Some(path) => write!(f, "{code}: {text}, {call} '{path}'"),
+                None => write!(f, "{code}: {text}, {call}"),
+            },
+            Self::NoDirectory(target) => write!(f, "Directory not found: {target}"),
+            Self::NotDirectory(target) => write!(f, "Not a directory: {target}"),
+            Self::IsDirectory(target) => write!(f, "Path is a directory: {target}"),
+            Self::Invalid(words) => f.write_str(words),
+        }
+    }
+}
+
+/// A Windows error in the words of the reference: `ENOENT: no such file or directory, open 'C:\x'`.
+pub(super) fn failure(error: &io::Error, call: &'static str, path: Option<&str>) -> Refusal {
+    let (code, text) = errno(error, call);
+    Refusal::System {
+        code,
+        text,
+        call,
+        path: path.map(str::to_owned),
+    }
+}
+
+/// Nothing is there (`ENOENT` of the reference).
+pub(super) fn absent(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(2 | 3 | 15 | 123 | 126 | 161 | 203 | 267 | 4392)
+    )
+}
+
+/// A Windows error as Node names it: the code and what the code says.
+pub(super) fn errno(error: &io::Error, call: &str) -> (&'static str, &'static str) {
+    match error.raw_os_error() {
+        // "The directory name is invalid": a file was asked for its entries.
+        Some(267) if call == "scandir" => ("ENOTDIR", "not a directory"),
+        Some(2 | 3 | 15 | 123 | 126 | 161 | 203 | 267 | 4392) => {
+            ("ENOENT", "no such file or directory")
+        }
+        Some(5 | 1314) => ("EPERM", "operation not permitted"),
+        Some(32 | 33) => ("EBUSY", "resource busy or locked"),
+        Some(740 | 998 | 1920) => ("EACCES", "permission denied"),
+        Some(4) => ("EMFILE", "too many open files"),
+        Some(13 | 87 | 1464) => ("EINVAL", "invalid argument"),
+        Some(1921) => ("ELOOP", "too many symbolic links encountered"),
+        Some(111 | 206) => ("ENAMETOOLONG", "name too long"),
+        Some(1) => ("EISDIR", "illegal operation on a directory"),
+        Some(6) => ("EBADF", "bad file descriptor"),
+        Some(8 | 14) => ("ENOMEM", "not enough memory"),
+        _ => ("UNKNOWN", "unknown error"),
+    }
+}
