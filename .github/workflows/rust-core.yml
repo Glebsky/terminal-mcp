@@ -84,3 +84,8 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/files-race.test.mjs
+      - name: Compare the five tools that change files with the TS reference, each server on its own tree
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/files-write.test.mjs
