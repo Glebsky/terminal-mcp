@@ -627,3 +627,27 @@ fn a_folder_swapped_after_it_was_judged_loses_nothing_outside() {
     assert_eq!(delete("/", &s.root[..3], true), Err(volume));
     assert!(fs::metadata(s.at("root/kept/inside.txt")).is_ok());
 }
+#[cfg(windows)]
+#[test]
+fn a_tree_deeper_than_a_call_stack_is_made_searched_and_removed() {
+    let s = Swapped::new("depth");
+    let deep = format!("x{}", "/x".repeat(399));
+    // A thread with a small stack: a walk that took a call frame for every level would not fit.
+    let small = std::thread::Builder::new().stack_size(256 * 1024);
+    let done = std::thread::scope(|scope| {
+        let work = small.spawn_scoped(scope, || {
+            s.files.mkdir(&deep, &s.root).unwrap();
+            let leaf = s.at(&format!("root/{deep}/leaf.txt"));
+            fs::write(verbatim(&leaf), "x").unwrap();
+            let found = s
+                .files
+                .search("x", &s.root, Some("leaf.*"), None, false, 10);
+            let found = s.told(found).unwrap();
+            assert!(found.contains("leaf.txt"), "{found}");
+            s.files.delete("x", &s.root, true).unwrap();
+        });
+        work.unwrap().join()
+    });
+    assert!(done.is_ok());
+    assert!(fs::metadata(s.at("root/x")).is_err());
+}

@@ -4,7 +4,7 @@ use super::{
     Files,
     audit::Noted,
     error::{Refusal, errno},
-    held::{Held, Want, enter, hold, leads, link, scan},
+    held::{Found, Held, Want, enter, hold, leads, link, scan},
 };
 use mcp_terminal_core::{
     FILE_SEARCH,
@@ -15,6 +15,7 @@ use mcp_terminal_core::{
 use std::{
     io::{self, Read},
     sync::OnceLock,
+    vec,
 };
 
 /// A search does not descend into these.
@@ -150,23 +151,31 @@ impl Hunt<'_> {
     }
     /// A directory below the one that was asked for. What was listed as a directory is opened itself: a
     /// link in its place is passed over as a link is, and a directory that is not where the walk expects
-    /// it is reported as not found.
+    /// it is reported as not found. `None`: it is not walked into.
+    fn entered(&mut self, dir: &str) -> Option<Held> {
+        let held = match enter(dir, false) {
+            Ok(held) => held,
+            Err(error) => {
+                self.unreadable(dir, &error);
+                return None;
+            }
+        };
+        if link(&held) {
+            return None;
+        }
+        if !self.files.inside(&held) {
+            self.skip(dir, "unreadable directory (ENOENT)".to_owned());
+            return None;
+        }
+        (!self.private(dir, held.real.as_deref())).then_some(held)
+    }
+    /// The tree below the directory `dir`, which is opened as `entered` opens one: what the tests of a
+    /// swapped directory start a walk with.
+    #[cfg(test)]
     pub(super) fn visit(&mut self, dir: &str) {
         if self.full() {
             self.truncated = true;
-            return;
-        }
-        let held = match enter(dir, false) {
-            Ok(held) => held,
-            Err(error) => return self.unreadable(dir, &error),
-        };
-        if link(&held) {
-            return;
-        }
-        if !self.files.inside(&held) {
-            return self.skip(dir, "unreadable directory (ENOENT)".to_owned());
-        }
-        if !self.private(dir, held.real.as_deref()) {
+        } else if let Some(held) = self.entered(dir) {
             self.walk(dir, &held);
         }
     }
@@ -199,26 +208,42 @@ impl Hunt<'_> {
         }
         Ok(Some(held))
     }
-    /// The entries of the open directory `held`, which is named `dir`, one after another.
-    fn walk(&mut self, dir: &str, held: &Held) {
-        let entries = match scan(&held.file) {
+    /// The tree below the open directory `held`, which is named `dir`: depth first in directory order,
+    /// like the recursion of the reference. The directories on the way down are kept in a list and not
+    /// on the call stack, so a tree may be as deep as its paths allow.
+    pub(super) fn walk(&mut self, dir: &str, held: &Held) {
+        let top = match scan(&held.file) {
             Ok(entries) => entries,
             Err(error) => return self.unreadable(dir, &error),
         };
-        for entry in entries {
+        // A level: its name, its handle (the first one is the caller's) and what is left of it.
+        let mut levels: Vec<(String, Option<Held>, vec::IntoIter<Found>)> =
+            vec![(dir.to_owned(), None, top.into_iter())];
+        while let Some((dir, own, rest)) = levels.last_mut() {
+            let Some(entry) = rest.next() else {
+                levels.pop();
+                continue;
+            };
             if self.full() {
                 self.truncated = true;
                 return;
             }
             let path = paths::join(dir, &entry.name);
-            let (_, real) = leads(held, &entry.name, &path);
+            let (_, real) = leads(own.as_ref().unwrap_or(held), &entry.name, &path);
             // A link is neither walked into nor read, wherever it leads.
             if self.private(&path, real.as_deref()) || entry.link {
                 continue;
             }
             if entry.dir {
-                if !UNSEARCHED.contains(&entry.name.as_str()) {
-                    self.visit(&path);
+                if UNSEARCHED.contains(&entry.name.as_str()) {
+                    continue;
+                }
+                let Some(below) = self.entered(&path) else {
+                    continue;
+                };
+                match scan(&below.file) {
+                    Ok(entries) => levels.push((path, Some(below), entries.into_iter())),
+                    Err(error) => self.unreadable(&path, &error),
                 }
             } else if self
                 .glob

@@ -5,7 +5,7 @@ use super::{
     Files,
     audit::Noted,
     error::{Refusal, absent, failure, moved},
-    held::{Held, held, is_folder, link, scan},
+    held::{Found, Held, held, is_folder, link, scan},
     write::{DELETE, LIST_DIRECTORY, SHARE_ALL},
 };
 use mcp_terminal_core::{FILE_DELETE, FILE_MOVE, json::Json, paths};
@@ -15,6 +15,7 @@ use std::{
     fs::File,
     io,
     time::{SystemTime, UNIX_EPOCH},
+    vec,
 };
 
 /// What has `name` in the open folder `parent`, opened itself so that it can be removed or renamed.
@@ -33,6 +34,15 @@ fn grip(parent: &File, name: &str, list: bool) -> io::Result<Held> {
     handles::open_in(parent, OsStr::new(name), wanted).map(held)
 }
 
+/// A folder on the way down a tree that is being removed: open, with what is left in it.
+struct Level {
+    folder: Held,
+    path: String,
+    /// It is a folder that is no link, and was read.
+    entered: bool,
+    rest: vec::IntoIter<Found>,
+}
+
 /// A folder that is no link: nothing else is entered.
 fn real_folder(held: &Held) -> bool {
     is_folder(held) && !link(held)
@@ -42,6 +52,8 @@ impl Files {
     /// Removes `object`, which was opened under `name` in `parent`, has the path `path` and was
     /// judged by where it is. A folder goes with all that is in it. A link goes itself: what it leads
     /// to is not entered. Whatever is opened on the way is judged by where it is before it is touched.
+    /// The folders on the way down are kept in a list and not on the call stack, so a tree may be as
+    /// deep as its paths allow.
     fn wipe(
         &self,
         parent: &File,
@@ -49,33 +61,62 @@ impl Files {
         object: Held,
         (input, path): (&str, &str),
     ) -> Result<(), Refusal> {
+        let mut levels: Vec<Level> = Vec::new();
+        levels.extend(self.emptied(parent, name, object, (input, path))?);
+        while let Some(top) = levels.last_mut() {
+            let Some(entry) = top.rest.next() else {
+                // Nothing is left in it: it goes itself.
+                let call = if top.entered { "rmdir" } else { "unlink" };
+                let gone = handles::remove(&top.folder.file);
+                gone.map_err(|error| failure(&error, call, Some(&top.path)))?;
+                levels.pop();
+                continue;
+            };
+            let below = paths::join(&top.path, &entry.name);
+            let inner = match grip(&top.folder.file, &entry.name, false) {
+                Ok(inner) => inner,
+                // It went in between, which is what was wanted.
+                Err(error) if absent(&error) => continue,
+                Err(error) => return Err(failure(&error, "unlink", Some(&below))),
+            };
+            self.admit(&inner, input, &below, Some(FILE_DELETE))?;
+            let deeper = self.emptied(&top.folder.file, &entry.name, inner, (input, &below))?;
+            levels.extend(deeper);
+        }
+        Ok(())
+    }
+    /// The first half of removing `object`. What is no folder goes at once. A folder is opened again
+    /// for its entries, is asked again where and what it is, and is returned to be emptied.
+    fn emptied(
+        &self,
+        parent: &File,
+        name: &str,
+        object: Held,
+        (input, path): (&str, &str),
+    ) -> Result<Option<Level>, Refusal> {
         if !real_folder(&object) {
             let gone = handles::remove(&object.file);
-            return gone.map_err(|error| failure(&error, "unlink", Some(path)));
+            return gone
+                .map(|()| None)
+                .map_err(|error| failure(&error, "unlink", Some(path)));
         }
         drop(object);
         let unread = |error: io::Error| failure(&error, "scandir", Some(path));
         let folder = grip(parent, name, true).map_err(unread)?;
-        // The name was opened again, so what has it now is asked again: where it is, and what it is.
         self.admit(&folder, input, path, Some(FILE_DELETE))?;
+        // Only a folder that is no link is emptied. A link that took the name goes itself.
         let entered = real_folder(&folder);
-        if entered {
-            for entry in scan(&folder.file).map_err(unread)? {
-                let below = paths::join(path, &entry.name);
-                match grip(&folder.file, &entry.name, false) {
-                    Ok(inner) => {
-                        self.admit(&inner, input, &below, Some(FILE_DELETE))?;
-                        self.wipe(&folder.file, &entry.name, inner, (input, &below))?
-                    }
-                    // It went in between, which is what was wanted.
-                    Err(error) if absent(&error) => {}
-                    Err(error) => return Err(failure(&error, "unlink", Some(&below))),
-                }
-            }
-        }
-        let call = if entered { "rmdir" } else { "unlink" };
-        let gone = handles::remove(&folder.file);
-        gone.map_err(|error| failure(&error, call, Some(path)))
+        let entries = if entered {
+            scan(&folder.file).map_err(unread)?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(Level {
+            folder,
+            path: path.to_owned(),
+            entered,
+            rest: entries.into_iter(),
+        }))
     }
     /// The last word on what is to move or to go with all that is in it. It is open, and is judged
     /// by where its handle is: inside FILES_ROOT, no server configuration and none in it.

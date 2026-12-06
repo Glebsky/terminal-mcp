@@ -52,6 +52,7 @@ impl Files {
     /// with `recursive` of the reference). Each level is opened and judged by where its handle is,
     /// and the next one is made under that handle. `last`: `dir` is the folder that was asked for and
     /// not one above it, which decides what the reference says when something else has the name.
+    /// The way up to the first folder that is there is a loop, so a path may be as deep as it likes.
     pub(super) fn folder(
         &self,
         input: &str,
@@ -59,35 +60,56 @@ impl Files {
         tool: &str,
         last: bool,
     ) -> Result<Held, Refusal> {
-        let mkdir = |error: &io::Error| failure(error, "mkdir", Some(dir));
-        let taken = || node(if last { EEXIST } else { ENOTDIR }, "mkdir", Some(dir));
-        // Twice at most: a name that somebody takes in between is opened like one that was there.
-        for _ in 0..2 {
-            // A folder that may not be listed is still a folder.
-            let opened =
-                hold(dir, Want::Entries, true).or_else(|error| match error.raw_os_error() {
-                    Some(ACCESS_DENIED) => hold(dir, Want::Facts, true),
-                    _ => Err(error),
-                });
-            let error = match opened {
-                Ok(there) if !is_folder(&there) => return Err(taken()),
-                Ok(there) => {
-                    self.admit(&there, input, dir, Some(tool))?;
-                    return Ok(there);
+        let taken = |at: &str, asked: bool| {
+            let code = if asked { EEXIST } else { ENOTDIR };
+            node(code, "mkdir", Some(at))
+        };
+        // Up, to the first folder that is there. What is missing on the way is remembered.
+        let mut missing: Vec<&str> = Vec::new();
+        let mut at = dir;
+        let mut above = loop {
+            let asked = last && missing.is_empty();
+            let error = match there(at) {
+                Ok(found) if !is_folder(&found) => return Err(taken(at, asked)),
+                Ok(found) => {
+                    self.admit(&found, input, at, Some(tool))?;
+                    break found;
                 }
-                Err(error) if !absent(&error) => return Err(mkdir(&error)),
+                Err(error) if !absent(&error) => return Err(failure(&error, "mkdir", Some(at))),
                 Err(error) => error,
             };
-            let Some(parent) = paths::parent(dir) else {
-                return Err(mkdir(&error));
+            let Some(parent) = paths::parent(at) else {
+                return Err(failure(&error, "mkdir", Some(at)));
             };
-            let above = self.folder(input, parent, tool, false)?;
-            let name = paths::file_name(dir);
-            // Where the new folder will be. Server configuration gets nothing new.
-            let real = above.real.as_deref().map(|above| paths::join(above, name));
-            if self.blocked(dir, real.as_deref()) {
-                return Err(self.denied(tool, dir));
-            }
+            missing.push(at);
+            at = parent;
+        };
+        // Down again: each missing folder is made under the open one above it.
+        while let Some(dir) = missing.pop() {
+            let asked = last && missing.is_empty();
+            above = self.made(&above, (input, dir), tool, asked)?;
+        }
+        Ok(above)
+    }
+    /// The folder `dir`, made under `above`, the open folder it belongs to. A name that somebody
+    /// takes in between is opened like one that was there.
+    fn made(
+        &self,
+        above: &Held,
+        (input, dir): (&str, &str),
+        tool: &str,
+        asked: bool,
+    ) -> Result<Held, Refusal> {
+        let mkdir = |error: &io::Error| failure(error, "mkdir", Some(dir));
+        let taken = || node(if asked { EEXIST } else { ENOTDIR }, "mkdir", Some(dir));
+        let name = paths::file_name(dir);
+        // Where the new folder will be. Server configuration gets nothing new.
+        let real = above.real.as_deref().map(|above| paths::join(above, name));
+        if self.blocked(dir, real.as_deref()) {
+            return Err(self.denied(tool, dir));
+        }
+        // Twice at most: once for a name that was taken and then let go again.
+        for _ in 0..2 {
             let new = Request {
                 access: LIST_DIRECTORY,
                 share: SHARE_ALL,
@@ -103,9 +125,26 @@ impl Files {
                 Err(error) if error.raw_os_error() == Some(NAME_TAKEN) => {}
                 Err(error) => return Err(mkdir(&error)),
             }
+            match there(dir) {
+                Ok(found) if !is_folder(&found) => return Err(taken()),
+                Ok(found) => {
+                    self.admit(&found, input, dir, Some(tool))?;
+                    return Ok(found);
+                }
+                Err(error) if !absent(&error) => return Err(mkdir(&error)),
+                Err(_) => {}
+            }
         }
         Err(taken())
     }
+}
+
+/// What has the path `dir`, opened as a folder is. A folder that may not be listed is still a folder.
+fn there(dir: &str) -> io::Result<Held> {
+    hold(dir, Want::Entries, true).or_else(|error| match error.raw_os_error() {
+        Some(ACCESS_DENIED) => hold(dir, Want::Facts, true),
+        _ => Err(error),
+    })
 }
 
 /// A file by its name in an open folder, with what is said about it: what the caller asked for,
