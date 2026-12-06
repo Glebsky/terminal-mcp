@@ -260,6 +260,8 @@ fn a_directory_is_listed_through_its_handle_as_read_dir_lists_it_by_name() {
     );
     assert_eq!(of("sub") & (DIRECTORY | REPARSE_POINT), DIRECTORY);
     assert_eq!(of("read-only") & (DIRECTORY | REPARSE_POINT | 1), 1);
+    // On Windows this clears the one read-only attribute and opens the file to nobody else.
+    #[allow(clippy::permissions_set_readonly_false)]
     locked.set_readonly(false);
     fs::set_permissions(dir.join("read-only"), locked).unwrap();
 }

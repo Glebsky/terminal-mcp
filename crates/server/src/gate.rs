@@ -100,10 +100,10 @@ impl Settings {
             .into_string()
             .map_err(|_| "FILES_ROOT must be representable as text")?;
         let mut hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-        if let Ok(allow) = env::var("ALLOWED_HOSTS") {
-            if !allow.trim().is_empty() {
-                hosts.retain(|h| allow.split(';').any(|a| h.eq_ignore_ascii_case(a.trim())));
-            }
+        if let Ok(allow) = env::var("ALLOWED_HOSTS")
+            && !allow.trim().is_empty()
+        {
+            hosts.retain(|h| allow.split(';').any(|a| h.eq_ignore_ascii_case(a.trim())));
         }
         if hosts.is_empty() {
             return Err("No permitted local Host remains");
@@ -169,15 +169,14 @@ pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Re
             "Host header is not allowed",
         );
     }
-    if let Some(origin) = h.get(header::ORIGIN) {
-        if h.get_all(header::ORIGIN).iter().count() != 1
+    if let Some(origin) = h.get(header::ORIGIN)
+        && (h.get_all(header::ORIGIN).iter().count() != 1
             || origin
                 .to_str()
                 .ok()
-                .is_none_or(|v| !v.eq_ignore_ascii_case(&format!("http://{host}")))
-        {
-            return reject(StatusCode::FORBIDDEN, "Origin is not allowed");
-        }
+                .is_none_or(|v| !v.eq_ignore_ascii_case(&format!("http://{host}"))))
+    {
+        return reject(StatusCode::FORBIDDEN, "Origin is not allowed");
     }
     if req.uri().path() != "/health" {
         let bearer = h

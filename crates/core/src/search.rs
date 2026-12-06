@@ -166,7 +166,9 @@ pub fn decode(raw: &[u8], legacy: Option<Legacy>) -> Option<(Vec<u16>, String)> 
     if let Some(rest) = raw.strip_prefix(&[0xFF, 0xFE]) {
         // Unit by unit, whatever the units are; an odd last byte is dropped.
         let text = rest
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
         return Some((text, "utf-16le".to_owned()));

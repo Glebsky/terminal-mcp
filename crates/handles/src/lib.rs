@@ -180,13 +180,11 @@ fn word(bytes: &[u8], at: usize) -> io::Result<usize> {
 fn wide(bytes: &[u8], at: usize, length: usize) -> io::Result<Vec<u16>> {
     let end = at.checked_add(length).ok_or_else(misfit)?;
     let raw = bytes.get(at..end).ok_or_else(misfit)?;
-    if length % 2 != 0 {
+    if !length.is_multiple_of(2) {
         return Err(misfit());
     }
-    let units = raw.chunks_exact(2);
-    Ok(units
-        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-        .collect())
+    let units = raw.as_chunks::<2>().0.iter();
+    Ok(units.map(|unit| u16::from_le_bytes(*unit)).collect())
 }
 
 /// The names, in UTF-16, and the attributes of the records that one call left in `bytes`.

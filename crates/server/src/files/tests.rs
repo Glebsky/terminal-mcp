@@ -148,8 +148,8 @@ fn a_path_swapped_after_it_was_judged_is_not_described() {
     assert!(stat(2).unwrap().contains("\"type\": \"directory\""));
     s.swap();
     // The last one is a link inside the root now: what it leads to is outside and is not described.
-    for i in 0..asked.len() {
-        assert_eq!(stat(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    for (i, asked) in asked.iter().enumerate() {
+        assert_eq!(stat(i), Err(s.files.outside(asked)), "{}", asked);
     }
 }
 #[cfg(windows)]
@@ -166,8 +166,8 @@ fn a_folder_swapped_after_it_was_judged_is_not_listed() {
     );
     assert!(list(1).unwrap().contains("inside.txt"));
     s.swap();
-    for i in 0..asked.len() {
-        assert_eq!(list(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    for (i, asked) in asked.iter().enumerate() {
+        assert_eq!(list(i), Err(s.files.outside(asked)), "{}", asked);
     }
 }
 #[cfg(windows)]
@@ -180,8 +180,8 @@ fn a_folder_swapped_after_it_was_judged_is_not_a_working_folder() {
     assert_eq!(set(0), Ok(judged[0].clone()));
     assert_eq!(set(1), Ok(judged[1].clone()));
     s.swap();
-    for i in 0..asked.len() {
-        assert_eq!(set(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    for (i, asked) in asked.iter().enumerate() {
+        assert_eq!(set(i), Err(s.files.outside(asked)), "{}", asked);
     }
 }
 #[cfg(windows)]
@@ -342,8 +342,8 @@ fn a_folder_swapped_after_it_was_judged_gets_no_new_folder() {
     fs::create_dir(s.at("root/flip/by-name")).unwrap();
     assert!(fs::metadata(s.at("outside/by-name")).unwrap().is_dir());
     fs::remove_dir(s.at("outside/by-name")).unwrap();
-    for i in 0..asked.len() {
-        assert_eq!(mkdir(i), Err(s.files.outside(asked[i])), "{}", asked[i]);
+    for (i, asked) in asked.iter().enumerate() {
+        assert_eq!(mkdir(i), Err(s.files.outside(asked)), "{}", asked);
     }
     assert!(fs::metadata(s.at("outside/new")).is_err());
     assert!(fs::metadata(s.at("outside/deep/new")).is_err());
@@ -412,10 +412,10 @@ fn a_folder_swapped_after_it_was_judged_gets_nothing_written() {
     // The stand is real: written by its name, a file lands outside.
     fs::write(s.at("root/flip/by-name.txt"), "x").unwrap();
     fs::remove_file(s.at("outside/by-name.txt")).unwrap();
-    for i in 0..asked.len() {
+    for (i, asked) in asked.iter().enumerate() {
         for append in [false, true] {
-            let refused = Err(s.files.outside(asked[i]));
-            assert_eq!(write(i, append), refused, "{} {append}", asked[i]);
+            let refused = Err(s.files.outside(asked));
+            assert_eq!(write(i, append), refused, "{} {append}", asked);
         }
     }
     // Nothing new outside, no temporary file either, and the file of the same name is as it was.

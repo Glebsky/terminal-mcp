@@ -47,9 +47,11 @@ jobs:
       - name: Prove the comparison of trees that checks what the mutating file tools leave on disk
         run: node --test tests/rust/tree-snapshot.test.mjs
       - name: Select the tested Windows toolchain
-        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --no-self-update
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --no-self-update
       - name: Check formatting
         run: cargo +1.100.1 fmt --all -- --check
+      - name: Lint with clippy and let no warning through
+        run: cargo +1.100.1 clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the native process
         run: cargo +1.100.1 build --workspace --locked
       - name: Test the domain, the argument checks and the parent control pipe
@@ -88,7 +90,8 @@ jobs:
         shell: pwsh
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
-          node --test tests/rust/files-write.test.mjs | Tee-Object -Variable report
+          # One file a group of tools, so that each is short enough to be read whole by a reviewer.
+          node --test tests/rust/files-write.test.mjs tests/rust/files-write-replace.test.mjs tests/rust/files-write-tree.test.mjs tests/rust/files-write-session.test.mjs | Tee-Object -Variable report
           $failed = $LASTEXITCODE
           # The log of a run needs a sign-in. Why a test failed is also said on the page of the run.
           $report | Where-Object { $_ -match 'AssertionError' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }

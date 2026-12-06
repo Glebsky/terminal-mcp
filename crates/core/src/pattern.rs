@@ -207,7 +207,7 @@ fn identifier(code: u32, start: bool) -> bool {
     let more = matches!(
         letter,
         '\u{37a}' | '\u{309b}' | '\u{309c}' | '\u{fc5e}'..='\u{fc63}' | '\u{fdfa}' | '\u{fdfb}'
-    ) || (('\u{fe70}'..='\u{fe7e}').contains(&letter) && code % 2 == 0);
+    ) || (('\u{fe70}'..='\u{fe7e}').contains(&letter) && code.is_multiple_of(2));
     if start {
         more || unicode_ident::is_xid_start(letter)
             || matches!(letter, '\u{e33}' | '\u{eb3}' | '\u{ff9e}' | '\u{ff9f}')

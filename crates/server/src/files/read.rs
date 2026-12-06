@@ -43,7 +43,7 @@ impl Files {
         let size = meta.len();
         let wanted = length.unwrap_or(self.max_bytes).min(self.max_bytes);
         if offset >= size {
-            return Ok(chunk(&target, size, offset, &[], base64));
+            return Ok(chunk(target, size, offset, &[], base64));
         }
         // UTF-8: up to 3 bytes on both sides of the request, so that neither edge splits a character.
         let (lead, extra) = if base64 { (0, 0) } else { (offset.min(3), 3) };
@@ -63,7 +63,7 @@ impl Files {
             text::utf8_slice(&bytes, lead as usize, wanted)
         };
         Ok(chunk(
-            &target,
+            target,
             size,
             from + start as u64,
             &bytes[start..end],

@@ -143,11 +143,11 @@ impl Monitor {
                     if stop.is_cancelled() {
                         break;
                     }
-                    if let Some(frame) = m.snapshot() {
-                        if emit(frame).is_err() {
-                            stop.cancel();
-                            break;
-                        }
+                    if let Some(frame) = m.snapshot()
+                        && emit(frame).is_err()
+                    {
+                        stop.cancel();
+                        break;
                     }
                 }
             })?;
@@ -207,17 +207,15 @@ fn read_until_stop(mut input: impl Read, mut set_monitor: impl FnMut(bool)) {
         };
         for &byte in &buf[..n] {
             if byte == b'\n' {
-                if !discard {
-                    if let Ok(v) = serde_json::from_slice::<Value>(&line) {
-                        match v.get("type").and_then(Value::as_str) {
-                            Some("shutdown") => return,
-                            Some("monitor:set") => {
-                                if let Some(enabled) = v.get("enabled").and_then(Value::as_bool) {
-                                    set_monitor(enabled);
-                                }
+                if !discard && let Ok(v) = serde_json::from_slice::<Value>(&line) {
+                    match v.get("type").and_then(Value::as_str) {
+                        Some("shutdown") => return,
+                        Some("monitor:set") => {
+                            if let Some(enabled) = v.get("enabled").and_then(Value::as_bool) {
+                                set_monitor(enabled);
                             }
-                            _ => {}
                         }
+                        _ => {}
                     }
                 }
                 line.clear();

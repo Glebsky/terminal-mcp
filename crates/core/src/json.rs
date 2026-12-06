@@ -54,7 +54,7 @@ impl Json {
                 out.push('{');
                 for (index, (key, value)) in fields.iter().enumerate() {
                     line(out, depth + 1, index == 0);
-                    quote(out, &mask(*key));
+                    quote(out, &mask(key));
                     out.push_str(": ");
                     value.write(out, depth + 1, mask);
                 }
