@@ -207,9 +207,19 @@ async fn run() -> Result<(), Failure> {
         }
     }
 }
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    match run().await {
+fn main() -> ExitCode {
+    let built = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let Ok(runtime) = built else {
+        eprintln!("START_FAILED: Cannot start the runtime");
+        return ExitCode::FAILURE;
+    };
+    let ended = runtime.block_on(run());
+    // A tool call that is still at work is not waited for: the grace bound of `run` was all it had,
+    // as in the reference, which leaves when its bound is over. Dropping the runtime would wait.
+    runtime.shutdown_background();
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             if std::env::var("MCP_CONTROL").as_deref() == Ok("stdio") {
