@@ -258,6 +258,9 @@ test('R3b file_write: the same answers and the same trees', { timeout: 180000 },
       ['append to a read-only file', 'file_write', { path: 'ro.txt', data: 'x', append: true }, 'err'],
       ['where a link to a folder is', 'file_write', { path: 'link-in', data: 'x' }, 'err'],
       ['.env with a dot at the end', 'file_write', { path: '.env.', data: 'x' }, 'err'],
+      ['the unnamed stream of .env', 'file_write', { path: '.env::$DATA', data: 'x' }, 'err'],
+      ['append to the unnamed stream of .env', 'file_write', { path: '.env::$DATA', data: 'x', append: true }, 'err'],
+      ['a named stream of .env', 'file_write', { path: '.env:other', data: 'x' }, 'err'],
       ['under a file', 'file_write', { path: 'ordinary.txt/x', data: 'x' }, 'err'],
       ['up', 'file_write', { path: '../x.txt', data: 'x' }, 'err'],
       ['outside', 'file_write', f => ({ path: path.join(f.outside, 'x.txt'), data: 'x' }), 'err'],
@@ -714,5 +717,25 @@ test('R3b: a reader sees whole files only, and a file another program holds is w
     const expected = cases.map(([id, , , , how, content, slow]) => ({ id, how, content, moved: null, slow }));
     assert.deepEqual(outcome.ts.map(({ told, ...rest }) => rest), expected, 'the TS oracle did not treat a held file as the test expects');
     assert.deepEqual(outcome.rust, outcome.ts);
+  }, true);
+});
+
+// Inherited from TS and repeated: the whole file is written beside the name first, and beside `a:b` that
+// is a stream of the file `.a`. The rename is refused, the stream is removed, and the empty file `.a` stays.
+test('R3b: a write to a named stream of a file is refused on both servers and leaves the same behind', { timeout: 120000 }, async t => {
+  await scene(t, {}, async (c, sides) => {
+    const seen = {};
+    for (const side of ['ts', 'rust']) {
+      const { f, client } = sides[side];
+      const before = await fs.readFile(f.at('ordinary.txt'), 'utf8');
+      const reply = deep(await ask(client, 'file_write', { path: 'ordinary.txt:other', data: 'x' }), c.plain[side]);
+      const left = await fs.stat(f.at('.ordinary.txt')).then(s => s.size, () => null);
+      const stream = await fs.readFile(f.at('ordinary.txt:other'), 'utf8').catch(() => null);
+      seen[side] = { how: kind(reply), told: said(reply).replace(/\.\d+\.[0-9a-f]+\.tmp/, '.N.tmp'), same: (await fs.readFile(f.at('ordinary.txt'), 'utf8')) === before, left, stream };
+    }
+    assert.equal(seen.ts.how, 'err');
+    assert.match(seen.ts.told, /EINVAL/);
+    assert.deepEqual({ same: seen.ts.same, stream: seen.ts.stream }, { same: true, stream: null }, 'the file or a stream of it was changed');
+    assert.deepEqual(seen.rust, seen.ts);
   }, true);
 });
