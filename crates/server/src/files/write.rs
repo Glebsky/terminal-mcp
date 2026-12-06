@@ -321,7 +321,9 @@ impl Files {
         let made = handles::open_in(&file.dir.file, OsStr::new(&beside), new);
         let mut temp = made.map_err(|error| failure(&error, "open", Some(&path)))?;
         if let Err(error) = temp.write_all(bytes) {
-            let _ = handles::remove(&temp);
+            if let Err(stays) = handles::remove(&temp) {
+                self.left("file_write left a temporary file", &path, &stays);
+            }
             return Err(failure(&error, "write", None));
         }
         // Antivirus, indexers and editors hold a file for a moment: five more attempts, each after
@@ -338,8 +340,11 @@ impl Files {
             thread::sleep(pause);
             pause *= 2;
         };
-        let _ = handles::remove(&temp);
+        let removed = handles::remove(&temp);
         drop(temp);
+        if let Err(stays) = removed {
+            self.left("file_write left a temporary file", &path, &stays);
+        }
         if !busy(&kept) {
             return Err(moved(&kept, &path, file.target));
         }

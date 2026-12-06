@@ -14,7 +14,20 @@ pub(super) enum Noted<'a> {
     Flag(bool),
 }
 
+/// The line that tells the owner what a failed call could not clean up after itself.
+fn leftover(what: &str, path: &str, error: &io::Error, secrets: &[String]) -> String {
+    let path = protect::scrub(path, secrets);
+    format!("[WARN] {what}: {} ({error})", Json::quoted(&path))
+}
+
 impl Files {
+    /// Something a failed call could not clean up stays on disk: a temporary file, or what a move
+    /// had put aside. The reference says nothing about it. The call answers what it answered before;
+    /// the owner gets one line among the errors of this process, with nothing secret in it.
+    pub(super) fn left(&self, what: &str, path: &str, error: &io::Error) {
+        let line = leftover(what, path, error, self.workspace.secrets());
+        let _ = writeln!(io::stderr(), "{line}");
+    }
     /// A trace for the owner, as `auditLog` of the reference leaves it, with nothing secret
     /// in it: one line for the desktop, which reads the output of this process, and one in the audit file.
     pub(super) fn audit(&self, action: &str, details: &[(&str, Noted<'_>)]) {
@@ -59,5 +72,31 @@ impl Files {
                 "[AUDIT] Failed to write AUDIT_LOG_FILE: {error}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leftover;
+    use std::io;
+
+    #[test]
+    fn what_a_failed_call_left_behind_is_told_without_a_credential() {
+        let secrets = ["s3cret-value-123".to_owned()];
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let line = leftover(
+            "file_write left a temporary file",
+            r"C:\root\.a.txt.1.s3cret-value-123.tmp",
+            &denied,
+            &secrets,
+        );
+        assert!(
+            line.starts_with("[WARN] file_write left a temporary file: \"C:\\\\root\\\\.a.txt.1.")
+        );
+        assert!(
+            line.contains("[REDACTED]") && !line.contains("s3cret"),
+            "{line}"
+        );
+        assert!(line.ends_with(&format!("({denied})")), "{line}");
     }
 }
