@@ -1,0 +1,63 @@
+name: Tauri shell
+on:
+  push:
+    paths:
+      - 'shell/**'
+      - 'tests/shell/**'
+      - 'desktop/**'
+      - 'package*.json'
+      - 'vite.config.ts'
+      - 'tsconfig*.json'
+      - 'contracts/control.md'
+      - '.github/workflows/tauri-shell.yml'
+  pull_request:
+    paths:
+      - 'shell/**'
+      - 'tests/shell/**'
+      - 'desktop/**'
+      - 'package*.json'
+      - 'vite.config.ts'
+      - 'tsconfig*.json'
+      - 'contracts/control.md'
+      - '.github/workflows/tauri-shell.yml'
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the locked JS dependencies (no install hooks)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the Electron manager, the reference of the comparisons below
+        run: npm run build:electron
+      - name: The shell workspace is present
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'shell/Cargo.toml')) { '::error::shell/Cargo.toml is missing: the Tauri shell workspace does not exist yet'; exit 1 }
+      - name: Select the tested Windows toolchain
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Check formatting of the shell
+        run: cargo +1.100.1 fmt --manifest-path shell/Cargo.toml --all -- --check
+      - name: Build and test the shell's server manager
+        run: cargo +1.100.1 test --manifest-path shell/Cargo.toml -p mcp-shell-manager --locked
+      - name: Compare the shell's server manager and settings with the Electron manager
+        shell: pwsh
+        run: |
+          $env:SHELL_HARNESS_BIN = (Resolve-Path 'shell/target/debug/manager-harness.exe').Path
+          node --test tests/shell/manager.test.mjs tests/shell/config.test.mjs | Tee-Object -Variable report
+          $failed = $LASTEXITCODE
+          # The log of a run needs a sign-in. Why a test failed is also said on the page of the run.
+          $report | Where-Object { $_ -match 'AssertionError|Error:' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
+          exit $failed
+      - name: Check the bridge that gives the unchanged interface its window.electronAPI
+        run: node --test tests/shell/bridge.test.mjs
