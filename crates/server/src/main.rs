@@ -32,7 +32,13 @@ struct Failure {
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok","server":SERVER_NAME,"version":env!("CARGO_PKG_VERSION")}))
 }
-const BODY_LIMIT: usize = 64 * 1024;
+/// The largest request taken, as the reference counts it: a file of `MAX_FILE_BYTES` in base64 with room
+/// for the rest of the message, and never less than 2 MB.
+fn body_limit(max_file_bytes: u64) -> usize {
+    let encoded = max_file_bytes.saturating_mul(4).div_ceil(3);
+    let limit = encoded.saturating_add(256 * 1024).max(2 * 1024 * 1024);
+    usize::try_from(limit).unwrap_or(usize::MAX)
+}
 // Only fixed labels can reach the desktop, including for unrecognized tool names.
 fn label(bytes: &[u8]) -> Option<(&'static str, Option<&'static str>)> {
     let msg: Value = serde_json::from_slice(bytes).ok()?;
@@ -96,7 +102,8 @@ async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) ->
         return next.run(req).await;
     };
     let (parts, body) = req.into_parts();
-    let bytes = match to_bytes(body, BODY_LIMIT).await {
+    // The size limit is the layer outside this one: a body that is too large fails to be read here.
+    let bytes = match to_bytes(body, usize::MAX).await {
         Ok(b) => b,
         Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
     };
@@ -135,6 +142,7 @@ async fn run() -> Result<(), Failure> {
         port,
         message,
     };
+    let body_limit = body_limit(settings.files.max_bytes());
     let tools = handler::NativeTools::new(settings.files)
         .map_err(|_| fail("Cannot build the native tool catalog"))?;
     let stop = CancellationToken::new();
@@ -144,7 +152,7 @@ async fn run() -> Result<(), Failure> {
         monitor.clone(),
         stop.clone(),
         settings.streams,
-        BODY_LIMIT,
+        body_limit,
     );
     let options = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -162,7 +170,7 @@ async fn run() -> Result<(), Failure> {
         .nest_service("/mcp", svc)
         // The outer gate and size limit run BEFORE observation, including all refusal paths.
         .layer(middleware::from_fn_with_state(monitor.clone(), observe))
-        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
+        .layer(RequestBodyLimitLayer::new(body_limit))
         .layer(middleware::from_fn_with_state(
             settings.gate,
             gate::authorize,
@@ -212,5 +220,17 @@ async fn main() -> ExitCode {
             eprintln!("{}: {}", e.code, e.message);
             ExitCode::FAILURE
         }
+    }
+}
+#[cfg(test)]
+mod limit_tests {
+    use super::body_limit;
+    #[test]
+    fn the_largest_request_is_counted_as_the_reference_counts_it() {
+        // Math.max(2 * 1024 * 1024, Math.ceil((maxFileBytes * 4) / 3) + 256 * 1024)
+        assert_eq!(body_limit(64), 2 * 1024 * 1024);
+        assert_eq!(body_limit(1_376_256), 2 * 1024 * 1024);
+        assert_eq!(body_limit(1_376_257), 2 * 1024 * 1024 + 2);
+        assert_eq!(body_limit(10_485_760), 13_981_014 + 256 * 1024);
     }
 }
