@@ -739,3 +739,52 @@ test('R3b: a write to a named stream of a file is refused on both servers and le
     assert.deepEqual(seen.rust, seen.ts);
   }, true);
 });
+
+// A review read the order of the complaints off the contract file, where the fields are sorted. The
+// reference complains in the order of its own schema, and so must the Rust server.
+test('R3b: when every argument is wrong at once, both servers complain alike', { timeout: 120000 }, async t => {
+  await scene(t, {}, async c => {
+    await each(c, [
+      ['file_read', 'file_read', { path: 1, encoding: 'x', offset: -1, length: 0 }, 'err'],
+      ['file_write', 'file_write', { path: 1, data: 2, encoding: 'x', append: 'y' }, 'err'],
+      ['file_replace', 'file_replace', { path: 1, target: '', replacement: 3, allow_multiple: 'y' }, 'err'],
+      ['file_search', 'file_search', { path: 1, pattern: 2, query: 3, case_sensitive: 'y', max_results: 0 }, 'err'],
+      ['file_list', 'file_list', { path: 1, recursive: 'y', max_entries: 0, offset: -1 }, 'err'],
+      ['file_stat', 'file_stat', { path: '' }, 'err'],
+      ['file_mkdir', 'file_mkdir', {}, 'err'],
+      ['file_move', 'file_move', { source: 1, destination: '', overwrite: 'y' }, 'err'],
+      ['file_delete', 'file_delete', { path: 1, recursive: 'y' }, 'err'],
+      ['workspace_set_cwd', 'workspace_set_cwd', { path: 1 }, 'err'],
+    ]);
+  });
+});
+
+// One file_mkdir of a path 1000 folders deep used to end the Rust server: a call frame a level. That depth
+// takes minutes here, because Windows opens a long path slowly; the stack itself is tested in Rust, on a
+// small one (files/tests.rs). This is the same work on both servers at a depth that takes seconds.
+test('R3b: a deep tree is searched, listed, made and removed alike, and the server lives on', { timeout: 170000 }, async t => {
+  await scene(t, {}, async (c, sides) => {
+    const depth = 250, seen = {};
+    for (const side of ['ts', 'rust']) {
+      const { f, client } = sides[side];
+      const deep = '\\\\?\\' + f.at('deep') + '\\a'.repeat(depth);
+      await fs.mkdir(deep, { recursive: true });
+      await fs.writeFile(deep + '\\leaf.txt', 'needle');
+      const how = [];
+      for (const [name, args] of [
+        ['file_search', { path: 'deep', pattern: 'leaf.*' }],
+        ['file_list', { path: 'deep', recursive: true, max_entries: 5 }],
+        ['file_mkdir', { path: 'made-deep' + '/b'.repeat(depth) }],
+        ['file_delete', { path: 'made-deep', recursive: true }],
+        ['file_delete', { path: 'deep', recursive: true }],
+        ['file_stat', { path: '.' }],
+      ]) how.push(name + ' ' + kind(await ask(client, name, args).catch(() => ({ thrown: true }))));
+      const left = await fs.stat(f.at('deep')).then(() => true, () => false);
+      seen[side] = { how, left };
+      await fs.rm('\\\\?\\' + f.at('deep'), { recursive: true, force: true });
+      await fs.rm('\\\\?\\' + f.at('made-deep'), { recursive: true, force: true });
+    }
+    assert.equal(seen.rust.how.at(-1), 'file_stat ok', 'the Rust server did not live through a deep tree');
+    assert.deepEqual(seen.rust, seen.ts);
+  }, true);
+});
