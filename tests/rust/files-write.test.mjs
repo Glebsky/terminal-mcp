@@ -788,3 +788,23 @@ test('R3b: a deep tree is searched, listed, made and removed alike, and the serv
     assert.deepEqual(seen.rust, seen.ts);
   }, true);
 });
+
+// The reference leaves after its grace bound whatever is still at work. The Rust server used to wait for
+// a tool call to end, however long it took.
+test('R3b: shutdown does not wait for a tool call that is still at work', { timeout: 120000 }, async t => {
+  await scene(t, {}, async (c, sides) => {
+    const { client, server, f } = sides.rust;
+    // Hundreds of folders, one under another: seconds of work on any machine this runs on.
+    let ended = false;
+    const call = ask(client, 'file_mkdir', { path: 'slow' + '/b'.repeat(900) }).finally(() => { ended = true; });
+    await delay(400);
+    assert.ok(!ended, 'the call ended before the shutdown: it is too quick here to show anything');
+    const began = Date.now();
+    server.child.stdin.write('{"type":"shutdown"}\n');
+    assert.equal(await within(server.exit, 6000, 'the server waited for the call instead of stopping'), 0);
+    const took = Date.now() - began;
+    assert.ok(took < 5000, `shutdown took ${took} ms`);
+    await call;
+    await fs.rm('\\\\?\\' + f.at('slow'), { recursive: true, force: true });
+  }, true);
+});
