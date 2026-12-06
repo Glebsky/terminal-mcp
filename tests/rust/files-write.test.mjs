@@ -650,13 +650,14 @@ async function hold(file, ms) {
   const gone = once(child, 'exit');
   const [first] = await within(once(child.stdout, 'data'), 20000, 'the program that holds the file did not start');
   assert.match(String(first), /held/);
-  return gone;
+  // In an object: a promise returned from an async function would be waited for, and the file let go.
+  return { gone };
 }
 
-test('R3b: a reader sees whole files only, and a file another program holds is written as TS writes it', { timeout: 180000, skip: 'not finished: what the test expects of the TS oracle for a held file is wrong (LOG-011-R3b, 06.12.2026)' }, async t => {
+test('R3b: a reader sees whole files only, and a file another program holds is written as TS writes it', { timeout: 180000 }, async t => {
   await scene(t, {}, async (c, sides) => {
-    // The Rust server takes a request of 64 KB at most (BODY_LIMIT in main.rs), so a larger file cannot be sent to it.
-    const versions = ['a', 'b'].map(letter => letter.repeat(48000));
+    // Larger than one request used to be allowed in the Rust server (64 KB), smaller than MAX_FILE_BYTES.
+    const versions = ['a', 'b'].map(letter => letter.repeat(300000));
     for (const side of ['ts', 'rust']) {
       const { f, client } = sides[side], file = f.at('whole.txt');
       await fs.writeFile(file, versions[0]);
@@ -672,9 +673,13 @@ test('R3b: a reader sees whole files only, and a file another program holds is w
           await delay(3);
         }
       })();
-      for (let i = 1; i <= 30; i++) assert.equal(kind(await ask(client, 'file_write', { path: 'whole.txt', data: versions[i % 2] })), 'ok');
-      stop = true;
-      await reader;
+      // The reader is stopped whatever happens: left running, it would keep the test from ending.
+      try {
+        for (let i = 1; i <= 30; i++) assert.equal(kind(await ask(client, 'file_write', { path: 'whole.txt', data: versions[i % 2] })), 'ok', side + ': write ' + i);
+      } finally {
+        stop = true;
+        await reader;
+      }
       assert.ok(seen > 0, `${side}: the reader read nothing`);
       assert.deepEqual(torn, [], `${side}: a reader saw a part of a file ${torn.length} times of ${seen}`);
     }
@@ -691,19 +696,22 @@ test('R3b: a reader sees whole files only, and a file another program holds is w
     for (const side of ['ts', 'rust']) {
       const { f, client } = sides[side];
       for (const [id, ms, name, args] of cases) {
+        await fs.rm(f.at('busy-moved.txt'), { force: true });
         await fs.writeFile(f.at('busy.txt'), 'old words');
-        const gone = await hold(f.at('busy.txt'), ms);
+        const { gone } = await hold(f.at('busy.txt'), ms);
         const began = Date.now();
         const reply = deep(await ask(client, name, args), c.plain[side]);
         const slow = Date.now() - began >= 1200;
         const content = await fs.readFile(f.at('busy.txt'), 'utf8').catch(() => null);
+        const moved = await fs.readFile(f.at('busy-moved.txt'), 'utf8').catch(() => null);
         await gone;
-        outcome[side].push({ id, how: kind(reply), told: said(reply), content, slow });
+        outcome[side].push({ id, how: kind(reply), told: said(reply), content, moved, slow });
       }
-      const left = (await fs.readdir(f.root)).filter(name => name.endsWith('.tmp') || name === 'busy-moved.txt');
+      const left = (await fs.readdir(f.root)).filter(name => name.endsWith('.tmp'));
       assert.deepEqual(left, [], `${side}: a temporary file or a moved file was left behind`);
     }
-    const expected = cases.map(([id, , , , how, content, slow]) => ({ id, how, content, slow }));
+    // Nothing is moved in any of the cases: a held file stays where it is.
+    const expected = cases.map(([id, , , , how, content, slow]) => ({ id, how, content, moved: null, slow }));
     assert.deepEqual(outcome.ts.map(({ told, ...rest }) => rest), expected, 'the TS oracle did not treat a held file as the test expects');
     assert.deepEqual(outcome.rust, outcome.ts);
   }, true);
