@@ -38,35 +38,45 @@ fn real_folder(held: &Held) -> bool {
     is_folder(held) && !link(held)
 }
 
-/// Removes `object`, which was opened under `name` in `parent` and has the path `path`. A folder
-/// goes with all that is in it. A link goes itself: what it leads to is not entered.
-fn wipe(parent: &File, name: &str, object: Held, path: &str) -> Result<(), Refusal> {
-    if !real_folder(&object) {
-        let gone = handles::remove(&object.file);
-        return gone.map_err(|error| failure(&error, "unlink", Some(path)));
-    }
-    drop(object);
-    let unread = |error: io::Error| failure(&error, "scandir", Some(path));
-    let folder = grip(parent, name, true).map_err(unread)?;
-    // What has the name now is asked again: only a folder that is no link is emptied.
-    let entered = real_folder(&folder);
-    if entered {
-        for entry in scan(&folder.file).map_err(unread)? {
-            let below = paths::join(path, &entry.name);
-            match grip(&folder.file, &entry.name, false) {
-                Ok(inner) => wipe(&folder.file, &entry.name, inner, &below)?,
-                // It went in between, which is what was wanted.
-                Err(error) if absent(&error) => {}
-                Err(error) => return Err(failure(&error, "unlink", Some(&below))),
+impl Files {
+    /// Removes `object`, which was opened under `name` in `parent`, has the path `path` and was
+    /// judged by where it is. A folder goes with all that is in it. A link goes itself: what it leads
+    /// to is not entered. Whatever is opened on the way is judged by where it is before it is touched.
+    fn wipe(
+        &self,
+        parent: &File,
+        name: &str,
+        object: Held,
+        (input, path): (&str, &str),
+    ) -> Result<(), Refusal> {
+        if !real_folder(&object) {
+            let gone = handles::remove(&object.file);
+            return gone.map_err(|error| failure(&error, "unlink", Some(path)));
+        }
+        drop(object);
+        let unread = |error: io::Error| failure(&error, "scandir", Some(path));
+        let folder = grip(parent, name, true).map_err(unread)?;
+        // The name was opened again, so what has it now is asked again: where it is, and what it is.
+        self.admit(&folder, input, path, Some(FILE_DELETE))?;
+        let entered = real_folder(&folder);
+        if entered {
+            for entry in scan(&folder.file).map_err(unread)? {
+                let below = paths::join(path, &entry.name);
+                match grip(&folder.file, &entry.name, false) {
+                    Ok(inner) => {
+                        self.admit(&inner, input, &below, Some(FILE_DELETE))?;
+                        self.wipe(&folder.file, &entry.name, inner, (input, &below))?
+                    }
+                    // It went in between, which is what was wanted.
+                    Err(error) if absent(&error) => {}
+                    Err(error) => return Err(failure(&error, "unlink", Some(&below))),
+                }
             }
         }
+        let call = if entered { "rmdir" } else { "unlink" };
+        let gone = handles::remove(&folder.file);
+        gone.map_err(|error| failure(&error, call, Some(path)))
     }
-    let call = if entered { "rmdir" } else { "unlink" };
-    let gone = handles::remove(&folder.file);
-    gone.map_err(|error| failure(&error, call, Some(path)))
-}
-
-impl Files {
     /// The last word on what is to move or to go with all that is in it. It is open, and is judged
     /// by where its handle is: inside FILES_ROOT, no server configuration and none in it.
     fn guard(&self, object: &Held, input: &str, target: &str, tool: &str) -> Result<(), Refusal> {
@@ -155,7 +165,7 @@ impl Files {
         drop(object);
         // The move is over: a backup that cannot be removed is told, and is no error.
         let left = kept.and_then(|(there, aside, path)| {
-            let gone = wipe(&dir.file, &aside, there, &path);
+            let gone = self.wipe(&dir.file, &aside, there, (destination, &path));
             gone.err().map(|_| path)
         });
         {
@@ -224,7 +234,7 @@ impl Files {
             let words = "recursive=true is required to delete a directory";
             return Err(Refusal::Fixed(words));
         }
-        wipe(&dir.file, name, object, &target)?;
+        self.wipe(&dir.file, name, object, (input, &target))?;
         let noted = [
             ("path", Noted::Text(&target)),
             ("recursive", Noted::Flag(recursive)),
