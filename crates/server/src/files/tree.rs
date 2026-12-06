@@ -199,11 +199,11 @@ impl Files {
         }
         if let Err(error) = handles::rename_into(&object.file, &dir.file, OsStr::new(name), false) {
             // What was put aside goes back under its name. When it cannot, the owner is told where it is.
-            if let Some((there, _, aside)) = &kept
+            if let Some((there, _, backup)) = &kept
                 && let Err(stays) =
                     handles::rename_into(&there.file, &dir.file, OsStr::new(name), false)
             {
-                self.left("file_move left what was at the destination", aside, &stays);
+                self.left("file_move left what was at the destination", backup, &stays);
             }
             return Err(moved(&error, &from, &to));
         }
