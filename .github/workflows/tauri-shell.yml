@@ -63,4 +63,4 @@ jobs:
           $report | Where-Object { $_ -match 'AssertionError|Error:|^\s*(\u2716|not ok) ' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
           exit $failed
       - name: Check the bridge that gives the unchanged interface its window.electronAPI
-        run: node --test tests/shell/bridge.test.mjs
+        run: node --test tests/shell/bridge.test.mjs tests/shell/version.test.mjs

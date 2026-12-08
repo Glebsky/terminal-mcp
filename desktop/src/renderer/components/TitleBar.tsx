@@ -28,7 +28,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ status, onOpenSettings }) =>
         <div className="flex items-baseline gap-2">
           <span className="font-bold text-sm tracking-tight text-white/90">MCP Terminal</span>
           <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/5">
-            v2.0.0
+            v{__APP_VERSION__}
           </span>
         </div>
       </div>
