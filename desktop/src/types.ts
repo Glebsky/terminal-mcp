@@ -42,6 +42,18 @@ export interface MonitorSnapshot {
   totalRequests: number; activeRequests: number; activeSse: number; activeHttp: number; sampledAt: number;
   recentClients: RecentClient[];
   operations: { operation: string; received: number; sent: number }[];
+  /** R2c: what the server observed about who is connected. Only the Rust server sends it; without it there is no data. */
+  presence?: PresenceRow[];
+}
+
+/** One row of `presence`, as contracts/control.md describes it. */
+export interface PresenceRow {
+  name: string | null;
+  transport: "legacy-sse" | "stateless-http";
+  state: "connected" | "requesting" | "seen" | "disconnected";
+  sessions: number;
+  requests: number;
+  lastSeen: number | null;
 }
 
 export interface EnvConfig {

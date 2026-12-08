@@ -85,6 +85,21 @@ try {
   const seen = await evaluate(`window.__seen`);
   check('events reached the page', { states: seen.states, snapshots: seen.snapshots, engine: seen.logs.find((line) => line.startsWith('Server: ')) ?? null, logs: seen.logs.length }, seen.states.includes('starting') && seen.logs.some((line) => line.startsWith('Server: ')));
 
+  // R2c in the window: one authorized stateless request from outside, then what the block shows.
+  // The key stays in this process and is never printed.
+  const key = await evaluate(`window.electronAPI.getConfig().then((config) => config.MCP_API_KEY)`);
+  const call = await fetch(`http://127.0.0.1:${serverPort}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  });
+  check('an authorized MCP request from outside', call.status, call.status === 200);
+  const block = () => evaluate(`(() => { const block = document.querySelector('.presence-block'); return block && { rows: [...block.querySelectorAll('.client-row .presence-status')].map((status) => status.dataset.status), note: Boolean(block.querySelector('.client-empty strong')), text: block.innerText.replace(/\\s+/g, ' ').slice(0, 300) }; })()`);
+  const shown = rust
+    ? await until('the caller in the block', async () => { const found = await block(); return found?.rows.includes('seen') ? found : null; }, 8000)
+    : await until('the block without data', async () => { const found = await block(); return found?.note && !found.rows.length ? found : null; }, 8000);
+  check(rust ? 'who is connected: the Rust server reports the caller' : 'who is connected: no data from the TS server, nothing invented', shown, true);
+
   const second = start();
   const secondCode = await Promise.race([new Promise((resolve) => second.once('exit', (code) => resolve(code))), delay(15000, 'still running')]);
   if (secondCode === 'still running') second.kill();

@@ -5,6 +5,7 @@ import { operationColor } from "./operationColor";
 import { useI18n } from "../i18n";
 import { FlowRibbon } from "./flow/FlowRibbon";
 import { EasedValue } from "./flow/EasedValue";
+import { PresenceBlock } from "./PresenceBlock";
 
 interface Props { snapshot: MonitorSnapshot | null; status: ServerStatus; animation: boolean }
 
@@ -43,6 +44,7 @@ export const Monitor: React.FC<Props> = ({ snapshot, status, animation }) => {
         <div><span>{t("monitor.inbound")}</span><strong><EasedValue value={rx} animated={animation} format={bytes}/><small>{perSecond}</small></strong><small>{t("monitor.total", { value: bytes(snapshot?.totalReceived ?? 0) })}</small></div>
         <div><span>{t("monitor.outbound")}</span><strong><EasedValue value={tx} animated={animation} format={bytes}/><small>{perSecond}</small></strong><small>{t("monitor.total", { value: bytes(snapshot?.totalSent ?? 0) })}</small></div>
       </div>
+      <PresenceBlock snapshot={snapshot} status={status}/>
       <div className="pipe-section">
         <div className={"pipe-caption" + (flowIdle ? " is-idle" : "")}>
           <span><Radio size={14}/> {t("monitor.dataFlow")} <em>{t("monitor.payloads")}</em></span>
