@@ -50,14 +50,17 @@ jobs:
         run: cargo +1.100.1 fmt --manifest-path shell/Cargo.toml --all -- --check
       - name: Build and test the shell's server manager
         run: cargo +1.100.1 test --manifest-path shell/Cargo.toml -p mcp-shell-manager --locked
+      - name: Build the harness the comparisons drive (cargo test alone does not leave it)
+        run: cargo +1.100.1 build --manifest-path shell/Cargo.toml -p mcp-shell-manager --locked
       - name: Compare the shell's server manager and settings with the Electron manager
         shell: pwsh
         run: |
+          if (-not (Test-Path 'shell/target/debug/manager-harness.exe')) { '::error::shell/target/debug/manager-harness.exe is missing: the harness was not built'; exit 1 }
           $env:SHELL_HARNESS_BIN = (Resolve-Path 'shell/target/debug/manager-harness.exe').Path
           node --test tests/shell/manager.test.mjs tests/shell/config.test.mjs | Tee-Object -Variable report
           $failed = $LASTEXITCODE
           # The log of a run needs a sign-in. Why a test failed is also said on the page of the run.
-          $report | Where-Object { $_ -match 'AssertionError|Error:' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
+          $report | Where-Object { $_ -match 'AssertionError|Error:|^\s*(\u2716|not ok) ' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
           exit $failed
       - name: Check the bridge that gives the unchanged interface its window.electronAPI
         run: node --test tests/shell/bridge.test.mjs
