@@ -79,6 +79,7 @@ impl Legacy {
             return;
         };
         self.0.monitor.streams(sessions.len());
+        self.0.monitor.stream_closed(id);
         drop(sessions);
         session.stop.cancel();
     }
@@ -110,6 +111,7 @@ pub async fn open(State(legacy): State<Legacy>) -> Response {
         };
         sessions.insert(id.clone(), session);
         legacy.0.monitor.streams(sessions.len());
+        legacy.0.monitor.stream_opened(&id);
     }
     let (registry, tools, key, ended) = (
         legacy.clone(),
@@ -160,7 +162,7 @@ pub async fn accept(State(legacy): State<Legacy>, request: Request) -> Response 
 }
 
 /// Exactly one non-empty `sessionId` names a session; a repeated one names none.
-fn session_of(query: Option<&str>) -> Option<&str> {
+pub fn session_of(query: Option<&str>) -> Option<&str> {
     let mut values = query?
         .split('&')
         .filter_map(|pair| pair.strip_prefix("sessionId="));

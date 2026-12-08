@@ -66,6 +66,14 @@ jobs:
         run: |
           $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
           node --test tests/rust/legacy-sse.test.mjs
+      - name: Watch who is connected with two clients, one on the event stream and one on stateless /mcp (R2c)
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/presence.test.mjs | Tee-Object -Variable report
+          $failed = $LASTEXITCODE
+          $report | Where-Object { $_ -match 'AssertionError|Did not observe' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
+          exit $failed
       - name: Compare the read-only file tools with the TS reference on one prepared tree
         shell: pwsh
         run: |

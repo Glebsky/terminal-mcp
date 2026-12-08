@@ -31,6 +31,57 @@ struct Window {
     unmeasured_responses: u64,
     operations: BTreeMap<&'static str, (u64, u64)>,
     last: Option<(&'static str, Option<&'static str>, u64, &'static str)>,
+    presence: Presence,
+}
+
+/// Closed streams kept as history; older ones are forgotten, so a snapshot stays bounded.
+const KEPT_CLOSED: usize = 16;
+
+/// R2c: what the server itself observed about who is connected. A row is one legacy event stream, or
+/// the stateless requests under one self-declared name. Rows are never merged by name: a name is a
+/// caption, not an identity. No key, session identifier, address or request content is kept here.
+#[derive(Default)]
+struct Presence {
+    streams: Vec<Stream>,
+    callers: Vec<Caller>,
+}
+struct Stream {
+    /// Tells the streams apart inside the server; never leaves it.
+    id: Arc<str>,
+    name: Option<&'static str>,
+    open: bool,
+    requests: u64,
+    last_seen: u64,
+}
+struct Caller {
+    name: Option<&'static str>,
+    active: u64,
+    requests: u64,
+    last_seen: Option<u64>,
+}
+impl Presence {
+    fn rows(&self) -> Vec<Value> {
+        let streams = self.streams.iter().map(|s| {
+            json!({
+                "name": s.name, "transport": "legacy-sse",
+                "state": if s.open { "connected" } else { "disconnected" },
+                "sessions": u64::from(s.open), "requests": s.requests, "lastSeen": s.last_seen
+            })
+        });
+        // A caller whose only request was refused or is not answered yet has shown nothing to report.
+        let callers = self
+            .callers
+            .iter()
+            .filter(|c| c.active > 0 || c.last_seen.is_some())
+            .map(|c| {
+                json!({
+                    "name": c.name, "transport": "stateless-http",
+                    "state": if c.active > 0 { "requesting" } else { "seen" },
+                    "sessions": 0, "requests": c.requests, "lastSeen": c.last_seen
+                })
+            });
+        streams.chain(callers).collect()
+    }
 }
 #[derive(Clone)]
 pub struct Monitor(Arc<Mutex<Window>>);
@@ -53,10 +104,17 @@ impl Monitor {
     fn set(&self, enabled: bool) {
         let mut w = self.lock();
         if w.enabled != enabled {
+            // A stream that is open stays an observation; what was only history is not carried over.
+            let mut open = mem::take(&mut w.presence.streams);
+            open.retain(|stream| stream.open);
             *w = Window {
                 enabled,
                 generation: w.generation.wrapping_add(1),
                 streams: w.streams,
+                presence: Presence {
+                    streams: open,
+                    callers: Vec::new(),
+                },
                 ..Window::default()
             };
         }
@@ -91,6 +149,76 @@ impl Monitor {
     /// How many legacy event streams are open right now.
     pub fn streams(&self, open: usize) {
         self.lock().streams = open as u64;
+    }
+    /// An authorized legacy event stream was opened: one row, connected.
+    pub fn stream_opened(&self, id: &Arc<str>) {
+        self.lock().presence.streams.push(Stream {
+            id: id.clone(),
+            name: None,
+            open: true,
+            requests: 0,
+            last_seen: now_ms(),
+        });
+    }
+    /// The server saw that stream end. Its row stays as history, the oldest history goes.
+    pub fn stream_closed(&self, id: &str) {
+        let mut w = self.lock();
+        let streams = &mut w.presence.streams;
+        if let Some(stream) = streams.iter_mut().find(|s| s.open && &*s.id == id) {
+            stream.open = false;
+        }
+        while streams.iter().filter(|s| !s.open).count() > KEPT_CLOSED {
+            let Some(oldest) = streams.iter().position(|s| !s.open) else {
+                break;
+            };
+            streams.remove(oldest);
+        }
+    }
+    /// An authorized MCP message arrived: on a stream it belongs to that stream's row, on `/mcp` to
+    /// the row of the name it declared. Nothing is noted while monitoring is off.
+    pub fn arrive(
+        &self,
+        transport: &'static str,
+        session: Option<&str>,
+        declared: Option<&'static str>,
+    ) -> Visit {
+        let mut w = self.lock();
+        let mut who = Who::Nobody;
+        if w.enabled {
+            if transport == "legacy-sse" {
+                let found = session.and_then(|id| {
+                    w.presence
+                        .streams
+                        .iter_mut()
+                        .find(|s| s.open && &*s.id == id)
+                });
+                if let Some(stream) = found {
+                    stream.name = stream.name.or(declared);
+                    who = Who::Stream(stream.id.clone());
+                }
+            } else {
+                let callers = &mut w.presence.callers;
+                let at = callers
+                    .iter()
+                    .position(|c| c.name == declared)
+                    .unwrap_or_else(|| {
+                        callers.push(Caller {
+                            name: declared,
+                            active: 0,
+                            requests: 0,
+                            last_seen: None,
+                        });
+                        callers.len() - 1
+                    });
+                callers[at].active += 1;
+                who = Who::Caller(declared);
+            }
+        }
+        Visit {
+            monitor: self.clone(),
+            generation: w.generation,
+            who,
+        }
     }
     /// A stream request has no body to measure; what is written to the stream comes through `stream_sent`.
     pub fn stream_request(&self) {
@@ -129,6 +257,7 @@ impl Monitor {
             "received": received, "sent": sent, "totalReceived": w.total_received,
             "totalSent": w.total_sent, "totalRequests": w.requests, "activeRequests": w.active + w.streams,
             "activeHttp": w.active, "activeSse": w.streams, "operations": ops, "recentClients": [],
+            "presence": w.presence.rows(),
             "lastActivity": last, "unmeasuredResponses": w.unmeasured_responses, "sampledAt": now_ms()
         }}))
     }
@@ -180,6 +309,60 @@ impl Observation {
         if success {
             w.last = Some((self.operation, declared, now_ms(), self.transport));
         }
+    }
+}
+enum Who {
+    Nobody,
+    Stream(Arc<str>),
+    Caller(Option<&'static str>),
+}
+/// One message between its arrival and its answer, for the row it belongs to.
+pub struct Visit {
+    monitor: Monitor,
+    generation: u64,
+    who: Who,
+}
+impl Visit {
+    /// The answer is known. Only an accepted message confirms contact.
+    pub fn finish(mut self, success: bool) {
+        self.leave(success);
+    }
+    fn leave(&mut self, success: bool) {
+        let who = mem::replace(&mut self.who, Who::Nobody);
+        let mut w = self.monitor.lock();
+        // Rows of an earlier window are gone or were counted anew; an old answer must not touch them.
+        if w.generation != self.generation {
+            return;
+        }
+        match who {
+            Who::Nobody => {}
+            Who::Stream(id) => {
+                let found = w
+                    .presence
+                    .streams
+                    .iter_mut()
+                    .find(|s| Arc::ptr_eq(&s.id, &id));
+                if let Some(stream) = found.filter(|_| success) {
+                    stream.requests += 1;
+                    stream.last_seen = now_ms();
+                }
+            }
+            Who::Caller(name) => {
+                if let Some(caller) = w.presence.callers.iter_mut().find(|c| c.name == name) {
+                    caller.active = caller.active.saturating_sub(1);
+                    if success {
+                        caller.requests += 1;
+                        caller.last_seen = Some(now_ms());
+                    }
+                }
+            }
+        }
+    }
+}
+impl Drop for Visit {
+    fn drop(&mut self) {
+        // A request that was abandoned before its answer is no longer under way and confirms nothing.
+        self.leave(false);
     }
 }
 impl Drop for Observation {
@@ -264,6 +447,108 @@ mod tests {
         assert!(f["snapshot"]["lastActivity"].is_null());
         drop(active);
         assert_eq!(m.snapshot().unwrap()["snapshot"]["activeHttp"], 0);
+    }
+    fn presence(m: &Monitor) -> Vec<Value> {
+        m.snapshot().unwrap()["snapshot"]["presence"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+    #[test]
+    fn streams_are_rows_of_their_own_and_a_closed_one_is_disconnected() {
+        let m = Monitor::new();
+        let (a, b): (Arc<str>, Arc<str>) = ("a".into(), "b".into());
+        m.stream_opened(&a);
+        m.stream_opened(&b);
+        // The same declared name on both: still two rows.
+        m.arrive("legacy-sse", Some("a"), Some("Cursor"))
+            .finish(true);
+        m.arrive("legacy-sse", Some("b"), Some("Cursor"))
+            .finish(true);
+        let rows = presence(&m);
+        assert_eq!(rows.len(), 2);
+        for row in &rows {
+            assert_eq!(row["name"], "Cursor");
+            assert_eq!(row["state"], "connected");
+            assert_eq!(row["sessions"], 1);
+            assert_eq!(row["requests"], 1);
+        }
+        m.stream_closed("a");
+        let rows = presence(&m);
+        assert_eq!(rows[0]["state"], "disconnected");
+        assert_eq!(rows[0]["sessions"], 0);
+        assert_eq!(rows[1]["state"], "connected");
+        m.stream_closed("b");
+        assert!(
+            presence(&m)
+                .iter()
+                .all(|row| row["state"] == "disconnected")
+        );
+        // No identifier of a session leaves the server.
+        let text = m.snapshot().unwrap().to_string();
+        assert!(!text.contains("\"id\""));
+    }
+    #[test]
+    fn a_stateless_caller_is_requesting_and_then_only_seen() {
+        let m = Monitor::new();
+        let visit = m.arrive("stateless-http", None, None);
+        let rows = presence(&m);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["state"], "requesting");
+        assert!(rows[0]["name"].is_null());
+        assert!(rows[0]["lastSeen"].is_null());
+        visit.finish(true);
+        let rows = presence(&m);
+        assert_eq!(rows[0]["state"], "seen");
+        assert_eq!(rows[0]["sessions"], 0);
+        assert_eq!(rows[0]["requests"], 1);
+        assert!(rows[0]["lastSeen"].is_number());
+        // Another name is another row; a refused or abandoned request shows nothing.
+        m.arrive("stateless-http", None, Some("Codex"))
+            .finish(false);
+        drop(m.arrive("stateless-http", None, Some("Notion")));
+        assert_eq!(presence(&m).len(), 1);
+        m.arrive("stateless-http", None, Some("Codex")).finish(true);
+        assert_eq!(presence(&m).len(), 2);
+    }
+    #[test]
+    fn a_message_for_a_stream_that_is_not_open_makes_no_row() {
+        let m = Monitor::new();
+        m.arrive("legacy-sse", Some("nobody"), Some("Cursor"))
+            .finish(true);
+        m.arrive("legacy-sse", None, None).finish(true);
+        assert!(presence(&m).is_empty());
+    }
+    #[test]
+    fn switching_the_monitor_keeps_open_streams_and_drops_history() {
+        let m = Monitor::new();
+        let (a, b): (Arc<str>, Arc<str>) = ("a".into(), "b".into());
+        m.stream_opened(&a);
+        m.stream_opened(&b);
+        m.stream_closed("b");
+        m.arrive("stateless-http", None, None).finish(true);
+        let late = m.arrive("stateless-http", None, Some("Codex"));
+        assert_eq!(presence(&m).len(), 4);
+        m.set(false);
+        // Nothing is noted while monitoring is off, but a stream that opens then is still open later.
+        m.arrive("stateless-http", None, None).finish(true);
+        let c: Arc<str> = "c".into();
+        m.stream_opened(&c);
+        m.set(true);
+        late.finish(true);
+        let rows = presence(&m);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row["state"] == "connected"));
+    }
+    #[test]
+    fn closed_streams_are_kept_only_up_to_a_bound() {
+        let m = Monitor::new();
+        for n in 0..(KEPT_CLOSED + 5) {
+            let id: Arc<str> = n.to_string().into();
+            m.stream_opened(&id);
+            m.stream_closed(&id);
+        }
+        assert_eq!(presence(&m).len(), KEPT_CLOSED);
     }
     #[test]
     fn malformed_and_oversized_lines_do_not_become_commands() {

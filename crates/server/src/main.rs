@@ -116,6 +116,8 @@ async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) ->
     let observation = m
         .begin(gen_id, op, bytes.len() as u64, transport)
         .map(|ticket| (ticket, name));
+    // R2c: the message belongs to the stream its address names, or to the name it declares.
+    let visit = m.arrive(transport, legacy::session_of(parts.uri.query()), name);
     let response = next
         .run(Request::from_parts(parts, Body::from(bytes)))
         .await;
@@ -128,6 +130,7 @@ async fn observe(State(m): State<control::Monitor>, req: Request, next: Next) ->
             declared,
         );
     }
+    visit.finish(response.status().is_success());
     response
 }
 async fn run() -> Result<(), Failure> {
