@@ -12,7 +12,7 @@ pub mod output;
 pub mod winpath;
 
 pub use config::Profile;
-pub use manager::{Engine, Manager, Outcome, Sink};
+pub use manager::{Engine, Manager, Outcome, Sink, system_program};
 pub use output::LogEntry;
 
 /// A fresh access key, as the window's "generate" button gives one.

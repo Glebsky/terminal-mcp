@@ -1,0 +1,257 @@
+//! The window of the shell (SPEC-012): the unchanged React interface in a Tauri 2 window, a tray, one
+//! instance, and the commands the bridge calls. The server stays a separate process owned by
+//! mcp-shell-manager.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod autostart;
+mod paths;
+mod tray;
+
+use mcp_shell_manager::{LogEntry, Manager, Profile, Sink};
+use serde_json::{Map, Value};
+use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use tauri::webview::PageLoadEvent;
+use tauri::{
+    AppHandle, Emitter, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+/// What the commands and the tray share.
+pub struct Shell {
+    pub manager: Manager,
+    /// Which server is started, for the window's log.
+    pub engine_line: String,
+    pub quitting: AtomicBool,
+}
+
+/// Passes what the manager reports to the page, under the names the Electron preload listens to.
+struct ToWindow {
+    app: AppHandle,
+}
+
+impl Sink for ToWindow {
+    fn status(&self, status: &Value) {
+        let _ = self.app.emit("server:status-change", status);
+        // The tray belongs to the main thread, and the manager must not wait for it.
+        let (app, status) = (self.app.clone(), status.clone());
+        let _ = self
+            .app
+            .run_on_main_thread(move || tray::refresh(&app, &status));
+    }
+
+    fn log(&self, entry: &LogEntry) {
+        let _ = self.app.emit("log:entry", entry.to_json());
+    }
+
+    fn snapshot(&self, snapshot: &Value) {
+        let _ = self.app.emit("monitor:snapshot", snapshot);
+    }
+}
+
+/// Opens an address in the browser. Only http and https, and nothing a command line could read as
+/// more than one argument.
+pub fn open(url: &str) {
+    let web = url.starts_with("http://") || url.starts_with("https://");
+    if !web
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '"')
+    {
+        return;
+    }
+    let Some(rundll) = mcp_shell_manager::system_program("rundll32.exe") else {
+        return;
+    };
+    let _ = Command::new(rundll)
+        .args(["url.dll,FileProtocolHandler", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+pub fn copy(text: &str) {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        let _ = clipboard.set_text(text);
+    }
+}
+
+#[tauri::command(async)]
+fn server_start(shell: State<'_, Shell>) -> Value {
+    shell.manager.note(shell.engine_line.clone());
+    shell.manager.start().to_json()
+}
+
+#[tauri::command(async)]
+fn server_stop(shell: State<'_, Shell>) -> Value {
+    shell.manager.stop().to_json()
+}
+
+#[tauri::command(async)]
+fn server_restart(shell: State<'_, Shell>) -> Value {
+    shell.manager.restart().to_json()
+}
+
+#[tauri::command(async)]
+fn server_status(shell: State<'_, Shell>) -> Value {
+    shell.manager.status()
+}
+
+#[tauri::command(async)]
+fn config_get(shell: State<'_, Shell>) -> Result<Value, String> {
+    shell
+        .manager
+        .config()
+        .map(|config| serde_json::json!(config))
+}
+
+#[tauri::command(async)]
+fn config_save(shell: State<'_, Shell>, config: Map<String, Value>) -> Value {
+    shell.manager.save_config(&config).to_json()
+}
+
+#[tauri::command(async)]
+fn dialog_select_folder(window: WebviewWindow) -> Option<String> {
+    let folder = rfd::FileDialog::new()
+        .set_title("Select Files Sandbox Root Directory")
+        .set_parent(&window)
+        .pick_folder()?;
+    Some(folder.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+fn token_generate() -> String {
+    mcp_shell_manager::new_key()
+}
+
+/// The page keeps its own list; there is nothing to clear here, as in Electron.
+#[tauri::command(async)]
+fn logs_clear() {}
+
+#[tauri::command(async)]
+fn monitor_set(shell: State<'_, Shell>, enabled: bool) {
+    shell.manager.set_monitoring(enabled);
+}
+
+#[tauri::command]
+fn window_minimize(window: WebviewWindow) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: WebviewWindow) {
+    let _ = if window.is_maximized().unwrap_or(false) {
+        window.unmaximize()
+    } else {
+        window.maximize()
+    };
+}
+
+#[tauri::command]
+fn window_start_drag(window: WebviewWindow) {
+    let _ = window.start_dragging();
+}
+
+#[tauri::command]
+fn window_hide_to_tray(app: AppHandle) {
+    tray::hide(&app);
+}
+
+#[tauri::command]
+fn window_close(app: AppHandle) {
+    tray::quit(&app);
+}
+
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    tray::quit(&app);
+}
+
+#[tauri::command]
+fn open_external(url: String) {
+    open(&url);
+}
+
+fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(app, tray::WINDOW, WebviewUrl::App("index.html".into()))
+        .title("MCP Terminal")
+        .inner_size(1040.0, 740.0)
+        .min_inner_size(860.0, 600.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .visible(false)
+        .initialization_script(include_str!("../bridge.js"))
+        // The window shows only the interface it was built with: no other address.
+        .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let _ = window.show();
+            }
+        })
+        .build()
+}
+
+fn main() {
+    let built = tauri::Builder::default()
+        // The first plugin: a second start shows the window of the first and ends.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, _arguments, _folder| tray::show(app),
+        ))
+        .invoke_handler(tauri::generate_handler![
+            server_start,
+            server_stop,
+            server_restart,
+            server_status,
+            config_get,
+            config_save,
+            dialog_select_folder,
+            token_generate,
+            logs_clear,
+            monitor_set,
+            window_minimize,
+            window_toggle_maximize,
+            window_start_drag,
+            window_hide_to_tray,
+            window_close,
+            app_quit,
+            open_external,
+        ])
+        .setup(|app| {
+            use tauri::Manager as _;
+            let handle = app.handle().clone();
+            let (engine, engine_line) = paths::engine(&handle);
+            tray::build(&handle)?;
+            let manager = Manager::new(
+                engine,
+                paths::config_folder(&handle),
+                Profile::PILOT,
+                Box::new(ToWindow {
+                    app: handle.clone(),
+                }),
+            );
+            app.manage(Shell {
+                manager,
+                engine_line,
+                quitting: AtomicBool::new(false),
+            });
+            window(&handle)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            use tauri::Manager as _;
+            // The cross and Alt+F4 take the same way out as the tray's exit.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                tray::quit(window.app_handle());
+            }
+        })
+        .build(tauri::generate_context!());
+    match built {
+        Ok(app) => app.run(|_app, _event| {}),
+        Err(error) => {
+            eprintln!("MCP Terminal Shell could not start: {error}");
+            std::process::exit(1);
+        }
+    }
+}

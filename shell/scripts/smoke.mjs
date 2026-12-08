@@ -1,0 +1,109 @@
+// Starts the built shell in a profile of its own and checks through the debugging port of WebView2 that
+// the unchanged interface is loaded, the bridge reaches the manager, the server starts and answers,
+// a second start makes no second window, and closing the window stops the server and frees the port
+// (SPEC-012 AC5, AC6). Nothing of the working application is read or touched: the settings live in a
+// temporary folder and the port is a free one.
+//
+//   node shell/scripts/smoke.mjs [--engine=rust] [--program <mcp-shell-app.exe>]
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const argument = (name) => { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1]; };
+const program = argument('--program') ?? path.join(root, 'shell', 'target', 'debug', 'mcp-shell-app.exe');
+const rust = process.argv.includes('--engine=rust');
+
+const freePort = () => new Promise((resolve, reject) => {
+  const server = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
+const portOpen = (port) => new Promise((resolve) => {
+  const socket = net.connect(port, '127.0.0.1').once('connect', () => { socket.destroy(); resolve(true); }).once('error', () => resolve(false));
+});
+async function until(what, check, ms = 30000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await check().catch(() => null);
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`did not observe: ${what}`);
+    await delay(200);
+  }
+}
+
+// The profile folders of the pilot's WebView2. Removed at the end only if this run made them.
+const webviewData = path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'com.mcpterminal.shell.pilot');
+const hadWebviewData = existsSync(webviewData);
+
+const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-'));
+const [debugPort, serverPort] = [await freePort(), await freePort()];
+const environment = { ...process.env, MCP_SHELL_CONFIG_DIR: folder, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` };
+delete environment.MCP_TERMINAL_ENV_PATH;
+const start = (extra = []) => spawn(program, [...(rust ? ['--engine=rust'] : []), ...extra], { env: environment, stdio: 'ignore', windowsHide: false });
+
+const report = { program, engine: rust ? 'rust' : 'ts', serverPort, checks: {} };
+const check = (name, value, pass = Boolean(value)) => { report.checks[name] = { pass, value }; if (!pass) throw new Error(`${name}: ${JSON.stringify(value)}`); };
+const app = start();
+const exited = new Promise((resolve) => app.once('exit', (code) => resolve(code ?? 'killed')));
+let socket;
+try {
+  const pages = () => fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.filter((entry) => entry.type === 'page'));
+  const page = await until('the page of the window', async () => (await pages()).find((entry) => /tauri\.localhost|^tauri:/.test(entry.url)));
+  check('window address', page.url, /tauri/.test(page.url));
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('the debugging socket did not open')); });
+  const waiting = new Map();
+  let seq = 0;
+  socket.onmessage = (event) => { const message = JSON.parse(event.data); waiting.get(message.id)?.(message); waiting.delete(message.id); };
+  const evaluate = async (expression) => {
+    const id = ++seq;
+    const answer = new Promise((resolve) => waiting.set(id, resolve));
+    socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+    const { result, error } = await answer;
+    if (error || result.exceptionDetails) throw new Error(`in the page: ${JSON.stringify(error ?? result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)}`);
+    return result.result.value;
+  };
+
+  await until('the interface in the page', () => evaluate(`document.getElementById('root')?.childElementCount > 0`));
+  check('interface loaded', await evaluate(`({ title: document.title, api: Object.keys(window.electronAPI ?? {}).length, text: document.body.innerText.length })`), true);
+  check('bridge has every method', report.checks['interface loaded'].value.api, report.checks['interface loaded'].value.api === 19);
+  const first = await evaluate(`window.electronAPI.getServerStatus()`);
+  check('status before start', { state: first.state, port: first.port }, first.state === 'offline' && first.port === 31100);
+  const config = await evaluate(`window.electronAPI.getConfig()`);
+  check('settings are the pilot profile', { PORT: config.PORT, ALLOWED_HOSTS: config.ALLOWED_HOSTS, root: config.FILES_ROOT.startsWith(folder) ? '<temporary folder>' : config.FILES_ROOT }, config.PORT === '31100' && config.FILES_ROOT.startsWith(folder));
+  check('settings saved', await evaluate(`window.electronAPI.saveConfig({ PORT: '${serverPort}', ALLOWED_HOSTS: 'localhost:${serverPort};127.0.0.1:${serverPort}' })`), true);
+  await evaluate(`(window.__seen = { logs: [], states: [], snapshots: 0 }, window.electronAPI.onLog((entry) => window.__seen.logs.push(entry.message)), window.electronAPI.onStatusChange((status) => window.__seen.states.push(status.state)), window.electronAPI.onMonitoring(() => window.__seen.snapshots++), true)`);
+  check('start accepted', await evaluate(`window.electronAPI.startServer()`), true);
+  await until('server:ready in the page', () => evaluate(`window.__seen.states.includes('running')`), 40000);
+  const health = await fetch(`http://127.0.0.1:${serverPort}/health`);
+  check('/health', { status: health.status, body: (await health.text()).slice(0, 200) }, health.status === 200);
+  await until('a monitor snapshot in the page', () => evaluate(`window.__seen.snapshots > 0`), 15000);
+  const seen = await evaluate(`window.__seen`);
+  check('events reached the page', { states: seen.states, snapshots: seen.snapshots, engine: seen.logs.find((line) => line.startsWith('Server: ')) ?? null, logs: seen.logs.length }, seen.states.includes('starting') && seen.logs.some((line) => line.startsWith('Server: ')));
+
+  const second = start();
+  const secondCode = await Promise.race([new Promise((resolve) => second.once('exit', (code) => resolve(code))), delay(15000, 'still running')]);
+  if (secondCode === 'still running') second.kill();
+  check('second start ends and makes no second window', { exit: secondCode, pages: (await pages()).length }, secondCode !== 'still running' && (await pages()).length === 1);
+
+  await evaluate(`(window.electronAPI.closeWindow(), true)`);
+  const code = await Promise.race([exited, delay(15000, 'still running')]);
+  check('closing the window ends the program', code, code === 0);
+  check('the port is free after the exit', await portOpen(serverPort), !(await portOpen(serverPort)));
+  report.pass = true;
+} catch (error) {
+  report.pass = false;
+  report.error = error.message;
+} finally {
+  try { socket?.close(); } catch { /* already closed */ }
+  if (app.exitCode === null) { app.kill(); await Promise.race([exited, delay(5000)]); }
+  await delay(500);
+  await fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch((error) => { report.leftover = `${folder}: ${error.message}`; });
+  if (!hadWebviewData) await fs.rm(webviewData, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});
+}
+console.log(JSON.stringify(report, null, 1));
+process.exit(report.pass ? 0 : 1);

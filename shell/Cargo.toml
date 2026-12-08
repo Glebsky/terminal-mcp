@@ -1,7 +1,7 @@
 # The Tauri shell (SPEC-012). A workspace of its own, so that the dependencies of the window never
 # enter the build of the server in the root workspace.
 [workspace]
-members = ["manager"]
+members = ["manager", "app"]
 resolver = "3"
 
 [workspace.package]

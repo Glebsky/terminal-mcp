@@ -1,0 +1,22 @@
+[package]
+name = "mcp-shell-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The window, tray and commands of the shell around the unchanged React interface."
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mcp-shell-manager = { path = "../manager" }
+arboard = "3"
+rfd = "0.18"
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+
+[target."cfg(windows)".dependencies]
+windows-registry = "0.101.0"

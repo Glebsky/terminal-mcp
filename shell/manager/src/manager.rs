@@ -256,6 +256,11 @@ impl Manager {
         lock(&self.inner.state).status.to_json()
     }
 
+    /// Puts a line of the shell itself into the window's log.
+    pub fn note(&self, message: impl Into<String>) {
+        self.inner.log(message, "info");
+    }
+
     pub fn env_path(&self) -> String {
         config::env_path(&self.inner.folder)
     }
@@ -617,7 +622,7 @@ impl Inner {
 
 /// A program of Windows by its full path. A bare name would be looked up in the working folder
 /// first; nothing is started unless SystemRoot is a full path with a drive letter.
-fn system_program(name: &str) -> Option<PathBuf> {
+pub fn system_program(name: &str) -> Option<PathBuf> {
     let root = std::env::var("SystemRoot").ok()?;
     let bytes = root.as_bytes();
     let full = bytes.len() >= 3
