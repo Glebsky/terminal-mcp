@@ -1,0 +1,17 @@
+[package]
+name = "mcp-shell-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Starts, watches and stops the MCP server for the shell, by contracts/control.md. No Tauri here."
+
+[dependencies]
+# Backtracking and backreferences, as the regular expressions of dotenv need them.
+fancy-regex = "0.21"
+getrandom = "0.4"
+serde_json = "1"
+
+[[bin]]
+name = "manager-harness"
+path = "src/bin/manager-harness.rs"

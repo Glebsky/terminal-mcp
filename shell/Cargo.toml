@@ -1,0 +1,10 @@
+# The Tauri shell (SPEC-012). A workspace of its own, so that the dependencies of the window never
+# enter the build of the server in the root workspace.
+[workspace]
+members = ["manager"]
+resolver = "3"
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"

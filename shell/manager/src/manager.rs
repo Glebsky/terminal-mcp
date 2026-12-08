@@ -1,0 +1,687 @@
+//! Starts the server as a separate process, follows what it prints and stops it, as
+//! desktop/src/main/server-manager.ts does (SPEC-012 FR-3, FR-5). Plain threads: no runtime is needed
+//! to own one child.
+
+use crate::config::{self, Config, Profile};
+use crate::lines::{LineBuffer, Utf8Stream};
+use crate::output::{self, CONTROL_PREFIX, Event, Line, LogEntry};
+use crate::{js, winpath};
+use serde_json::{Map, Value, json};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+const GRACE: Duration = Duration::from_secs(3);
+const AFTER_FORCE: Duration = Duration::from_secs(5);
+const BEFORE_RESTART: Duration = Duration::from_millis(1200);
+
+/// Receives what the window shows. Called from the manager's threads, sometimes while the manager
+/// holds its state, so an implementation only passes the value on and never calls the manager back.
+pub trait Sink: Send + Sync {
+    fn status(&self, status: &Value);
+    fn log(&self, entry: &LogEntry);
+    fn snapshot(&self, snapshot: &Value);
+}
+
+/// Which server is started.
+#[derive(Clone, Debug)]
+pub enum Engine {
+    /// The TS server: `node <project>\dist\index.js`. The default until R5.
+    Node { node: PathBuf, project: String },
+    /// The Rust server, by explicit choice.
+    Native { program: PathBuf },
+}
+
+impl Engine {
+    fn launch(&self) -> Result<(PathBuf, Vec<String>), String> {
+        match self {
+            Engine::Node { node, project } => {
+                let script = winpath::join(&winpath::join(project, "dist"), "index.js");
+                if std::fs::metadata(&script).is_err() {
+                    return Err(format!(
+                        "Server entrypoint not found at {script}. Run 'npm run build' first."
+                    ));
+                }
+                Ok((node.clone(), vec![script]))
+            }
+            Engine::Native { program } => {
+                if std::fs::metadata(program).is_err() {
+                    return Err(format!(
+                        "Server program not found at {}.",
+                        program.display()
+                    ));
+                }
+                Ok((program.clone(), Vec::new()))
+            }
+        }
+    }
+}
+
+/// The answer of start, stop, restart and save.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+impl Outcome {
+    fn ok() -> Self {
+        Self {
+            success: true,
+            error: None,
+        }
+    }
+
+    fn failed(error: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            error: Some(error.into()),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        match &self.error {
+            Some(error) => json!({ "success": self.success, "error": error }),
+            None => json!({ "success": self.success }),
+        }
+    }
+}
+
+struct Status {
+    state: &'static str,
+    port: Value,
+    host: String,
+    tunnel_provider: String,
+    tunnel_state: String,
+    tunnel_url: Option<String>,
+    tunnel_error: Option<String>,
+    ngrok_enabled: bool,
+    ngrok_domain: Option<String>,
+    ngrok_url: Option<String>,
+    api_key: String,
+    full_access: bool,
+    files_root: String,
+    error: Option<String>,
+}
+
+impl Status {
+    /// The status as the window receives it: absent fields are left out, as Electron leaves them out.
+    fn to_json(&self) -> Value {
+        let mut status = json!({
+            "state": self.state,
+            "port": self.port,
+            "host": self.host,
+            "tunnelProvider": self.tunnel_provider,
+            "tunnelState": self.tunnel_state,
+            "ngrokEnabled": self.ngrok_enabled,
+            "apiKey": self.api_key,
+            "fullAccess": self.full_access,
+            "filesRoot": self.files_root,
+        });
+        let optional = [
+            ("tunnelUrl", &self.tunnel_url),
+            ("tunnelError", &self.tunnel_error),
+            ("ngrokDomain", &self.ngrok_domain),
+            ("ngrokUrl", &self.ngrok_url),
+            ("error", &self.error),
+        ];
+        for (key, value) in optional {
+            if let Some(value) = value {
+                status[key] = json!(value);
+            }
+        }
+        status
+    }
+
+    fn clear_tunnel(&mut self) {
+        self.ngrok_url = None;
+        self.tunnel_url = None;
+        self.tunnel_error = None;
+        self.tunnel_state = "disabled".to_owned();
+    }
+}
+
+/// The child the manager owns now. `generation` tells it from the one before and the one after.
+struct Running {
+    generation: u64,
+    pid: u32,
+    stdin: Option<ChildStdin>,
+}
+
+impl Running {
+    /// Writes one command. A closed pipe is never written to twice.
+    fn send(&mut self, command: &Value) -> bool {
+        let Some(pipe) = self.stdin.as_mut() else {
+            return false;
+        };
+        let sent = pipe
+            .write_all(format!("{command}\n").as_bytes())
+            .and_then(|()| pipe.flush())
+            .is_ok();
+        if !sent {
+            self.stdin = None;
+        }
+        sent
+    }
+}
+
+struct State {
+    status: Status,
+    monitoring: bool,
+    child: Option<Running>,
+    generation: u64,
+}
+
+struct Inner {
+    engine: Engine,
+    folder: String,
+    profile: Profile,
+    sink: Box<dyn Sink>,
+    state: Mutex<State>,
+    closed: Condvar,
+    /// Held by a start from its first check to the spawned child: two starts never make two children.
+    starting: Mutex<()>,
+    /// Held while a process is killed by its number and while the handle that reserves that number
+    /// is released, so that the number cannot pass to another process in between.
+    killing: Mutex<()>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic in a thread that held the lock leaves the data as it was written; it is still the truth.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Owns the server process. Cheap to clone: every clone is the same manager.
+#[derive(Clone)]
+pub struct Manager {
+    inner: Arc<Inner>,
+}
+
+impl Manager {
+    /// `folder` holds `.env` and is the working folder of the server.
+    pub fn new(
+        engine: Engine,
+        folder: impl Into<String>,
+        profile: Profile,
+        sink: Box<dyn Sink>,
+    ) -> Self {
+        let folder = folder.into();
+        let status = Status {
+            state: "offline",
+            port: json!(profile.port),
+            host: "127.0.0.1".to_owned(),
+            tunnel_provider: "none".to_owned(),
+            tunnel_state: "disabled".to_owned(),
+            tunnel_url: None,
+            tunnel_error: None,
+            ngrok_enabled: false,
+            ngrok_domain: None,
+            ngrok_url: None,
+            api_key: String::new(),
+            full_access: false,
+            files_root: "./workspace".to_owned(),
+            error: None,
+        };
+        let state = State {
+            status,
+            monitoring: true,
+            child: None,
+            generation: 0,
+        };
+        let inner = Arc::new(Inner {
+            engine,
+            folder,
+            profile,
+            sink,
+            state: Mutex::new(state),
+            closed: Condvar::new(),
+            starting: Mutex::new(()),
+            killing: Mutex::new(()),
+        });
+        {
+            let mut state = lock(&inner.state);
+            if config::ensure_env(&inner.folder, profile).is_err()
+                || inner.reload(&mut state).is_err()
+            {
+                inner.fail(&mut state, "Unable to load local configuration. Check the .env file and folder permissions.");
+            }
+        }
+        Self { inner }
+    }
+
+    pub fn status(&self) -> Value {
+        lock(&self.inner.state).status.to_json()
+    }
+
+    pub fn env_path(&self) -> String {
+        config::env_path(&self.inner.folder)
+    }
+
+    pub fn config(&self) -> Result<Config, String> {
+        config::read(&self.inner.folder, self.inner.profile)
+    }
+
+    /// Checks and writes the settings. A running server keeps its values until it is restarted.
+    pub fn save_config(&self, change: &Map<String, Value>) -> Outcome {
+        let inner = &self.inner;
+        let saved = config::save(&inner.folder, inner.profile, change)
+            .and_then(|()| inner.reload(&mut lock(&inner.state)));
+        match saved {
+            Ok(()) => {
+                inner.log(
+                    format!("Configuration updated and saved to {}", self.env_path()),
+                    "info",
+                );
+                Outcome::ok()
+            }
+            Err(error) => {
+                inner.log(format!("Failed to save .env: {error}"), "error");
+                Outcome::failed(error)
+            }
+        }
+    }
+
+    /// Turns the sampling of the monitor on or off, now and for every later start.
+    pub fn set_monitoring(&self, enabled: bool) {
+        let mut state = lock(&self.inner.state);
+        state.monitoring = enabled;
+        if let Some(child) = state.child.as_mut() {
+            child.send(&json!({ "type": "monitor:set", "enabled": enabled }));
+        }
+    }
+
+    /// Starts the server unless it is there already. Only `server:ready` makes it "running".
+    pub fn start(&self) -> Outcome {
+        let inner = &self.inner;
+        let _starting = lock(&inner.starting);
+        {
+            let mut state = lock(&inner.state);
+            if state.child.is_some() {
+                return Outcome::ok();
+            }
+            if inner.reload(&mut state).is_err() {
+                let error = "Unable to load server configuration. Check the local .env file and provider name.";
+                inner.fail(&mut state, error);
+                return Outcome::failed(error);
+            }
+            let status = &mut state.status;
+            status.state = "starting";
+            status.error = None;
+            status.clear_tunnel();
+            if status.tunnel_provider != "none" {
+                status.tunnel_state = "starting".to_owned();
+            }
+            inner.sink.status(&status.to_json());
+        }
+        inner.log("Starting MCP Terminal Server...", "info");
+        let (program, arguments) = match inner.engine.launch() {
+            Ok(launch) => launch,
+            Err(error) => {
+                inner.fail(&mut lock(&inner.state), &error);
+                inner.log(error.clone(), "error");
+                return Outcome::failed(error);
+            }
+        };
+        match Inner::spawn(inner, &program, &arguments) {
+            Ok(()) => Outcome::ok(),
+            Err(error) => {
+                {
+                    let mut state = lock(&inner.state);
+                    state.status.clear_tunnel();
+                    inner.fail(&mut state, &error);
+                }
+                inner.log(format!("Failed to spawn server process: {error}"), "error");
+                Outcome::failed(error)
+            }
+        }
+    }
+
+    /// Asks the server to stop; after three seconds ends its whole process tree.
+    pub fn stop(&self) -> Outcome {
+        let inner = &self.inner;
+        // A start that is under way finishes first.
+        drop(lock(&inner.starting));
+        let (generation, pid, asked) = {
+            let mut state = lock(&inner.state);
+            let Some(child) = state.child.as_mut() else {
+                inner.offline(&mut state);
+                return Outcome::ok();
+            };
+            inner.log("Stopping MCP server process gracefully...", "info");
+            (
+                child.generation,
+                child.pid,
+                child.send(&json!({ "type": "shutdown" })),
+            )
+        };
+        if !(asked && inner.wait_closed(generation, GRACE)) {
+            if asked {
+                inner.log("Graceful stop timed out, forcing termination...", "warn");
+            }
+            inner.end_tree(generation, pid);
+            inner.wait_closed(generation, AFTER_FORCE);
+        }
+        let mut state = lock(&inner.state);
+        if state
+            .child
+            .as_ref()
+            .is_some_and(|child| child.generation == generation)
+        {
+            state.child = None;
+        }
+        inner.offline(&mut state);
+        Outcome::ok()
+    }
+
+    /// Stop, a pause for the system to release the port, start.
+    pub fn restart(&self) -> Outcome {
+        self.stop();
+        thread::sleep(BEFORE_RESTART);
+        self.start()
+    }
+}
+
+impl Inner {
+    fn log(&self, message: impl Into<String>, kind: &'static str) {
+        self.sink.log(&LogEntry::new(message, kind, None, None));
+    }
+
+    fn fail(&self, state: &mut State, error: &str) {
+        state.status.state = "error";
+        state.status.error = Some(error.to_owned());
+        self.sink.status(&state.status.to_json());
+    }
+
+    fn offline(&self, state: &mut State) {
+        state.status.state = "offline";
+        state.status.clear_tunnel();
+        self.sink.status(&state.status.to_json());
+    }
+
+    /// Reads the settings into the status. The values of a running server stay until it is restarted.
+    fn reload(&self, state: &mut State) -> Result<(), String> {
+        let config = config::read(&self.folder, self.profile)?;
+        if state.child.is_some() {
+            return Ok(());
+        }
+        let value = |key: &str| config.get(key).cloned().unwrap_or_default();
+        let or = |value: String, fallback: &str| {
+            if value.is_empty() {
+                fallback.to_owned()
+            } else {
+                value
+            }
+        };
+        let status = &mut state.status;
+        status.tunnel_provider = value("TUNNEL_PROVIDER");
+        status.clear_tunnel();
+        status.port = js::number(
+            js::parse_int(&value("PORT"))
+                .filter(|port| *port != 0.0)
+                .unwrap_or(f64::from(self.profile.port)),
+        );
+        status.host = or(value("HOST"), "127.0.0.1");
+        status.api_key = value("MCP_API_KEY");
+        status.full_access = value("FULL_ACCESS") == "true";
+        status.files_root = or(
+            value("FILES_ROOT"),
+            &winpath::join(&self.folder, "workspace"),
+        );
+        status.ngrok_enabled = status.tunnel_provider == "ngrok";
+        status.ngrok_domain = Some(value("NGROK_DOMAIN")).filter(|domain| !domain.is_empty());
+        self.sink.status(&status.to_json());
+        Ok(())
+    }
+
+    fn spawn(inner: &Arc<Inner>, program: &Path, arguments: &[String]) -> Result<(), String> {
+        let config = config::read(&inner.folder, inner.profile)?;
+        let mut command = Command::new(program);
+        command
+            .args(arguments)
+            .current_dir(&inner.folder)
+            // The settings of the window win over what the environment inherited from another server.
+            .envs(&config)
+            .env("NGROK_TOKEN", "")
+            .env("DOTENV_PATH", config::env_path(&inner.folder))
+            .env("MCP_CONTROL", "stdio")
+            .env("FORCE_COLOR", "1")
+            .env_remove("ELECTRON_RUN_AS_NODE")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        hide_window(&mut command);
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let generation = {
+            let mut state = lock(&inner.state);
+            state.generation += 1;
+            let mut running = Running {
+                generation: state.generation,
+                pid: child.id(),
+                stdin,
+            };
+            // The first command is always the current setting of the monitor.
+            running.send(&json!({ "type": "monitor:set", "enabled": state.monitoring }));
+            state.child = Some(running);
+            state.generation
+        };
+        let reader = Arc::clone(inner);
+        let out = thread::spawn(move || {
+            if let Some(pipe) = stdout {
+                pump(pipe, Some(CONTROL_PREFIX), &mut |text| reader.stdout(text));
+            }
+        });
+        let reader = Arc::clone(inner);
+        let err = thread::spawn(move || {
+            if let Some(pipe) = stderr {
+                pump(pipe, None, &mut |text| {
+                    if let Some(entry) = output::stderr_entry(text) {
+                        reader.sink.log(&entry);
+                    }
+                });
+            }
+        });
+        let owner = Arc::clone(inner);
+        thread::spawn(move || {
+            // Everything the server printed is passed on before its end is announced.
+            let _ = out.join();
+            let _ = err.join();
+            let code = child.wait().ok().and_then(|status| status.code());
+            owner.exited(generation, code);
+            let _killing = lock(&owner.killing);
+            drop(child);
+        });
+        Ok(())
+    }
+
+    fn stdout(&self, text: &str) {
+        output::sort(text, |line| match line {
+            Line::Log(entry) => self.sink.log(&entry),
+            Line::Control(frame) => {
+                if let Some(event) = output::event(frame) {
+                    self.apply(event);
+                }
+            }
+        });
+    }
+
+    fn apply(&self, event: Event) {
+        let mut state = lock(&self.state);
+        match event {
+            Event::Ready => {
+                state.status.state = "running";
+                self.sink.status(&state.status.to_json());
+            }
+            Event::Error(error) => {
+                self.fail(&mut state, &error);
+                self.log(error, "error");
+            }
+            Event::Tunnel {
+                provider,
+                state: tunnel,
+                url,
+                error,
+            } => {
+                let status = &mut state.status;
+                status.ngrok_url = url.clone().filter(|_| provider == "ngrok");
+                status.tunnel_provider = provider;
+                status.tunnel_state = tunnel;
+                status.tunnel_url = url;
+                status.tunnel_error = error;
+                self.sink.status(&status.to_json());
+            }
+            Event::Snapshot(snapshot) => {
+                if state.monitoring {
+                    self.sink.snapshot(&snapshot);
+                }
+            }
+        }
+    }
+
+    /// The child is gone and its pipes are read to the end.
+    fn exited(&self, generation: u64, code: Option<i32>) {
+        let mut state = lock(&self.state);
+        let current = state
+            .child
+            .as_ref()
+            .is_some_and(|child| child.generation == generation);
+        if current {
+            state.child = None;
+        }
+        // The end of a child that was replaced must not change what is shown about its successor.
+        if state.child.is_none() {
+            let was_up = matches!(state.status.state, "running" | "starting");
+            // An error the server reported itself stays visible after it has exited.
+            state.status.state = if state.status.state == "error" || (code != Some(0) && was_up) {
+                "error"
+            } else {
+                "offline"
+            };
+            state.status.clear_tunnel();
+            self.sink.status(&state.status.to_json());
+        }
+        let shown = code.map_or_else(|| "null".to_owned(), |code| code.to_string());
+        self.log(
+            format!("MCP Server stopped (exit code: {shown})"),
+            if code == Some(0) { "info" } else { "warn" },
+        );
+        drop(state);
+        self.closed.notify_all();
+    }
+
+    /// Waits until the child of this generation is gone. False when the time ran out first.
+    fn wait_closed(&self, generation: u64, limit: Duration) -> bool {
+        let still_here = |state: &mut State| {
+            state
+                .child
+                .as_ref()
+                .is_some_and(|child| child.generation == generation)
+        };
+        let (state, _) = self
+            .closed
+            .wait_timeout_while(lock(&self.state), limit, still_here)
+            .unwrap_or_else(PoisonError::into_inner);
+        !state
+            .child
+            .as_ref()
+            .is_some_and(|child| child.generation == generation)
+    }
+
+    /// Ends the child and everything it started, by the full path of the system's taskkill.
+    fn end_tree(&self, generation: u64, pid: u32) {
+        let _killing = lock(&self.killing);
+        if !lock(&self.state)
+            .child
+            .as_ref()
+            .is_some_and(|child| child.generation == generation)
+        {
+            return;
+        }
+        let Some(taskkill) = system_program("taskkill.exe") else {
+            return;
+        };
+        let mut command = Command::new(taskkill);
+        command
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        hide_window(&mut command);
+        let _ = command.status();
+    }
+}
+
+/// A program of Windows by its full path. A bare name would be looked up in the working folder
+/// first; nothing is started unless SystemRoot is a full path with a drive letter.
+fn system_program(name: &str) -> Option<PathBuf> {
+    let root = std::env::var("SystemRoot").ok()?;
+    let bytes = root.as_bytes();
+    let full = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    full.then(|| PathBuf::from(root).join("System32").join(name))
+}
+
+#[cfg(windows)]
+fn hide_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_window(_command: &mut Command) {}
+
+/// Reads a pipe to its end and passes on whole lines.
+fn pump(mut pipe: impl Read, framed_prefix: Option<&'static str>, emit: &mut dyn FnMut(&str)) {
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut decoder = Utf8Stream::default();
+    let mut lines = LineBuffer::new(framed_prefix);
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                let text = decoder.push(&buffer[..count]);
+                if !text.is_empty() {
+                    lines.push(&text, emit);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    let rest = decoder.finish();
+    if !rest.is_empty() {
+        lines.push(&rest, emit);
+    }
+    lines.flush(emit);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_is_read_to_its_end_in_whole_lines() {
+        let mut seen = Vec::new();
+        pump("one\ntwo\nlast".as_bytes(), None, &mut |text| {
+            seen.push(text.to_owned())
+        });
+        assert_eq!(seen, ["one\ntwo\n", "last"]);
+    }
+
+    #[test]
+    fn the_status_leaves_absent_fields_out() {
+        let outcome = Outcome::failed("why");
+        assert_eq!(
+            outcome.to_json(),
+            json!({ "success": false, "error": "why" })
+        );
+        assert_eq!(Outcome::ok().to_json(), json!({ "success": true }));
+    }
+}
