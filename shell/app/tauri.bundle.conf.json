@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "../stage/server/": "server/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

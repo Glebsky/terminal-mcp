@@ -11,6 +11,19 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// The same path without the `\\?\` prefix Windows APIs give back. Node fails on such a path of its
+/// script (`EISDIR: lstat 'C:'`), and the window's log should show a path a person can paste.
+fn plain(path: &Path) -> PathBuf {
+    let shown = path.to_string_lossy();
+    if let Some(share) = shown.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match shown.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => path.to_path_buf(),
+    }
+}
+
 fn program_folder() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()?
@@ -69,7 +82,7 @@ pub fn engine(app: &AppHandle) -> (Engine, String) {
     let shipped = app
         .path()
         .resource_dir()
-        .map(|resources| resources.join("server"))
+        .map(|resources| plain(&resources).join("server"))
         .ok()
         .filter(|server| server.is_dir());
     let version = app.package_info().version.to_string();
@@ -119,4 +132,19 @@ pub fn engine(app: &AppHandle) -> (Engine, String) {
         },
         line,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain;
+    use std::path::Path;
+
+    #[test]
+    fn the_verbatim_prefix_is_dropped_and_nothing_else_changes() {
+        let shown = |path: &str| plain(Path::new(path)).to_string_lossy().into_owned();
+        assert_eq!(shown(r"\\?\C:\App Folder\server"), r"C:\App Folder\server");
+        assert_eq!(shown(r"\\?\UNC\host\share\app"), r"\\host\share\app");
+        assert_eq!(shown(r"C:\App\server"), r"C:\App\server");
+        assert_eq!(shown(r"\\host\share\app"), r"\\host\share\app");
+    }
 }

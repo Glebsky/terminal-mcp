@@ -22,3 +22,5 @@ workspace/
 /target/
 /shell/target/
 /shell/app/gen/
+/shell/stage/
+/shell/out/

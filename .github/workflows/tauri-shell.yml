@@ -64,3 +64,15 @@ jobs:
           exit $failed
       - name: Check the bridge that gives the unchanged interface its window.electronAPI
         run: node --test tests/shell/bridge.test.mjs tests/shell/version.test.mjs tests/shell/presence.test.mjs
+      - name: Build the delivery, installer and portable ZIP, and check what is inside
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
+        run: node shell/scripts/package.mjs
+      - name: Run the portable ZIP with the TS server, no Node on PATH
+        run: node shell/scripts/smoke.mjs --zip auto
+      - name: Run the portable ZIP with the Rust server
+        run: node shell/scripts/smoke.mjs --engine=rust --zip auto
+      - name: Install, run and remove the installed program
+        run: node shell/scripts/smoke.mjs --installer auto
+      - name: Test the shell's own code (after the interface it embeds is built)
+        run: cargo +1.100.1 test --manifest-path shell/Cargo.toml -p mcp-shell-app --locked

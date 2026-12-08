@@ -5,9 +5,11 @@
 // temporary folder and the port is a free one.
 //
 //   node shell/scripts/smoke.mjs [--engine=rust] [--program <mcp-shell-app.exe>]
-import { spawn } from 'node:child_process';
+//   node shell/scripts/smoke.mjs [--engine=rust] --zip <portable ZIP>   the delivery (AC5, AC7)
+//   node shell/scripts/smoke.mjs [--engine=rust] --installer <setup.exe>   installs, checks, removes
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +18,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const argument = (name) => { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1]; };
-const program = argument('--program') ?? path.join(root, 'shell', 'target', 'debug', 'mcp-shell-app.exe');
+let program = argument('--program') ?? path.join(root, 'shell', 'target', 'debug', 'mcp-shell-app.exe');
+// `auto` names the file package.mjs made for the version in package.json.
+const made = (given, kind) => (given === 'auto' ? path.join(root, 'shell', 'out', `MCP-Terminal-Shell-${JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version}-${kind}`) : given);
+const zip = made(argument('--zip'), 'portable.zip');
+const installer = made(argument('--installer'), 'setup.exe');
 const rust = process.argv.includes('--engine=rust');
 
 const freePort = () => new Promise((resolve, reject) => {
@@ -39,17 +45,57 @@ async function until(what, check, ms = 30000) {
 const webviewData = path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'com.mcpterminal.shell.pilot');
 const hadWebviewData = existsSync(webviewData);
 
-const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-'));
+const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-'));
 const [debugPort, serverPort] = [await freePort(), await freePort()];
-const environment = { ...process.env, MCP_SHELL_CONFIG_DIR: folder, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` };
+const environment = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` };
 delete environment.MCP_TERMINAL_ENV_PATH;
+let folder = temporary;
+let installed = null;
+// What an installation leaves outside its folder, for the current user only.
+const reg = (args) => spawnSync(path.join(process.env.SystemRoot, 'System32', 'reg.exe'), args, { encoding: 'utf8', windowsHide: true });
+const registered = (key) => reg(['query', key]).status === 0;
+const listKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MCP Terminal Shell';
+const vendorKey = 'HKCU\\Software\\mcpterminal';
+const ownKey = vendorKey + '\\MCP Terminal Shell';
+const shortcuts = [path.join(process.env.APPDATA ?? '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'MCP Terminal Shell.lnk'), path.join(os.homedir(), 'Desktop', 'MCP Terminal Shell.lnk')];
+const [hadOwnKey, hadVendorKey] = installer ? [registered(ownKey), registered(vendorKey)] : [true, true];
+function withoutNode() {
+  const pathName = Object.keys(environment).find((name) => name.toLowerCase() === 'path') ?? 'Path';
+  environment[pathName] = (environment[pathName] ?? '').split(';').filter((entry) => entry && !existsSync(path.join(entry, 'node.exe'))).join(';');
+}
+if (zip) {
+  // The portable ZIP as a user gets it: unpacked into a new folder, settings beside the program, and
+  // no Node anywhere on PATH, so the TS server can only run on the node.exe that came in the ZIP.
+  const done = spawnSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-x', '-f', path.resolve(zip), '-C', temporary], { stdio: 'inherit' });
+  if (done.status !== 0) { console.error('smoke: the ZIP did not unpack'); process.exit(1); }
+  const unpacked = path.join(temporary, 'MCP Terminal Shell');
+  program = path.join(unpacked, 'mcp-shell-app.exe');
+  folder = path.join(unpacked, 'MCP Terminal Data');
+  for (const name of Object.keys(environment)) if (/^MCP_SHELL_/i.test(name)) delete environment[name];
+  withoutNode();
+} else if (installer) {
+  // The installer as a user gets it, silently, for the current user, into a folder of this run.
+  // The settings stay in the temporary folder so that the user's profile is left as it was.
+  if (registered(listKey)) { console.error('smoke: MCP Terminal Shell is already installed for this user; this check does not touch it'); process.exit(1); }
+  installed = path.join(temporary, 'Installed');
+  const done = spawnSync(path.resolve(installer), ['/S', `/D=${installed}`], { stdio: 'inherit', windowsVerbatimArguments: true });
+  program = path.join(installed, 'mcp-shell-app.exe');
+  if (done.status !== 0 || !existsSync(program)) { console.error(`smoke: the installer ended with ${done.status}, program present: ${existsSync(program)}`); process.exit(1); }
+  folder = path.join(temporary, 'settings');
+  await fs.mkdir(folder);
+  environment.MCP_SHELL_CONFIG_DIR = folder;
+  withoutNode();
+} else {
+  environment.MCP_SHELL_CONFIG_DIR = folder;
+}
 const start = (extra = []) => spawn(program, [...(rust ? ['--engine=rust'] : []), ...extra], { env: environment, stdio: 'ignore', windowsHide: false });
 
-const report = { program, engine: rust ? 'rust' : 'ts', serverPort, checks: {} };
+const report = { program, delivery: zip ? 'portable ZIP' : installer ? 'installer' : 'build', engine: rust ? 'rust' : 'ts', serverPort, checks: {} };
 const check = (name, value, pass = Boolean(value)) => { report.checks[name] = { pass, value }; if (!pass) throw new Error(`${name}: ${JSON.stringify(value)}`); };
 const app = start();
 const exited = new Promise((resolve) => app.once('exit', (code) => resolve(code ?? 'killed')));
 let socket;
+let inPage;
 try {
   const pages = () => fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.filter((entry) => entry.type === 'page'));
   const page = await until('the page of the window', async () => (await pages()).find((entry) => /tauri\.localhost|^tauri:/.test(entry.url)));
@@ -67,6 +113,7 @@ try {
     if (error || result.exceptionDetails) throw new Error(`in the page: ${JSON.stringify(error ?? result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)}`);
     return result.result.value;
   };
+  inPage = evaluate;
 
   await until('the interface in the page', () => evaluate(`document.getElementById('root')?.childElementCount > 0`));
   check('interface loaded', await evaluate(`({ title: document.title, api: Object.keys(window.electronAPI ?? {}).length, text: document.body.innerText.length })`), true);
@@ -84,6 +131,11 @@ try {
   await until('a monitor snapshot in the page', () => evaluate(`window.__seen.snapshots > 0`), 15000);
   const seen = await evaluate(`window.__seen`);
   check('events reached the page', { states: seen.states, snapshots: seen.snapshots, engine: seen.logs.find((line) => line.startsWith('Server: ')) ?? null, logs: seen.logs.length }, seen.states.includes('starting') && seen.logs.some((line) => line.startsWith('Server: ')));
+  if (zip || installer) {
+    const line = seen.logs.find((entry) => entry.startsWith('Server: ')) ?? '';
+    const shipped = path.join(path.dirname(program), 'server', rust ? 'mcp-terminal-server.exe' : 'node.exe');
+    check('the server is the one from the delivery, no Node on PATH', { line: line.replace(temporary, '<temporary>'), nodeOnPath: false }, line.toLowerCase().includes(shipped.toLowerCase()));
+  }
 
   // R2c in the window: one authorized stateless request from outside, then what the block shows.
   // The key stays in this process and is never printed.
@@ -113,12 +165,32 @@ try {
 } catch (error) {
   report.pass = false;
   report.error = error.message;
+  // What the window's log said last: the reason is usually there.
+  report.lastLog = await Promise.race([inPage?.(`(window.__seen?.logs ?? []).slice(-12).map((line) => String(line).slice(0, 240))`), delay(3000, null)]).catch(() => null) ?? null;
 } finally {
   try { socket?.close(); } catch { /* already closed */ }
   if (app.exitCode === null) { app.kill(); await Promise.race([exited, delay(5000)]); }
   await delay(500);
-  await fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch((error) => { report.leftover = `${folder}: ${error.message}`; });
+  if (installed) {
+    // The uninstaller copies itself aside and returns at once: wait until the program is gone.
+    const uninstaller = path.join(installed, 'uninstall.exe');
+    if (existsSync(uninstaller)) spawnSync(uninstaller, ['/S'], { stdio: 'ignore' });
+    const left = () => ({ program: existsSync(program), listed: registered(listKey), startMenu: existsSync(shortcuts[0]), desktop: existsSync(shortcuts[1]) });
+    const gone = await until('everything removed', async () => Object.values(left()).every((present) => !present), 90000).then(() => true).catch(() => false);
+    report.checks['the uninstaller removes the program, its shortcuts and its entry among the programs'] = { pass: gone, value: left() };
+    if (!gone) { report.pass = false; report.error ??= 'the uninstaller left something'; }
+    // The uninstaller keeps the key with the last folder of the installation. If this run made it, this run removes it.
+    if (!hadOwnKey && registered(ownKey)) { reg(['delete', ownKey, '/f']); report.keptByUninstaller = ownKey; }
+    if (!hadVendorKey && registered(vendorKey) && reg(['query', vendorKey]).stdout.trim().split(/\r?\n/).length <= 1) reg(['delete', vendorKey, '/f']);
+  }
+  await fs.rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch((error) => { report.leftover = `${temporary}: ${error.message}`; });
   if (!hadWebviewData) await fs.rm(webviewData, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});
 }
 console.log(JSON.stringify(report, null, 1));
+// On GitHub Actions the outcome is also said on the page of the run, which needs no sign-in.
+if (process.env.GITHUB_ACTIONS) {
+  const passed = Object.values(report.checks).filter((entry) => entry.pass).length;
+  const about = `${report.delivery}, ${report.engine}: ${passed} of ${Object.keys(report.checks).length} checks`;
+  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
+}
 process.exit(report.pass ? 0 : 1);
