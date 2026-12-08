@@ -68,7 +68,8 @@ test('every method goes to its own shell command with its arguments', async () =
   assert.equal(api.exitApp(), undefined);
   assert.equal(api.openExternal('https://example.invalid/'), undefined);
   await settle();
-  assert.deepEqual(calls, [
+  // The arguments are objects of the script's own context; only their content is compared.
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
     ['server_start', null], ['server_stop', null], ['server_restart', null], ['server_status', null],
     ['config_get', null], ['config_save', { config: { PORT: '31101' } }], ['dialog_select_folder', null],
     ['token_generate', null], ['logs_clear', null], ['monitor_set', { enabled: false }],
