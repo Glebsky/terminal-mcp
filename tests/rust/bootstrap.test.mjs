@@ -131,8 +131,9 @@ test('busy port: EADDRINUSE, no ready event and exit code 1', async t => {
   } finally { await release(blocker); }
 });
 
-test('unsupported access mode: exit before binding', async t => {
-  const s = await start(t,{ready:false,env:{FULL_ACCESS:'true'}});
+// FULL_ACCESS is taken since R4c (FR-8); a provider the reference does not know is still refused.
+test('invalid config: exit before binding', async t => {
+  const s = await start(t,{ready:false,env:{TUNNEL_PROVIDER:'frp'}});
   assert.equal(await within(s.exit,5000,'Invalid-config child timeout'),1);
   assert.ok(s.events().some(e=>e.type==='server:error' && e.code==='INVALID_CONFIG'));
   assert.ok(!s.events().some(e=>e.type==='server:ready'));
