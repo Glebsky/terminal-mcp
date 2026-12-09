@@ -15,6 +15,8 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+pub mod job;
+
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
