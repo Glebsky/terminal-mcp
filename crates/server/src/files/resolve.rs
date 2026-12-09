@@ -156,6 +156,13 @@ impl Files {
             )),
         }
     }
+    /// A `file:` page for a browser tool: `resolveTarget(path, { tool })` of the reference.
+    #[cfg(feature = "browser-trial")]
+    pub fn browser_file(&self, path: &str, tool: &str) -> Result<String, String> {
+        self.locate(path, self.workspace.root(), Some(tool))
+            .map(|(target, _)| target)
+            .map_err(|refusal| refusal.to_string())
+    }
     /// `workspace_set_cwd`: the directory `input` names, spelled as it resolves. It is a place to work
     /// in, so server configuration is refused, and recorded, as for a read.
     pub fn set_cwd(&self, input: &str, cwd: &str) -> Result<String, Refusal> {

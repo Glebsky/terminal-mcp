@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[cfg(feature = "browser-trial")]
+mod browser;
 mod control;
 mod files;
 mod gate;

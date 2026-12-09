@@ -16,6 +16,12 @@ subtle = "2.6"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower-http = { version = "0.6", features = ["limit"] }
+# The browser trial (SPEC-011 R4b): only with `--features browser-trial`.
+chromiumoxide = { version = "=0.9.1", optional = true, default-features = false }
+url = { version = "2", optional = true }
+
+[features]
+browser-trial = ["dep:chromiumoxide", "dep:url"]
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.101.0"
