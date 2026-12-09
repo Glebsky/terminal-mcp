@@ -21,9 +21,10 @@ chromiumoxide = { version = "=0.9.1", optional = true, default-features = false 
 url = { version = "2", optional = true }
 futures = { version = "0.3", optional = true }
 reqwest = { version = "0.13", optional = true, default-features = false }
+base64 = { version = "0.22", optional = true }
 
 [features]
-browser-trial = ["dep:chromiumoxide", "dep:url", "dep:futures", "dep:reqwest"]
+browser-trial = ["dep:chromiumoxide", "dep:url", "dep:futures", "dep:reqwest", "dep:base64", "serde_json/preserve_order"]
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.101.0"

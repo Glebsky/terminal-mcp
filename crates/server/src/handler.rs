@@ -328,11 +328,13 @@ impl ServerHandler for NativeTools {
             .copied()
             .find(|t| *t == args.name && self.files.workspace().enabled(t))
         {
+            let cwd = held(&self.scope).clone();
             let outcome = crate::browser::call(
                 &self.files,
                 name,
                 args.arguments.as_ref(),
                 self.limits.output,
+                &cwd,
             )
             .await;
             let block = |text: String| vec![ContentBlock::text(text)];

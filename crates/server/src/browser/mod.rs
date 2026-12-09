@@ -3,6 +3,7 @@
 //!
 //! One browser session for the whole process, as the reference's `browserManager`: a browser this
 //! server started (`launched`) or one it attached to (`connected`), and the tab the tools work on.
+pub mod act;
 pub mod launch;
 pub mod policy;
 pub mod text;
@@ -34,8 +35,27 @@ pub const CONNECT: &str = "browser_connect";
 pub const LIST_TABS: &str = "browser_list_tabs";
 pub const SELECT_TAB: &str = "browser_select_tab";
 pub const GET_CONTENT: &str = "browser_get_content";
-/// The tools of the trial, in the order of the contract.
-pub const TOOLS: [&str; 6] = [OPEN, CLOSE, GET_CONTENT, CONNECT, LIST_TABS, SELECT_TAB];
+pub const NAVIGATE: &str = "browser_navigate";
+pub const EVALUATE: &str = "browser_evaluate";
+pub const CLICK: &str = "browser_click";
+pub const TYPE: &str = "browser_type";
+pub const SCREENSHOT: &str = "browser_screenshot";
+pub const NEW_TAB: &str = "browser_new_tab";
+/// The browser tools, in the order TS registers them.
+pub const TOOLS: [&str; 12] = [
+    OPEN,
+    NAVIGATE,
+    EVALUATE,
+    CLICK,
+    TYPE,
+    GET_CONTENT,
+    SCREENSHOT,
+    CONNECT,
+    LIST_TABS,
+    SELECT_TAB,
+    NEW_TAB,
+    CLOSE,
+];
 
 const DEFAULT_CDP: &str = "http://127.0.0.1:9222";
 const NO_SESSION: &str = "No browser session. Call browser_connect to attach to your running browser, or browser_open to launch one.";
@@ -437,48 +457,6 @@ async fn require_browser<'a>(
     slot.as_mut().ok_or_else(|| NO_SESSION.to_owned())
 }
 
-/// `page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })`: the navigation is sent, then the new
-/// document is waited for until it is no longer loading. The status is the one its navigation entry records.
-async fn navigate(page: &Page, url: &str) -> Result<u64, String> {
-    let origin = |v: Value| v.as_f64().unwrap_or(f64::NAN);
-    let before = origin(
-        evaluate(page, "performance.timeOrigin")
-            .await
-            .unwrap_or(Value::Null),
-    );
-    let sent = page.clone();
-    let target = url.to_owned();
-    let mut task =
-        tokio::spawn(async move { sent.goto(target.as_str()).await.map(|_| ()).map_err(err) });
-    let until = Instant::now() + Duration::from_secs(30);
-    let probe = "[performance.timeOrigin, document.readyState, (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0]";
-    let mut finished = false;
-    let outcome = loop {
-        tokio::select! {
-            done = &mut task, if !finished => {
-                finished = true;
-                if let Ok(Err(e)) = done
-                    && e.contains("net::")
-                {
-                    break Err(format!("{} at {url}", e.trim_start_matches("Chrome error: ")));
-                }
-            }
-            () = tokio::time::sleep(Duration::from_millis(50)) => {}
-        }
-        if let Ok(Value::Array(v)) = evaluate(page, probe).await
-            && origin(v[0].clone()) != before
-            && v[1].as_str().is_some_and(|s| s != "loading")
-        {
-            break Ok(v[2].as_u64().filter(|s| *s > 0).unwrap_or(200));
-        }
-        if Instant::now() >= until {
-            break Err("Navigation timeout of 30000 ms exceeded".to_owned());
-        }
-    };
-    task.abort();
-    outcome
-}
-
 async fn open(
     slot: &mut Option<Session>,
     files: &Files,
@@ -497,9 +475,11 @@ async fn open(
         }
         _ => ensure_page(slot, files, Some(headless), edge_first).await?,
     };
-    let status = navigate(&page, &full).await?;
+    let status = act::navigate(&page, &full, act::Wait::DomContentLoaded, 30_000)
+        .await?
+        .unwrap_or(200);
     let title = title(&page).await;
-    let current = page.url().await.ok().flatten().unwrap_or_default();
+    let current = act::location(&page).await;
     Ok(vec![
         ("url", Json::Str(current.clone())),
         ("title", Json::Str(title)),
@@ -705,12 +685,25 @@ async fn get_content(
     Ok(fields)
 }
 
-/// One call of a trial tool: `Ok` is the text of a result, `Err` the text of an error result.
+/// Every text inside a value goes through the workspace mask, as the TS result does.
+fn masked(value: Value, mask: &dyn Fn(&str) -> String) -> Value {
+    match value {
+        Value::String(text) => Value::String(mask(&text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(|v| masked(v, mask)).collect()),
+        Value::Object(map) => {
+            Value::Object(map.into_iter().map(|(k, v)| (k, masked(v, mask))).collect())
+        }
+        other => other,
+    }
+}
+
+/// One call of a browser tool: `Ok` is the text of a result, `Err` the text of an error result.
 pub async fn call(
     files: &Files,
     tool: &str,
     arguments: Option<&Map<String, Value>>,
     max_bytes: u64,
+    cwd: &str,
 ) -> Result<String, String> {
     let mask = |text: &str| files.workspace().mask(text);
     let refuse = |message: String| Json::Map(vec![("error", Json::Str(message))]).pretty(&mask);
@@ -780,6 +773,60 @@ pub async fn call(
                 max_bytes,
             )
             .await
+        }
+        NAVIGATE => {
+            let url = input.text("url").to_owned();
+            let wait =
+                match input.choice("wait_until", &["load", "domcontentloaded", "networkidle0"]) {
+                    1 => act::Wait::DomContentLoaded,
+                    2 => act::Wait::NetworkIdle,
+                    _ => act::Wait::Load,
+                };
+            let timeout = input.whole("timeout_ms", true, Some(120_000));
+            input.accept()?;
+            act::navigate_tool(&mut slot, files, &url, wait, timeout.unwrap_or(30_000)).await
+        }
+        EVALUATE => {
+            let script = input.text("script").to_owned();
+            input.accept()?;
+            return match act::evaluate_tool(&mut slot, files, &script).await {
+                Ok(value) => serde_json::to_string_pretty(&masked(value, &mask))
+                    .map_err(|e| refuse(e.to_string())),
+                Err(message) => Err(refuse(message)),
+            };
+        }
+        CLICK => {
+            let selector = input.text("selector").to_owned();
+            let timeout = input.whole("timeout_ms", true, Some(60_000));
+            input.accept()?;
+            act::click_tool(&mut slot, files, &selector, timeout.unwrap_or(10_000)).await
+        }
+        TYPE => {
+            let selector = input.text("selector").to_owned();
+            let text = input.any("text").to_owned();
+            let clear = input.flag("clear");
+            let timeout = input.whole("timeout_ms", true, Some(60_000));
+            input.accept()?;
+            act::type_tool(
+                &mut slot,
+                files,
+                &selector,
+                &text,
+                clear,
+                timeout.unwrap_or(10_000),
+            )
+            .await
+        }
+        SCREENSHOT => {
+            let path = input.maybe("path").map(str::to_owned);
+            let full_page = input.flag("full_page");
+            input.accept()?;
+            act::screenshot_tool(&mut slot, files, path.as_deref(), full_page, cwd).await
+        }
+        NEW_TAB => {
+            let url = input.maybe("url").map(str::to_owned);
+            input.accept()?;
+            act::new_tab_tool(&mut slot, files, url.as_deref()).await
         }
         _ => Err("Unknown browser tool".to_owned()),
     };
