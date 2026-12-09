@@ -117,3 +117,11 @@ jobs:
           $failed = $LASTEXITCODE
           $report | Where-Object { $_ -match 'AssertionError|Error:' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
           exit $failed
+      - name: Compare access and settings with the TS reference, the same settings for both (R4c)
+        shell: pwsh
+        run: |
+          $env:RUST_MCP_BIN = (Resolve-Path 'target/debug/mcp-terminal-server.exe').Path
+          node --test tests/rust/access.test.mjs | Tee-Object -Variable report
+          $failed = $LASTEXITCODE
+          $report | Where-Object { $_ -match 'AssertionError|Error:|differently|does not start' } | Select-Object -First 10 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
+          exit $failed
