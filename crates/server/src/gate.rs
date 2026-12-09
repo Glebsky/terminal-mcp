@@ -1,4 +1,5 @@
 use crate::files::Files;
+use crate::settings;
 use axum::{
     Json,
     extract::{Request, State},
@@ -6,10 +7,10 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use mcp_terminal_core::{Workspace, text};
+use mcp_terminal_core::{Workspace, paths, text};
 use serde_json::json;
 use std::{
-    env,
+    fs,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -21,6 +22,8 @@ pub struct Gate {
     pub hosts: Vec<String>,
 }
 pub struct Settings {
+    /// Where to listen: `HOST`, 127.0.0.1 when it is not set or empty.
+    pub host: String,
     pub port: u16,
     pub gate: Gate,
     /// The file tools, with everything they may and may not touch.
@@ -29,7 +32,7 @@ pub struct Settings {
     pub streams: usize,
 }
 fn value(key: &str, default: &str) -> String {
-    env::var(key).unwrap_or_else(|_| default.to_owned())
+    settings::var(key).unwrap_or_else(|| default.to_owned())
 }
 /// A limit as the TS server reads one: `parseInt(value, 10)` when positive, otherwise the default.
 pub(crate) fn positive(raw: Option<&str>, default: u64) -> u64 {
@@ -61,19 +64,25 @@ fn local_directory(p: &Path) -> bool {
     }
     p.is_absolute() && !p.components().any(|c| c == Component::ParentDir) && p.is_dir()
 }
+/// The working folder as text, the base of every relative setting.
+fn env_cwd() -> Result<String, &'static str> {
+    std::env::current_dir()
+        .ok()
+        .and_then(|dir| dir.into_os_string().into_string().ok())
+        .ok_or("The working directory must be representable as text")
+}
 impl Settings {
     pub fn read() -> Result<Self, &'static str> {
         if value("MCP_CONTROL", "") != "stdio" {
             return Err("This development server requires a private desktop control pipe");
         }
-        if value("HOST", "127.0.0.1") != "127.0.0.1" {
-            return Err("This slice supports only the IPv4 loopback host");
-        }
-        let port = value("PORT", "")
-            .parse::<u16>()
-            .ok()
-            .filter(|p| *p != 0)
-            .ok_or("An explicit nonzero local port is required")?;
+        // `process.env.HOST || "127.0.0.1"`: an address that cannot be listened on fails when listening.
+        let host = Some(value("HOST", ""))
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| "127.0.0.1".to_owned());
+        // `integerEnv("PORT", 3000)`; a number past 65535 is refused by listen in TS.
+        let port = u16::try_from(positive(settings::var("PORT").as_deref(), 3000))
+            .map_err(|_| "PORT must be at most 65535")?;
         if !value("FULL_ACCESS", "false").eq_ignore_ascii_case("false")
             || !value("TUNNEL_PROVIDER", "none").eq_ignore_ascii_case("none")
             || !value("NGROK_ENABLED", "false").eq_ignore_ascii_case("false")
@@ -83,11 +92,19 @@ impl Settings {
         {
             return Err("Unsupported access, tunnel or auth mode for the local migration slice");
         }
-        let key = env::var("MCP_API_KEY").map_err(|_| "Missing test credential")?;
+        let key = settings::var("MCP_API_KEY").ok_or("Missing test credential")?;
         if key.len() < 32 || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("A printable test credential of at least 32 characters is required");
         }
-        let root = value("FILES_ROOT", "");
+        // `path.resolve(FILES_ROOT || cwd/workspace)`, made when missing, as the reference does at start.
+        let cwd = env_cwd()?;
+        let named_root = value("FILES_ROOT", "");
+        let root = if named_root.is_empty() {
+            paths::resolve(&["workspace"], &cwd)
+        } else {
+            paths::resolve(&[&named_root], &cwd)
+        };
+        let _ = fs::create_dir_all(&root);
         if !local_directory(Path::new(&root)) {
             return Err("FILES_ROOT must name an existing absolute local directory");
         }
@@ -100,7 +117,7 @@ impl Settings {
             .into_string()
             .map_err(|_| "FILES_ROOT must be representable as text")?;
         let mut hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-        if let Ok(allow) = env::var("ALLOWED_HOSTS")
+        if let Some(allow) = settings::var("ALLOWED_HOSTS")
             && !allow.trim().is_empty()
         {
             hosts.retain(|h| allow.split(';').any(|a| h.eq_ignore_ascii_case(a.trim())));
@@ -118,20 +135,17 @@ impl Settings {
             "TUNNEL_TOKEN",
         ]
         .iter()
-        .filter_map(|k| env::var(k).ok())
+        .filter_map(|k| settings::var(k))
         .map(|s| s.trim().to_owned())
         .collect();
-        if let Ok(v) = env::var("BASIC_AUTH_PASSWORD") {
+        if let Some(v) = settings::var("BASIC_AUTH_PASSWORD") {
             other.push(v)
         }
         let mut private: Vec<&str> = other.iter().map(String::as_str).collect();
         private.push(&key);
         let workspace = Workspace::new(&root, &value("DISABLED_TOOLS", ""), &private);
         // What belongs to the server itself. The environment file is located, never read.
-        let home = env::current_dir()
-            .ok()
-            .and_then(|dir| dir.into_os_string().into_string().ok())
-            .ok_or("The working directory must be representable as text")?;
+        let home = cwd;
         let named = |key: &str| value(key, "").trim_matches(text::js_space).to_owned();
         let files = Files::new(
             workspace,
@@ -139,16 +153,17 @@ impl Settings {
             &named("DOTENV_PATH"),
             &named("AUDIT_LOG_FILE"),
             &value("PROTECTED_PATHS", ""),
-            positive(env::var("MAX_FILE_BYTES").ok().as_deref(), 10_485_760),
+            positive(settings::var("MAX_FILE_BYTES").as_deref(), 10_485_760),
         );
         Ok(Self {
+            host,
             port,
             gate: Gate {
                 key: Arc::from(key),
                 hosts,
             },
             files,
-            streams: stream_limit(env::var("MAX_SSE_SESSIONS").ok().as_deref()),
+            streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
         })
     }
 }

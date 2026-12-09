@@ -214,6 +214,12 @@ pub async fn run(
             child.env(name, value);
         }
     }
+    // The reference puts the values of its environment file into its own environment.
+    for (name, value) in crate::settings::file_only() {
+        if !sensitive(&name) {
+            child.env(name, value);
+        }
+    }
     child
         .env("PYTHONIOENCODING", "utf-8")
         .env("LANG", "en_US.UTF-8")

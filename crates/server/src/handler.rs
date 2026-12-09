@@ -69,7 +69,7 @@ impl NativeTools {
             catalog.push(serde_json::from_value(descriptor)?);
         }
         let scope = Arc::new(Mutex::new(files.workspace().root().to_owned()));
-        let setting = |name: &str| std::env::var(name).ok();
+        let setting = |name: &str| crate::settings::var(name);
         let limits = terminal::Limits {
             timeout_ms: positive(setting("COMMAND_TIMEOUT_MS").as_deref(), 120_000)
                 .min(terminal::MOST_TIMEOUT_MS),

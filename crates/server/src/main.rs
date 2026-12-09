@@ -5,6 +5,7 @@ mod gate;
 mod handler;
 mod input;
 mod legacy;
+mod settings;
 mod terminal;
 
 use axum::{
@@ -21,7 +22,7 @@ use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
 use serde_json::{Value, json};
-use std::{future::IntoFuture, io, net::Ipv4Addr, process::ExitCode, time::Duration};
+use std::{future::IntoFuture, io, process::ExitCode, time::Duration};
 use tokio_util::sync::CancellationToken;
 use tower_http::limit::RequestBodyLimitLayer;
 
@@ -141,6 +142,7 @@ async fn run() -> Result<(), Failure> {
         message,
     })?;
     let port = settings.port;
+    let host = settings.host.clone();
     let fail = |message| Failure {
         code: "START_FAILED",
         port,
@@ -179,7 +181,7 @@ async fn run() -> Result<(), Failure> {
             settings.gate,
             gate::authorize,
         ));
-    let socket = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+    let socket = tokio::net::TcpListener::bind((host.as_str(), port))
         .await
         .map_err(|e| Failure {
             code: if e.kind() == io::ErrorKind::AddrInUse {
