@@ -33,6 +33,17 @@ pub fn show(app: &AppHandle) {
     refresh(app, &shell.manager.status());
 }
 
+/// SPEC-013: a call waits for the owner. The window comes up with the card and asks for attention;
+/// the hint of the tray says why.
+pub fn attention(app: &AppHandle) {
+    show(app);
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    }
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.set_tooltip(Some("MCP Terminal — ждёт одобрения"));
+    }
+}
 pub fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.hide();

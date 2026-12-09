@@ -24,6 +24,8 @@ pub trait Sink: Send + Sync {
     fn status(&self, status: &Value);
     fn log(&self, entry: &LogEntry);
     fn snapshot(&self, snapshot: &Value);
+    /// SPEC-013: `approval:request` or `approval:closed` for the card in the window.
+    fn approval(&self, _frame: &Value) {}
 }
 
 /// Which server is started.
@@ -171,6 +173,8 @@ impl Running {
 struct State {
     status: Status,
     monitoring: bool,
+    /// SPEC-013: the calls of a child that wait for the owner, with that child's generation.
+    approvals: Vec<(String, u64)>,
     child: Option<Running>,
     generation: u64,
 }
@@ -228,6 +232,7 @@ impl Manager {
         let state = State {
             status,
             monitoring: true,
+            approvals: Vec::new(),
             child: None,
             generation: 0,
         };
@@ -296,6 +301,25 @@ impl Manager {
         if let Some(child) = state.child.as_mut() {
             child.send(&json!({ "type": "monitor:set", "enabled": enabled }));
         }
+    }
+
+    /// SPEC-013: the owner's answer to a waiting call of the running child. False when no such
+    /// call waits, or the answer could not be written.
+    pub fn answer(&self, id: &str, allow: bool) -> bool {
+        let mut state = lock(&self.inner.state);
+        let current = state.child.as_ref().map(|child| child.generation);
+        let Some(at) = state
+            .approvals
+            .iter()
+            .position(|(waiting, generation)| waiting == id && Some(*generation) == current)
+        else {
+            return false;
+        };
+        state.approvals.remove(at);
+        let decision = if allow { "allow" } else { "deny" };
+        state.child.as_mut().is_some_and(|child| {
+            child.send(&json!({ "type": "approval:response", "id": id, "decision": decision }))
+        })
     }
 
     /// Starts the server unless it is there already. Only `server:ready` makes it "running".
@@ -544,6 +568,20 @@ impl Inner {
                     self.sink.snapshot(&snapshot);
                 }
             }
+            Event::Approval(frame) => {
+                let id = frame["id"].as_str().unwrap_or_default().to_owned();
+                if let Some(generation) = state.child.as_ref().map(|child| child.generation)
+                    && !state.approvals.iter().any(|(waiting, _)| *waiting == id)
+                {
+                    state.approvals.push((id, generation));
+                    self.sink.approval(&frame);
+                }
+            }
+            Event::ApprovalClosed { id, outcome } => {
+                state.approvals.retain(|(waiting, _)| *waiting != id);
+                self.sink
+                    .approval(&json!({ "type": "approval:closed", "id": id, "outcome": outcome }));
+            }
         }
     }
 
@@ -556,6 +594,16 @@ impl Inner {
             .is_some_and(|child| child.generation == generation);
         if current {
             state.child = None;
+        }
+        // SPEC-013: a child that is gone answers nothing; its cards go with it.
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.approvals)
+            .into_iter()
+            .partition(|(_, of)| *of == generation);
+        state.approvals = kept;
+        for (id, _) in gone {
+            self.sink.approval(
+                &json!({ "type": "approval:closed", "id": id, "outcome": "unavailable" }),
+            );
         }
         // The end of a child that was replaced must not change what is shown about its successor.
         if state.child.is_none() {

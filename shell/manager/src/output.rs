@@ -158,6 +158,20 @@ pub enum Event {
         error: Option<String>,
     },
     Snapshot(Value),
+    /// SPEC-013: a call waits for the owner; the frame as the window gets it.
+    Approval(Value),
+    /// SPEC-013: the call with this `id` no longer waits.
+    ApprovalClosed {
+        id: String,
+        outcome: String,
+    },
+}
+
+/// 32 hex characters, as the server makes them.
+fn approval_id(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Reads a control frame. Text that is not JSON, events of a later version and events of a wrong
@@ -204,6 +218,25 @@ pub fn event(frame: &str) -> Option<Event> {
                 && snapshot.get("operations").is_some_and(Value::is_array);
             (snapshot.is_object() && shaped).then(|| Event::Snapshot(snapshot.clone()))
         }
+        "approval:request" => {
+            let id = approval_id(message.get("id"))?;
+            let tool = text("tool").filter(|t| !t.is_empty() && t.len() <= 64)?;
+            let risk = text("risk").filter(|r| ["low", "high", "critical"].contains(r))?;
+            let expires = message.get("expires_in_ms").and_then(Value::as_u64)?;
+            Some(Event::Approval(serde_json::json!({
+                "type": "approval:request",
+                "id": id,
+                "tool": tool,
+                "risk": risk,
+                "cwd": text("cwd").unwrap_or(""),
+                "summary": text("summary").unwrap_or(""),
+                "expires_in_ms": expires,
+            })))
+        }
+        "approval:closed" => Some(Event::ApprovalClosed {
+            id: approval_id(message.get("id"))?.to_owned(),
+            outcome: text("outcome").unwrap_or("unavailable").to_owned(),
+        }),
         _ => None,
     }
 }

@@ -46,6 +46,15 @@ impl Sink for ToWindow {
     fn snapshot(&self, snapshot: &Value) {
         let _ = self.app.emit("monitor:snapshot", snapshot);
     }
+
+    fn approval(&self, frame: &Value) {
+        let _ = self.app.emit("approval:event", frame);
+        // A call waits: the window comes up so that the owner sees the card.
+        if frame["type"] == "approval:request" {
+            let app = self.app.clone();
+            let _ = self.app.run_on_main_thread(move || tray::attention(&app));
+        }
+    }
 }
 
 /// Opens an address in the browser. Only http and https, and nothing a command line could read as
@@ -133,6 +142,12 @@ fn monitor_set(shell: State<'_, Shell>, enabled: bool) {
     shell.manager.set_monitoring(enabled);
 }
 
+/// SPEC-013: the owner's answer to the card with this `id`.
+#[tauri::command(async)]
+fn approval_answer(shell: State<'_, Shell>, id: String, allow: bool) -> bool {
+    shell.manager.answer(&id, allow)
+}
+
 #[tauri::command]
 fn window_minimize(window: WebviewWindow) {
     let _ = window.minimize();
@@ -209,6 +224,7 @@ fn main() {
             token_generate,
             logs_clear,
             monitor_set,
+            approval_answer,
             window_minimize,
             window_toggle_maximize,
             window_start_drag,

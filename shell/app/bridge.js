@@ -66,6 +66,79 @@
     openExternal: function (url) { send('open_external', { url: url }); },
   };
 
+  // SPEC-013: a call of the server waits for the owner. The card lies over the unchanged interface,
+  // one at a time; the others wait their turn. Text is set as text, never as markup.
+  var waiting = [];
+  var ticking = null;
+  var WORDS = {
+    en: { title: 'Allow this action?', allow: 'Allow once', deny: 'Deny', left: ' s left', more: ' more waiting',
+      folder: 'Folder: ', risk: { low: 'Low risk', high: 'High risk', critical: 'Critical: allowed for this call only' } },
+    ru: { title: 'Разрешить действие?', allow: 'Разрешить один раз', deny: 'Отклонить', left: ' с осталось', more: ' ещё ждут',
+      folder: 'Папка: ', risk: { low: 'Низкий риск', high: 'Высокий риск', critical: 'Критично: только для этого вызова' } },
+    uk: { title: 'Дозволити дію?', allow: 'Дозволити один раз', deny: 'Відхилити', left: ' с залишилося', more: ' ще чекають',
+      folder: 'Папка: ', risk: { low: 'Низький ризик', high: 'Високий ризик', critical: 'Критично: лише для цього виклику' } },
+  };
+  function words() {
+    var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    return WORDS[lang] || WORDS.en;
+  }
+  function element(tag, style, text) {
+    var node = document.createElement(tag);
+    node.setAttribute('style', style);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function answer(id, allow) {
+    waiting = waiting.filter(function (card) { return card.id !== id; });
+    invoke('approval_answer', { id: id, allow: allow }).catch(function (error) { console.error('approval_answer', error); });
+    render();
+  }
+  function render() {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', render, { once: true }); return; }
+    var old = document.getElementById('mcp-approval');
+    if (old) old.remove();
+    if (ticking) { clearInterval(ticking); ticking = null; }
+    var card = waiting[0];
+    if (!card) return;
+    var w = words();
+    var critical = card.risk === 'critical';
+    var veil = element('div', 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:14px system-ui,sans-serif');
+    veil.id = 'mcp-approval';
+    var box = element('div', 'width:min(560px,90vw);max-height:80vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:20px;box-shadow:0 10px 40px rgba(0,0,0,.6);border-top:4px solid ' + (critical ? '#e5484d' : card.risk === 'high' ? '#f5a524' : '#3e9b4f'));
+    box.appendChild(element('div', 'font-size:17px;font-weight:600;margin-bottom:6px', w.title));
+    box.appendChild(element('div', 'opacity:.85;margin-bottom:10px', card.tool + ' · ' + (w.risk[card.risk] || card.risk)));
+    if (card.cwd) box.appendChild(element('div', 'opacity:.7;margin-bottom:8px;word-break:break-all', w.folder + card.cwd));
+    box.appendChild(element('pre', 'white-space:pre-wrap;word-break:break-all;background:#111216;padding:10px;border-radius:6px;max-height:40vh;overflow:auto;margin:0 0 12px', card.summary));
+    var foot = element('div', 'display:flex;align-items:center;gap:10px');
+    var left = element('div', 'flex:1;opacity:.7', '');
+    var deny = element('button', 'padding:8px 14px;border-radius:6px;border:1px solid #555;background:#2a2b31;color:#eee;cursor:pointer', w.deny);
+    var allow = element('button', 'padding:8px 14px;border-radius:6px;border:0;background:' + (critical ? '#e5484d' : '#3e63dd') + ';color:#fff;cursor:pointer', w.allow);
+    deny.onclick = function () { answer(card.id, false); };
+    allow.onclick = function () { answer(card.id, true); };
+    foot.appendChild(left); foot.appendChild(deny); foot.appendChild(allow);
+    box.appendChild(foot);
+    veil.appendChild(box);
+    document.body.appendChild(veil);
+    // Deny has the focus: Enter by habit does not allow anything.
+    deny.focus();
+    function tick() {
+      var seconds = Math.max(0, Math.ceil((card.until - Date.now()) / 1000));
+      left.textContent = seconds + w.left + (waiting.length > 1 ? ' · ' + (waiting.length - 1) + w.more : '');
+    }
+    tick();
+    ticking = setInterval(tick, 500);
+  }
+  tauri.event.listen('approval:event', function (message) {
+    var frame = message.payload || {};
+    if (frame.type === 'approval:request') {
+      waiting.push({ id: frame.id, tool: String(frame.tool), risk: String(frame.risk), cwd: String(frame.cwd || ''),
+        summary: String(frame.summary || ''), until: Date.now() + Number(frame.expires_in_ms || 0) });
+    } else if (frame.type === 'approval:closed') {
+      waiting = waiting.filter(function (card) { return card.id !== frame.id; });
+    }
+    render();
+  });
+
   // WebView2 does not act on -webkit-app-region, so the title bar is dragged from here: a press of
   // the main button on .drag-region outside .no-drag moves the window, a double click maximises it.
   document.addEventListener('mousedown', function (event) {
