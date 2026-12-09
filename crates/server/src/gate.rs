@@ -4,7 +4,7 @@ use crate::tunnel;
 use axum::{
     Json,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -151,6 +151,14 @@ pub struct Gate {
     basic: Option<Arc<(String, String)>>,
     pub hosts: Hosts,
     failures: Arc<Mutex<Failures>>,
+    /// The open legacy streams, for a message that names its stream instead of carrying the key.
+    streams: Option<crate::legacy::Legacy>,
+}
+impl Gate {
+    pub fn with_streams(mut self, streams: crate::legacy::Legacy) -> Gate {
+        self.streams = Some(streams);
+        self
+    }
 }
 pub struct Settings {
     /// Where to listen: `HOST`, 127.0.0.1 when it is not set or empty.
@@ -356,6 +364,7 @@ impl Settings {
                     since: Instant::now(),
                     count: 0,
                 })),
+                streams: None,
             },
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
@@ -550,6 +559,16 @@ pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Re
     // `/` and `/health` are open to anyone the Host check lets in, as in the reference.
     let path = req.uri().path();
     if path == "/" || path == "/health" {
+        return next.run(req).await;
+    }
+    // `authenticateMessages`: a client that put the key in the /sse URL posts to the URL it was given,
+    // which carries only the session id. That id went out only over the authenticated stream.
+    if gate.methods.query
+        && req.method() == Method::POST
+        && path == "/messages"
+        && let Some(streams) = &gate.streams
+        && crate::legacy::session_of(req.uri().query()).is_some_and(|id| streams.has(id))
+    {
         return next.run(req).await;
     }
     if gate.admits(h, req.uri().query()) {

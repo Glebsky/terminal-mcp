@@ -69,6 +69,10 @@ impl Legacy {
     fn sessions(&self) -> MutexGuard<'_, HashMap<Arc<str>, Session>> {
         self.0.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
+    /// Whether a stream of this id is open now.
+    pub fn has(&self, id: &str) -> bool {
+        self.sessions().contains_key(id)
+    }
     fn inbox(&self, id: &str) -> Option<mpsc::Sender<ClientJsonRpcMessage>> {
         self.sessions().get(id).map(|session| session.inbox.clone())
     }

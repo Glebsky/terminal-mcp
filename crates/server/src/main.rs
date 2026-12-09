@@ -172,6 +172,7 @@ async fn run() -> Result<(), Failure> {
         StreamableHttpService::new(move || Ok(tools.clone()), Default::default(), options);
     let root = settings.root.clone();
     let hosts = settings.gate.hosts.clone();
+    let gate = settings.gate.with_streams(legacy.clone());
     let app = Router::new()
         .route("/", get(move || async move { Json(root) }))
         .route("/health", get(health))
@@ -183,10 +184,7 @@ async fn run() -> Result<(), Failure> {
         // The outer gate and size limit run BEFORE observation, including all refusal paths.
         .layer(middleware::from_fn_with_state(monitor.clone(), observe))
         .layer(RequestBodyLimitLayer::new(body_limit))
-        .layer(middleware::from_fn_with_state(
-            settings.gate,
-            gate::authorize,
-        ));
+        .layer(middleware::from_fn_with_state(gate, gate::authorize));
     let socket = tokio::net::TcpListener::bind((host.as_str(), port))
         .await
         .map_err(|e| Failure {
