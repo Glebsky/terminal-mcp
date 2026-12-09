@@ -32,7 +32,8 @@ impl Files {
     /// Whether what is open is physically inside FILES_ROOT. Nothing else is read, listed or described.
     pub(super) fn inside(&self, held: &Held) -> bool {
         let real = held.real.as_deref();
-        real.is_some_and(|real| paths::is_inside(&self.real_root, real, &self.home))
+        self.full_access
+            || real.is_some_and(|real| paths::is_inside(&self.real_root, real, &self.home))
     }
     /// The last word on `target`, which `locate` let through by its name for `input`: now it is open,
     /// and it is judged by where the open handle is. `reader` is as for `locate`.
@@ -116,13 +117,18 @@ impl Files {
         tree: bool,
     ) -> Result<(String, String), Refusal> {
         let outside = || self.outside(input);
-        // Nothing outside the root is opened or described: the name is judged first.
-        if !paths::is_inside(self.workspace.root(), &target, &self.home) {
-            return Err(outside());
-        }
-        let real = real_target(&target, &self.home)
-            .filter(|real| paths::is_inside(&self.real_root, real, &self.home))
-            .ok_or_else(&outside)?;
+        let real = if self.full_access {
+            // `enforceSandbox` is skipped; where the path physically is still counts for protection.
+            real_target(&target, &self.home).unwrap_or_else(|| target.clone())
+        } else {
+            // Nothing outside the root is opened or described: the name is judged first.
+            if !paths::is_inside(self.workspace.root(), &target, &self.home) {
+                return Err(outside());
+            }
+            real_target(&target, &self.home)
+                .filter(|real| paths::is_inside(&self.real_root, real, &self.home))
+                .ok_or_else(&outside)?
+        };
         if let Some(tool) = tool
             && (self.blocked(&target, Some(&real)) || (tree && self.holds(&target, &real)))
         {

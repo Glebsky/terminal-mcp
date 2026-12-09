@@ -248,9 +248,9 @@ impl Settings {
         // `integerEnv("PORT", 3000)`; a number past 65535 is refused by listen in TS.
         let port = u16::try_from(positive(settings::var("PORT").as_deref(), 3000))
             .map_err(|_| "PORT must be at most 65535")?;
-        if !value("FULL_ACCESS", "false").eq_ignore_ascii_case("false") {
-            return Err("Unsupported access, tunnel or auth mode for the local migration slice");
-        }
+        // `booleanEnv("FULL_ACCESS", false)`: only `true`, in any case and spacing, turns it on.
+        let full_access = settings::var("FULL_ACCESS")
+            .is_some_and(|v| v.trim_matches(text::js_space).eq_ignore_ascii_case("true"));
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -342,7 +342,8 @@ impl Settings {
             &named("AUDIT_LOG_FILE"),
             &value("PROTECTED_PATHS", ""),
             positive(settings::var("MAX_FILE_BYTES").as_deref(), 10_485_760),
-        );
+        )
+        .with_full_access(full_access);
         Ok(Self {
             host,
             port,

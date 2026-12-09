@@ -150,6 +150,7 @@ async fn run() -> Result<(), Failure> {
         message,
     };
     let body_limit = body_limit(settings.files.max_bytes());
+    let mode_line = settings.files.mode_line();
     let tools = handler::NativeTools::new(settings.files)
         .map_err(|_| fail("Cannot build the native tool catalog"))?;
     let stop = CancellationToken::new();
@@ -199,6 +200,8 @@ async fn run() -> Result<(), Failure> {
         })?;
     control::watch_parent(stop.clone(), monitor.clone())
         .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
+    println!("MCP Terminal listening on http://{host}:{port}/mcp");
+    println!("{mode_line}");
     control::emit(json!({"type":"server:ready"}))
         .map_err(|_| fail("Desktop control output closed"))?;
     // The tunnel tells its own state, `disabled` for none, as the reference's `startTunnel` does.

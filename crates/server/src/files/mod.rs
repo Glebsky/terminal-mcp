@@ -40,6 +40,8 @@ pub struct Files {
     real_root: String,
     protected: Protected,
     max_bytes: u64,
+    /// `FULL_ACCESS=true`: paths are not held to FILES_ROOT; server configuration stays closed (FR-8).
+    full_access: bool,
     audit_file: Option<String>,
     /// Who waits for which path: the tools that change files take turns on a path.
     queues: Queues,
@@ -110,8 +112,22 @@ impl Files {
             real_root,
             protected,
             max_bytes,
+            full_access: false,
             audit_file,
             queues: Queues::default(),
+        }
+    }
+    /// The same tools with `FULL_ACCESS` as the owner set it.
+    pub fn with_full_access(mut self, on: bool) -> Self {
+        self.full_access = on;
+        self
+    }
+    /// The start line of the reference that tells the mode of the file tools.
+    pub fn mode_line(&self) -> String {
+        if self.full_access {
+            "Filesystem mode: FULL HOST ACCESS (UNRESTRICTED)".to_owned()
+        } else {
+            format!("Filesystem mode: restricted to {}", self.workspace.root())
         }
     }
     pub fn workspace(&self) -> &Workspace {
