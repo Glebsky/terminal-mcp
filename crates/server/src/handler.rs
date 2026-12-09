@@ -1,4 +1,4 @@
-use crate::{files::Files, gate::positive, input::Input, terminal};
+use crate::{approval, files::Files, gate::positive, input::Input, terminal};
 use mcp_terminal_core::{
     FILE_DELETE, FILE_LIST, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT,
     FILE_WRITE, NATIVE_TOOLS, SERVER_NAME, SET_CWD, TERMINAL_EXECUTE, json::Json, paths,
@@ -30,6 +30,8 @@ pub struct NativeTools {
     shared: Arc<Mutex<String>>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
     limits: terminal::Limits,
+    /// SPEC-013: the calls that wait for the owner; off unless the server turned them on.
+    approvals: approval::Approvals,
 }
 
 impl NativeTools {
@@ -88,6 +90,7 @@ impl NativeTools {
             output: positive(setting("MAX_OUTPUT_BYTES").as_deref(), 1_048_576),
         };
         Ok(Self {
+            approvals: approval::Approvals::off(),
             limits,
             files: Arc::new(files),
             catalog: Arc::new(catalog),
@@ -104,7 +107,35 @@ impl NativeTools {
             scope: Arc::new(Mutex::new(held(&self.scope).clone())),
             shared: self.shared.clone(),
             limits: self.limits,
+            approvals: self.approvals.clone(),
         }
+    }
+    pub fn with_approvals(mut self, approvals: approval::Approvals) -> Self {
+        self.approvals = approvals;
+        self
+    }
+    /// SPEC-013: `Ok` when the call may run, `Err` with the refusal when the owner did not allow it.
+    async fn approve(
+        &self,
+        tool: &str,
+        args: Option<&Map<String, Value>>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), String> {
+        if !self.approvals.enabled() {
+            return Ok(());
+        }
+        let cwd = held(&self.scope).clone();
+        // A new file is a lower risk than one that is overwritten.
+        let exists = (tool == FILE_WRITE)
+            .then(|| args.and_then(|a| a.get("path")).and_then(Value::as_str))
+            .flatten()
+            .and_then(|path| self.files.browser_target(path, &cwd, tool).ok())
+            .map(|target| std::path::Path::new(&target).exists());
+        let risk = approval::risk(tool, args, exists);
+        let summary = approval::summary(args, |text| self.files.workspace().mask(text));
+        self.approvals
+            .ask(&self.files, tool, risk, summary, &cwd, cancel)
+            .await
     }
     /// One `terminal_execute` call: `Ok` is a result, `Err` an error result. `cancel` is the cancel
     /// of this request; the shared stop of the server is not one.
@@ -326,6 +357,12 @@ impl ServerHandler for NativeTools {
             .copied()
             .find(|t| *t == args.name && self.files.workspace().enabled(t))
         {
+            if let Err(text) = self
+                .approve(name, args.arguments.as_ref(), &context.ct)
+                .await
+            {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
+            }
             let cwd = held(&self.scope).clone();
             let outcome = crate::browser::call(
                 &self.files,
@@ -348,6 +385,12 @@ impl ServerHandler for NativeTools {
             .tool(&args.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
         let block = |text: String| vec![ContentBlock::text(text)];
+        if let Err(text) = self
+            .approve(tool, args.arguments.as_ref(), &context.ct)
+            .await
+        {
+            return Ok(CallToolResult::error(block(text)).into());
+        }
         if tool == TERMINAL_EXECUTE {
             let outcome = self.terminal(args.arguments.as_ref(), &context.ct).await;
             return Ok(match outcome {

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod approval;
 mod browser;
 mod control;
 mod files;
@@ -152,9 +153,13 @@ async fn run() -> Result<(), Failure> {
     };
     let body_limit = body_limit(settings.files.max_bytes());
     let mode_line = settings.files.mode_line();
-    let tools = handler::NativeTools::new(settings.files)
-        .map_err(|_| fail("Cannot build the native tool catalog"))?;
     let stop = CancellationToken::new();
+    // SPEC-013: only a shell that holds the control pipe can answer.
+    let shell = std::env::var("MCP_CONTROL").as_deref() == Ok("stdio");
+    let approvals = approval::Approvals::new(settings.approvals, shell, stop.clone());
+    let tools = handler::NativeTools::new(settings.files)
+        .map_err(|_| fail("Cannot build the native tool catalog"))?
+        .with_approvals(approvals.clone());
     let monitor = control::Monitor::new();
     let legacy = legacy::Legacy::new(
         tools.clone(),
@@ -197,7 +202,7 @@ async fn run() -> Result<(), Failure> {
             port,
             message: "Cannot bind local HTTP listener",
         })?;
-    control::watch_parent(stop.clone(), monitor.clone())
+    control::watch_parent(stop.clone(), monitor.clone(), approvals)
         .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     println!("MCP Terminal listening on http://{host}:{port}/mcp");
     println!("{mode_line}");

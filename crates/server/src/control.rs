@@ -377,7 +377,11 @@ impl Drop for Observation {
     }
 }
 
-fn read_until_stop(mut input: impl Read, mut set_monitor: impl FnMut(bool)) {
+fn read_until_stop(
+    mut input: impl Read,
+    mut set_monitor: impl FnMut(bool),
+    mut approve: impl FnMut(&str, bool),
+) {
     let mut buf = [0u8; 1024];
     let mut line = Vec::new();
     let mut discard = false;
@@ -398,6 +402,18 @@ fn read_until_stop(mut input: impl Read, mut set_monitor: impl FnMut(bool)) {
                                 set_monitor(enabled);
                             }
                         }
+                        // SPEC-013: the owner's answer to one waiting call.
+                        Some("approval:response") => {
+                            let id = v.get("id").and_then(Value::as_str);
+                            let allow = match v.get("decision").and_then(Value::as_str) {
+                                Some("allow") => Some(true),
+                                Some("deny") => Some(false),
+                                _ => None,
+                            };
+                            if let (Some(id), Some(allow)) = (id, allow) {
+                                approve(id, allow);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -415,11 +431,21 @@ fn read_until_stop(mut input: impl Read, mut set_monitor: impl FnMut(bool)) {
     }
 }
 
-pub fn watch_parent(stop: CancellationToken, monitor: Monitor) -> io::Result<()> {
+pub fn watch_parent(
+    stop: CancellationToken,
+    monitor: Monitor,
+    approvals: crate::approval::Approvals,
+) -> io::Result<()> {
     std::thread::Builder::new()
         .name("desktop-control".into())
         .spawn(move || {
-            read_until_stop(io::stdin().lock(), |on| monitor.set(on));
+            read_until_stop(
+                io::stdin().lock(),
+                |on| monitor.set(on),
+                |id, allow| approvals.respond(id, allow),
+            );
+            // Nobody is left to answer: every waiting call is refused before the server stops.
+            approvals.shell_gone();
             stop.cancel();
         })?;
     Ok(())
@@ -565,7 +591,11 @@ mod tests {
         }
         bytes.extend_from_slice(b"after");
         let mut input = ByteReader(bytes.as_slice());
-        read_until_stop(&mut input, |_| panic!("unexpected monitor command"));
+        read_until_stop(
+            &mut input,
+            |_| panic!("unexpected monitor command"),
+            |_, _| panic!("unexpected approval"),
+        );
         assert_eq!(input.0, b"after");
     }
     #[test]

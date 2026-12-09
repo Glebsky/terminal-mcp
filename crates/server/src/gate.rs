@@ -173,6 +173,8 @@ pub struct Settings {
     pub root: serde_json::Value,
     /// The public tunnel of this run (FR-9).
     pub tunnel: tunnel::Config,
+    /// SPEC-013: calls that change something wait for the owner (`APPROVALS=on`).
+    pub approvals: bool,
 }
 
 /// The answer of `/`: the reference names the ways in, in the order of `AUTH_METHODS`.
@@ -259,6 +261,14 @@ impl Settings {
         // `booleanEnv("FULL_ACCESS", false)`: only `true`, in any case and spacing, turns it on.
         let full_access = settings::var("FULL_ACCESS")
             .is_some_and(|v| v.trim_matches(text::js_space).eq_ignore_ascii_case("true"));
+        let approvals = match settings::var("APPROVALS")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") => true,
+            Some(_) => return Err("APPROVALS must be on or off"),
+        };
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -370,6 +380,7 @@ impl Settings {
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
             root: root_page(&named_methods, methods),
             tunnel,
+            approvals,
         })
     }
 }
