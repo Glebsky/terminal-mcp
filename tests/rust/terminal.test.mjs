@@ -95,7 +95,8 @@ test('R4a: the folder of a call and of the session, as in TS', { timeout: 180000
       ['runs in the new folder', 'terminal_execute', ps('(Get-Location).Path'), 'ok'],
       ['Set-Location up', 'terminal_execute', ps('Set-Location ..'), 'ok'],
       ['after Set-Location', 'workspace_get_cwd', {}, 'ok'],
-      ['cd that fails', 'terminal_execute', ps('cd nope'), 'err'],
+      // In cmd: PowerShell names the missing folder cut short, with the random name of each tree in it.
+      ['cd that fails', 'terminal_execute', cmd('cd nope'), 'err'],
       ['after a failed cd', 'workspace_get_cwd', {}, 'ok'],
       ['cmd: cd', 'terminal_execute', cmd('cd sub'), 'ok'],
       ['after cmd cd', 'workspace_get_cwd', {}, 'ok'],
@@ -151,7 +152,7 @@ test('R4a: a program named like a shell in the working folder is not run by the 
     for (const name of ['powershell.exe', 'cmd.exe']) {
       await fs.copyFile(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), rust.f.at(name));
     }
-    const call = async args => parsed((await rust.client.callTool({ name: 'terminal_execute', arguments: args })));
+    const call = async args => JSON.parse((await rust.client.callTool({ name: 'terminal_execute', arguments: args })).content[0].text);
     const viaPs = await call(ps("Write-Output 'real powershell'"));
     const viaCmd = await call(cmd('echo real cmd'));
     assert.equal(viaPs.stdout.trim(), 'real powershell', 'the Rust server ran a program from the working folder for PowerShell');

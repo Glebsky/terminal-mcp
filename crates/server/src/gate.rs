@@ -32,7 +32,7 @@ fn value(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_owned())
 }
 /// A limit as the TS server reads one: `parseInt(value, 10)` when positive, otherwise the default.
-fn positive(raw: Option<&str>, default: u64) -> u64 {
+pub(crate) fn positive(raw: Option<&str>, default: u64) -> u64 {
     let digits = raw.unwrap_or("").trim_start();
     let digits = digits.strip_prefix('+').unwrap_or(digits);
     let end = digits

@@ -12,6 +12,8 @@ pub(super) enum Noted<'a> {
     Text(&'a str),
     Count(u64),
     Flag(bool),
+    /// No value, as `null` of the reference.
+    Null,
 }
 
 /// The line that tells the owner what a failed call could not clean up after itself.
@@ -21,6 +23,33 @@ fn leftover(what: &str, path: &str, error: &io::Error, secrets: &[String]) -> St
 }
 
 impl Files {
+    /// The trace of a `terminal_execute` call, with the fields of the reference: a flag that is not
+    /// set is left out, as `undefined` there.
+    pub fn audit_terminal(
+        &self,
+        command: &str,
+        shell: &str,
+        cwd: &str,
+        run: &crate::terminal::Run,
+    ) {
+        let code = run
+            .exit_code
+            .map_or(Noted::Null, |code| Noted::Count(u64::from(code)));
+        let mut details = vec![
+            ("command", Noted::Text(command)),
+            ("shell", Noted::Text(shell)),
+            ("cwd", Noted::Text(cwd)),
+            ("exitCode", code),
+            ("timedOut", Noted::Flag(run.timed_out)),
+        ];
+        if run.background_left {
+            details.push(("backgroundLeft", Noted::Flag(true)));
+        }
+        if run.aborted {
+            details.push(("aborted", Noted::Flag(true)));
+        }
+        self.audit(mcp_terminal_core::TERMINAL_EXECUTE, &details);
+    }
     /// Something a failed call could not clean up stays on disk: a temporary file, or what a move
     /// had put aside. The reference says nothing about it. The call answers what it answered before;
     /// the owner gets one line among the errors of this process, with nothing secret in it.
@@ -44,6 +73,7 @@ impl Files {
                 }
                 Noted::Count(count) => (count.to_string(), false),
                 Noted::Flag(flag) => (flag.to_string(), false),
+                Noted::Null => ("null".to_owned(), false),
             };
             if !empty {
                 shown.push(format!("{key}={value}"));

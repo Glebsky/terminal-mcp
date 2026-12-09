@@ -5,6 +5,7 @@ mod gate;
 mod handler;
 mod input;
 mod legacy;
+mod terminal;
 
 use axum::{
     Json, Router,

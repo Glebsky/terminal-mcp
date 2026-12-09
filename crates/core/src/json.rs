@@ -2,6 +2,7 @@
 //! in the order they were written and every string passed through the caller's masking first.
 
 pub enum Json {
+    Null,
     Bool(bool),
     Num(u64),
     Str(String),
@@ -19,6 +20,7 @@ impl Json {
     }
     fn write(&self, out: &mut String, depth: usize, mask: &dyn Fn(&str) -> String) {
         match self {
+            Json::Null => out.push_str("null"),
             Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
             Json::Num(number) => out.push_str(&number.to_string()),
             Json::Str(text) => quote(out, &mask(text.as_str())),

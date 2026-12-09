@@ -1,7 +1,7 @@
-use crate::{files::Files, input::Input};
+use crate::{files::Files, gate::positive, input::Input, terminal};
 use mcp_terminal_core::{
     FILE_DELETE, FILE_LIST, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT,
-    FILE_WRITE, NATIVE_TOOLS, SERVER_NAME, SET_CWD, json::Json,
+    FILE_WRITE, NATIVE_TOOLS, SERVER_NAME, SET_CWD, TERMINAL_EXECUTE, json::Json, paths,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -28,6 +28,8 @@ pub struct NativeTools {
     /// The working directory of the `/mcp` requests, which for them is `scope` itself. A removal of
     /// the tree it is in moves it back to the root, whoever asked for the removal.
     shared: Arc<Mutex<String>>,
+    /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
+    limits: terminal::Limits,
 }
 
 impl NativeTools {
@@ -67,7 +69,14 @@ impl NativeTools {
             catalog.push(serde_json::from_value(descriptor)?);
         }
         let scope = Arc::new(Mutex::new(files.workspace().root().to_owned()));
+        let setting = |name: &str| std::env::var(name).ok();
+        let limits = terminal::Limits {
+            timeout_ms: positive(setting("COMMAND_TIMEOUT_MS").as_deref(), 120_000)
+                .min(terminal::MOST_TIMEOUT_MS),
+            output: positive(setting("MAX_OUTPUT_BYTES").as_deref(), 1_048_576),
+        };
         Ok(Self {
+            limits,
             files: Arc::new(files),
             catalog: Arc::new(catalog),
             shared: scope.clone(),
@@ -82,7 +91,56 @@ impl NativeTools {
             catalog: self.catalog.clone(),
             scope: Arc::new(Mutex::new(held(&self.scope).clone())),
             shared: self.shared.clone(),
+            limits: self.limits,
         }
+    }
+    /// One `terminal_execute` call: `Ok` is a result, `Err` an error result. `cancel` is the cancel
+    /// of this request; the shared stop of the server is not one.
+    async fn terminal(
+        &self,
+        arguments: Option<&Map<String, Value>>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<String, String> {
+        let mask = |text: &str| self.files.workspace().mask(text);
+        let refuse = |message: String| Json::Map(vec![("error", Json::Str(message))]).pretty(&mask);
+        let mut input = Input::new(TERMINAL_EXECUTE, arguments);
+        let command = input.text("command").to_owned();
+        let cmd = input.choice("shell", &["powershell", "cmd"]) == 1;
+        let wanted = input.maybe("cwd").map(str::to_owned);
+        let timeout = input.whole("timeout_ms", true, Some(terminal::MOST_TIMEOUT_MS));
+        input.accept()?;
+        let here = held(&self.scope).clone();
+        let (files, from) = (self.files.clone(), here.clone());
+        let wanted = wanted.unwrap_or(here);
+        let place = tokio::task::spawn_blocking(move || files.terminal_cwd(&wanted, &from))
+            .await
+            .map_err(|_| refuse("The tool stopped unexpectedly".to_owned()))?;
+        let actual = place.map_err(refuse)?;
+        let limit = timeout.unwrap_or(self.limits.timeout_ms);
+        let run = terminal::run(&command, cmd, &actual, limit, self.limits, cancel)
+            .await
+            .map_err(|error| {
+                refuse(format!(
+                    "spawn {} {error}",
+                    if cmd { "cmd.exe" } else { "powershell.exe" }
+                ))
+            })?;
+        // A bare `cd <dir>` moves the working directory of the caller, once it succeeded.
+        if run.exit_code == Some(0)
+            && !run.timed_out
+            && !run.aborted
+            && let Some(dir) = terminal::cd_target(&command)
+        {
+            let target = paths::resolve(&[actual.as_str(), dir], &actual);
+            let mut place = held(&self.scope);
+            if let Ok(dir) = self.files.set_cwd(&target, &place) {
+                *place = dir;
+            }
+        }
+        let shell = if cmd { "cmd" } else { "powershell" };
+        self.files.audit_terminal(&command, shell, &actual, &run);
+        let text = run.json().pretty(&mask);
+        if run.failed() { Err(text) } else { Ok(text) }
     }
 }
 
@@ -249,13 +307,22 @@ impl ServerHandler for NativeTools {
     async fn call_tool(
         &self,
         args: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool = self
             .files
             .workspace()
             .tool(&args.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
+        let block = |text: String| vec![ContentBlock::text(text)];
+        if tool == TERMINAL_EXECUTE {
+            let outcome = self.terminal(args.arguments.as_ref(), &context.ct).await;
+            return Ok(match outcome {
+                Ok(text) => CallToolResult::success(block(text)),
+                Err(text) => CallToolResult::error(block(text)),
+            }
+            .into());
+        }
         let (files, arguments) = (self.files.clone(), args.arguments);
         let (scope, shared) = (self.scope.clone(), self.shared.clone());
         // Disk work blocks: keep it off the thread that serves every other request.
@@ -264,7 +331,6 @@ impl ServerHandler for NativeTools {
         })
         .await
         .map_err(|_| ErrorData::internal_error("The tool stopped unexpectedly", None))?;
-        let block = |text: String| vec![ContentBlock::text(text)];
         Ok(match outcome {
             Ok(text) => CallToolResult::success(block(text)),
             Err(text) => CallToolResult::error(block(text)),

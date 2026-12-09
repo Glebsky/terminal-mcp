@@ -125,7 +125,7 @@ test('R3b: a move and a write that cross at once both end, in one of the two ord
       const sent = Promise.all(calls.map(([name, args]) => ask(client, name, args)));
       const replies = await within(sent, 60000, `${side}: the crossing calls did not end`);
       const failed = replies.map((reply, i) => kind(reply) === 'ok' ? null : `${calls[i][0]} ${JSON.stringify(calls[i][1])}: ${said(reply)}`);
-      assert.deepEqual(failed.filter(Boolean), [], `${side}: a crossing call failed`);
+      assert.deepEqual(failed.filter(Boolean), [], `${side}: a crossing call failed: `);
       const read = name => fs.readFile(f.at(name), 'utf8').catch(() => null);
       for (let i = 0; i < N; i++) {
         const q = await read(`cross-q${i}.txt`), p = await read(`cross-p${i}.txt`);

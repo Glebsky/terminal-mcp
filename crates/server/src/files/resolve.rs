@@ -6,7 +6,7 @@ use super::{
     error::{Refusal, absent},
     held::{Held, Want, hold, plain, verbatim},
 };
-use mcp_terminal_core::{SET_CWD, paths, text};
+use mcp_terminal_core::{SET_CWD, TERMINAL_EXECUTE, paths, text};
 use std::fs;
 
 impl Files {
@@ -137,6 +137,19 @@ impl Files {
         self.protected.holds(&named, &real)
     }
 
+    /// The folder a `terminal_execute` call runs in: `input` as `resolveTarget` of the reference
+    /// judges it for this tool, and then a directory that exists, in the words of the reference.
+    pub fn terminal_cwd(&self, input: &str, cwd: &str) -> Result<String, String> {
+        let (target, _) = self
+            .locate(input, cwd, Some(TERMINAL_EXECUTE))
+            .map_err(|refusal| refusal.to_string())?;
+        match fs::metadata(verbatim(&target)) {
+            Ok(found) if found.is_dir() => Ok(target),
+            _ => Err(format!(
+                "Working directory does not exist or is not a directory: {target}"
+            )),
+        }
+    }
     /// `workspace_set_cwd`: the directory `input` names, spelled as it resolves. It is a place to work
     /// in, so server configuration is refused, and recorded, as for a read.
     pub fn set_cwd(&self, input: &str, cwd: &str) -> Result<String, Refusal> {
