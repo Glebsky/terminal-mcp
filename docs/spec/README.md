@@ -65,6 +65,22 @@ MCP Terminal даёт ИИ-агенту (ChatGPT, Claude, Cursor, ClickUp и д�
 
 Список с предложениями и сроками: [DECISIONS](DECISIONS.md#open). Коротко: O1 написание имени и переименования; O2 что раньше, 013–015 или браузер; O3 срок пробы браузера; O4 слияние в `master` и старые ветки; O5 спеки Agent Orchestra; O6 параметры роя; O7 допуски пилота.
 
+<a id="new-pc"></a>
+## Новый ПК
+
+По порядку, перед работой на другом ПК:
+
+1. Папка `C:\OSPanel\home\terminal-mcp`, ветка `spec-021-agent-swarm`; копий рядом нет.
+2. `git status` чистый, затем `git pull --ff-only origin spec-021-agent-swarm`; `git rev-parse --short HEAD` равен последнему отправленному коммиту.
+3. Node 24: `node -v`.
+4. Build Tools 2022 с набором C++ и Windows SDK: `winget install Microsoft.VisualStudio.2022.BuildTools` (права администратора подтверждает владелец).
+5. Rust: `winget install Rustlang.Rustup`, затем `rustup toolchain install 1.100.1 --profile minimal -c rustfmt -c clippy`.
+6. `npm ci` и `npm run build:server`; сборка TS повторяется после каждой правки `src/`.
+7. `cargo +1.100.1 build --workspace --locked` после каждого pull с правками в `crates/`.
+8. `node scripts/spec-check/spec-check.mjs` пишет «СВЕРКА ПРОЙДЕНА».
+9. Для оболочки нужен WebView2 (в Windows 11 есть).
+10. `master`, `release/`, рабочий `.env` и запущенный рабочий сервер не трогаются.
+
 ## Карта файлов
 
 | Файл | Что в нём | Когда читать |
