@@ -437,6 +437,48 @@ async fn require_browser<'a>(
     slot.as_mut().ok_or_else(|| NO_SESSION.to_owned())
 }
 
+/// `page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })`: the navigation is sent, then the new
+/// document is waited for until it is no longer loading. The status is the one its navigation entry records.
+async fn navigate(page: &Page, url: &str) -> Result<u64, String> {
+    let origin = |v: Value| v.as_f64().unwrap_or(f64::NAN);
+    let before = origin(
+        evaluate(page, "performance.timeOrigin")
+            .await
+            .unwrap_or(Value::Null),
+    );
+    let sent = page.clone();
+    let target = url.to_owned();
+    let mut task =
+        tokio::spawn(async move { sent.goto(target.as_str()).await.map(|_| ()).map_err(err) });
+    let until = Instant::now() + Duration::from_secs(30);
+    let probe = "[performance.timeOrigin, document.readyState, (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0]";
+    let mut finished = false;
+    let outcome = loop {
+        tokio::select! {
+            done = &mut task, if !finished => {
+                finished = true;
+                if let Ok(Err(e)) = done
+                    && e.contains("net::")
+                {
+                    break Err(format!("{} at {url}", e.trim_start_matches("Chrome error: ")));
+                }
+            }
+            () = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+        if let Ok(Value::Array(v)) = evaluate(page, probe).await
+            && origin(v[0].clone()) != before
+            && v[1].as_str().is_some_and(|s| s != "loading")
+        {
+            break Ok(v[2].as_u64().filter(|s| *s > 0).unwrap_or(200));
+        }
+        if Instant::now() >= until {
+            break Err("Navigation timeout of 30000 ms exceeded".to_owned());
+        }
+    };
+    task.abort();
+    outcome
+}
+
 async fn open(
     slot: &mut Option<Session>,
     files: &Files,
@@ -455,19 +497,7 @@ async fn open(
         }
         _ => ensure_page(slot, files, Some(headless), edge_first).await?,
     };
-    match timeout(Duration::from_secs(30), page.goto(full.as_str())).await {
-        Err(_) => return Err("Navigation timeout of 30000 ms exceeded".to_owned()),
-        Ok(Err(e)) => return Err(err(e)),
-        Ok(Ok(_)) => {}
-    }
-    let status = match timeout(SHORT, page.wait_for_navigation_response()).await {
-        Ok(Ok(Some(request))) => request
-            .response
-            .as_ref()
-            .map(|r| r.status as u64)
-            .unwrap_or(200),
-        _ => 200,
-    };
+    let status = navigate(&page, &full).await?;
     let title = title(&page).await;
     let current = page.url().await.ok().flatten().unwrap_or_default();
     Ok(vec![
