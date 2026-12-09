@@ -103,7 +103,9 @@ mod tests {
         let w = Workspace::new("fixture", "workspace_get_cwd_extra", &[]);
         assert_eq!(w.tool(GET_CWD), Some(GET_CWD));
         assert_eq!(w.tool("absent"), None);
-        assert_eq!(w.tool("terminal_execute"), None);
+        // A tool the Rust server has no handler for yet is not offered.
+        assert_eq!(w.tool("browser_open"), None);
+        assert_eq!(w.tool(TERMINAL_EXECUTE), Some(TERMINAL_EXECUTE));
     }
     #[test]
     fn output_preserves_ordinary_text_but_not_whole_credential_values() {
