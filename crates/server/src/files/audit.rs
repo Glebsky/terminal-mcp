@@ -8,7 +8,7 @@ use std::{
 };
 
 /// One value of an audit record: text is shown without credentials, a count and a flag as they are.
-pub(super) enum Noted<'a> {
+pub enum Noted<'a> {
     Text(&'a str),
     Count(u64),
     Flag(bool),
@@ -59,7 +59,7 @@ impl Files {
     }
     /// A trace for the owner, as `auditLog` of the reference leaves it, with nothing secret
     /// in it: one line for the desktop, which reads the output of this process, and one in the audit file.
-    pub(super) fn audit(&self, action: &str, details: &[(&str, Noted<'_>)]) {
+    pub fn audit(&self, action: &str, details: &[(&str, Noted<'_>)]) {
         let secrets = self.workspace.secrets();
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let time = text::iso_from_ms(now.map_or(0, |now| now.as_millis() as i64));

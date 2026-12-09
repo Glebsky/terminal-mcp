@@ -7,7 +7,10 @@ pub mod launch;
 pub mod policy;
 pub mod text;
 
-use crate::{files::Files, input::Input};
+use crate::{
+    files::{Files, Noted},
+    input::Input,
+};
 use chromiumoxide::{
     Browser, Page,
     cdp::{
@@ -248,12 +251,21 @@ impl Session {
 }
 
 /// `close`: a launched browser is closed, an attached one only let go.
-async fn close(slot: &mut Option<Session>) -> Fields {
+/// `close` of the reference. `files` is where it leaves its audit record; a browser that is already gone
+/// leaves none, as there.
+async fn close(slot: &mut Option<Session>, files: Option<&Files>) -> Fields {
     if let Some(mut session) = slot.take() {
         let live = session.live();
         match session.mode {
             Mode::Connected if live => {
                 session.events.abort();
+                if let Some(files) = files {
+                    let endpoint = session.endpoint.clone().unwrap_or_default();
+                    files.audit(
+                        "BROWSER_DISCONNECT",
+                        &[("endpoint", Noted::Text(&endpoint))],
+                    );
+                }
                 return vec![
                     ("closed", Json::Bool(false)),
                     ("disconnected", Json::Bool(true)),
@@ -271,6 +283,9 @@ async fn close(slot: &mut Option<Session>) -> Fields {
                 let _ = timeout(Duration::from_secs(5), session.browser.close()).await;
                 session.events.abort();
                 (*launched).end().await;
+                if let (Some(files), true) = (files, live) {
+                    files.audit("BROWSER_CLOSE", &[]);
+                }
             }
         }
     }
@@ -295,13 +310,14 @@ async fn cdp_available(endpoint: &str) -> bool {
 /// `attachToCdp`: let go of any session, start a debugging browser when asked, then attach.
 async fn attach(
     slot: &mut Option<Session>,
+    files: &Files,
     endpoint: &str,
     launch_if_missing: bool,
     edge_first: bool,
     timeout_ms: u64,
 ) -> Result<bool, String> {
     if slot.is_some() {
-        close(slot).await;
+        close(slot, Some(files)).await;
     }
     let mut launched = false;
     if !cdp_available(endpoint).await {
@@ -322,7 +338,16 @@ async fn attach(
             .port()
             .map(|p| p.to_string())
             .unwrap_or_else(|| "9222".to_owned());
-        launch::launch_debug(&launch::executable(edge_first)?, &port)?;
+        let executable = launch::executable(edge_first)?;
+        let profile = launch::launch_debug(&executable, &port)?;
+        files.audit(
+            "BROWSER_LAUNCH_DEBUG",
+            &[
+                ("executablePath", Noted::Text(&executable)),
+                ("port", Noted::Text(&port)),
+                ("profileDir", Noted::Text(&profile)),
+            ],
+        );
         launched = true;
         let until = Instant::now() + Duration::from_millis(timeout_ms);
         let mut up = false;
@@ -361,7 +386,7 @@ async fn ensure_browser(
     edge_first: bool,
 ) -> Result<(), String> {
     if slot.as_ref().is_some_and(|s| !s.live()) {
-        close(slot).await;
+        close(slot, Some(files)).await;
     }
     if let Some(session) = slot.as_ref()
         && matches!(session.mode, Mode::Connected)
@@ -372,14 +397,14 @@ async fn ensure_browser(
         && let Some(url) = env("BROWSER_CDP_URL")
     {
         let endpoint = policy::cdp_endpoint(&url, files.full_access())?;
-        attach(slot, &endpoint, false, edge_first, 15_000).await?;
+        attach(slot, files, &endpoint, false, edge_first, 15_000).await?;
         return Ok(());
     }
     if let Some(session) = slot.as_ref() {
         if session.headless == headless {
             return Ok(());
         }
-        close(slot).await;
+        close(slot, Some(files)).await;
     }
     let executable = launch::executable(edge_first)?;
     let (launched, address) = launch::launch(&executable, headless).await?;
@@ -445,7 +470,7 @@ async fn require_browser<'a>(
     files: &Files,
 ) -> Result<&'a mut Session, String> {
     if slot.as_ref().is_some_and(|s| !s.live()) {
-        close(slot).await;
+        close(slot, Some(files)).await;
     }
     if slot.is_none() {
         if env("BROWSER_CDP_URL").is_none() {
@@ -479,6 +504,14 @@ async fn open(
         .unwrap_or(200);
     let title = title(&page).await;
     let current = act::location(&page).await;
+    files.audit(
+        "BROWSER_OPEN",
+        &[
+            ("url", Noted::Text(&full)),
+            ("headless", Noted::Flag(headless)),
+            ("title", Noted::Text(&title)),
+        ],
+    );
     Ok(vec![
         ("url", Json::Str(current.clone())),
         ("title", Json::Str(title)),
@@ -505,7 +538,15 @@ async fn connect(
         .or_else(|| env("BROWSER_CDP_URL"))
         .unwrap_or_else(|| DEFAULT_CDP.to_owned());
     let endpoint = policy::cdp_endpoint(&named, files.full_access())?;
-    let launched = attach(slot, &endpoint, launch_if_missing, edge_first, timeout_ms).await?;
+    let launched = attach(
+        slot,
+        files,
+        &endpoint,
+        launch_if_missing,
+        edge_first,
+        timeout_ms,
+    )
+    .await?;
     let session = slot.as_mut().ok_or(NO_SESSION)?;
     let version = session.browser.version().await.map_err(err)?.product;
     let tabs = session.tabs().await?;
@@ -684,6 +725,79 @@ async fn get_content(
     Ok(fields)
 }
 
+fn field<'a>(fields: &'a Fields, key: &str) -> Option<&'a Json> {
+    fields.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+fn text_of<'a>(fields: &'a Fields, key: &str) -> &'a str {
+    match field(fields, key) {
+        Some(Json::Str(s)) => s,
+        _ => "",
+    }
+}
+fn count_of(fields: &Fields, key: &str) -> u64 {
+    match field(fields, key) {
+        Some(Json::Num(n)) => *n,
+        Some(Json::List(items)) => items.len() as u64,
+        _ => 0,
+    }
+}
+
+/// The audit record a tool of the reference leaves after it worked, made from its answer. `selector` is the
+/// one given to `browser_get_content`: its answer names `body` where none was.
+fn record(files: &Files, tool: &str, fields: &Fields, selector: Option<&str>) {
+    let text = |key| Noted::Text(text_of(fields, key));
+    let count = |key| Noted::Count(count_of(fields, key));
+    let flag = |key| Noted::Flag(matches!(field(fields, key), Some(Json::Bool(true))));
+    match tool {
+        CLICK => files.audit("BROWSER_CLICK", &[("selector", text("selector"))]),
+        TYPE => files.audit(
+            "BROWSER_TYPE",
+            &[
+                ("selector", text("selector")),
+                ("textLength", count("textLength")),
+            ],
+        ),
+        GET_CONTENT => {
+            let mut details = vec![("type", text("type"))];
+            if let Some(selector) = selector {
+                details.push(("selector", Noted::Text(selector)));
+            }
+            details.extend([
+                ("offset", count("offset")),
+                ("length", count("length")),
+                ("truncated", flag("truncated")),
+            ]);
+            files.audit("BROWSER_GET_CONTENT", &details);
+        }
+        SCREENSHOT => {
+            let mut details = Vec::new();
+            if field(fields, "saved_to").is_some() {
+                details.push(("savedTo", text("saved_to")));
+            }
+            details.extend([
+                ("fullPage", flag("full_page")),
+                ("sizeBytes", count("size_bytes")),
+            ]);
+            files.audit("BROWSER_SCREENSHOT", &details);
+        }
+        CONNECT => files.audit(
+            "BROWSER_CONNECT",
+            &[
+                ("endpoint", text("endpoint")),
+                ("launched", flag("launched")),
+                ("version", text("version")),
+                ("tabs", count("tabs")),
+            ],
+        ),
+        SELECT_TAB => files.audit(
+            "BROWSER_SELECT_TAB",
+            &[("index", count("index")), ("url", text("url"))],
+        ),
+        NEW_TAB => files.audit("BROWSER_NEW_TAB", &[("url", text("url"))]),
+        _ => {}
+    }
+}
+
 /// Every text inside a value goes through the workspace mask, as the TS result does.
 fn masked(value: Value, mask: &dyn Fn(&str) -> String) -> Value {
     match value {
@@ -708,6 +822,7 @@ pub async fn call(
     let refuse = |message: String| Json::Map(vec![("error", Json::Str(message))]).pretty(&mask);
     let mut input = Input::new(tool, arguments);
     let mut slot = SESSION.lock().await;
+    let mut chosen: Option<String> = None;
     let outcome = match tool {
         OPEN => {
             let url = input.text("url").to_owned();
@@ -718,7 +833,7 @@ pub async fn call(
         }
         CLOSE => {
             input.accept()?;
-            Ok(close(&mut slot).await)
+            Ok(close(&mut slot, Some(files)).await)
         }
         CONNECT => {
             let endpoint = input.maybe("endpoint").map(str::to_owned);
@@ -759,6 +874,7 @@ pub async fn call(
         GET_CONTENT => {
             let kind = input.choice("type", &["text", "html", "title"]);
             let selector = input.maybe("selector").map(str::to_owned);
+            chosen.clone_from(&selector);
             let offset = input.whole("offset", false, Some(9_007_199_254_740_991));
             let length = input.whole("length", true, Some(9_007_199_254_740_991));
             input.accept()?;
@@ -789,8 +905,24 @@ pub async fn call(
             let script = input.text("script").to_owned();
             input.accept()?;
             return match act::evaluate_tool(&mut slot, files, &script).await {
-                Ok(value) => serde_json::to_string_pretty(&masked(value, &mask))
-                    .map_err(|e| refuse(e.to_string())),
+                Ok(value) => {
+                    // `script.slice(0, 100)`: the first 100 UTF-16 units.
+                    let (mut snippet, mut units) = (String::new(), 0);
+                    for ch in script.chars() {
+                        units += ch.len_utf16();
+                        if units > 100 {
+                            break;
+                        }
+                        snippet.push(ch);
+                    }
+                    let details = [
+                        ("scriptSnippet", Noted::Text(&snippet)),
+                        ("hasResult", Noted::Flag(true)),
+                    ];
+                    files.audit("BROWSER_EVALUATE", &details);
+                    serde_json::to_string_pretty(&masked(value, &mask))
+                        .map_err(|e| refuse(e.to_string()))
+                }
                 Err(message) => Err(refuse(message)),
             };
         }
@@ -829,6 +961,9 @@ pub async fn call(
         }
         _ => Err("Unknown browser tool".to_owned()),
     };
+    if let Ok(fields) = &outcome {
+        record(files, tool, fields, chosen.as_deref());
+    }
     outcome
         .map(|fields| Json::Map(fields).pretty(&mask))
         .map_err(refuse)
@@ -837,5 +972,5 @@ pub async fn call(
 /// The server is stopping: the browser it started goes with it, an attached one is let go.
 pub async fn shutdown() {
     let mut slot = SESSION.lock().await;
-    let _ = close(&mut slot).await;
+    let _ = close(&mut slot, None).await;
 }

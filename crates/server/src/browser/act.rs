@@ -2,6 +2,7 @@
 //! navigate, evaluate, click, type, screenshot, new tab, as `src/tools/browser.ts` does them.
 use super::{Fields, NO_SESSION, Session, ensure_browser, ensure_page, err, evaluate, title};
 use crate::files::Files;
+use crate::files::Noted;
 use base64::Engine;
 use chromiumoxide::{
     Page, cdp::browser_protocol::page::CaptureScreenshotFormat, page::ScreenshotParams,
@@ -127,6 +128,8 @@ pub(super) async fn navigate_tool(
         .await?
         .unwrap_or(200);
     let named = page_title(&page).await;
+    let details = [("url", Noted::Text(&full)), ("title", Noted::Text(&named))];
+    files.audit("BROWSER_NAVIGATE", &details);
     Ok(vec![
         ("url", Json::Str(location(&page).await)),
         ("title", Json::Str(named)),

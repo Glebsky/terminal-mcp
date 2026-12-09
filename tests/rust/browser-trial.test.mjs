@@ -11,7 +11,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { connect } from '../conformance/_client.mjs';
-import { ask, comparer, kind, servers } from './_pair.mjs';
+import { ask, comparer, kind, refusals, servers } from './_pair.mjs';
+
+// The audit records of the browser tools, without their time; a tab number only where tab order is fixed.
+async function browserAudit(file, numbered = true) {
+  return (await refusals(file)).filter(r => r.action.startsWith('BROWSER_'))
+    .map(r => r.action === 'BROWSER_SCREENSHOT' ? { ...r, sizeBytes: r.sizeBytes > 100 } : r)
+    .map(r => { if (numbered || r.action !== 'BROWSER_SELECT_TAB') return r; const { index, ...rest } = r; return rest; });
+}
 import { isDeepStrictEqual } from 'node:util';
 
 const EDGE = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
@@ -135,6 +142,7 @@ test('R4b: the trial browser tools answer as TS on Edge', { skip: trial, timeout
     await either('browser_close', {}, 'ok');
     assert.deepEqual(loose, [], 'Rust differs from TS on the attached browser');
     assert.equal(outside.child.exitCode, null, 'an attached browser keeps running after browser_close');
+    assert.deepEqual(await browserAudit(f.at('audit-rust.jsonl'), false), await browserAudit(f.at('audit-ts.jsonl'), false), 'BROWSER_* audit records differ');
     await c.finish();
   } finally {
     for (const client of [a, b]) await client?.close?.().catch(() => {});

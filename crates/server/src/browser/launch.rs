@@ -202,7 +202,8 @@ pub async fn launch(executable: &str, headless: bool) -> Result<(Launched, Strin
 }
 
 /// `launchDebugBrowser`: a browser with a debugging port and a lasting profile that outlives the server.
-pub fn launch_debug(executable: &str, port: &str) -> Result<(), String> {
+/// The answer is the profile folder, for the audit record.
+pub fn launch_debug(executable: &str, port: &str) -> Result<String, String> {
     let profile = env("BROWSER_DEBUG_PROFILE_DIR").unwrap_or_else(|| {
         let base = env("LOCALAPPDATA")
             .or_else(|| env("USERPROFILE"))
@@ -234,5 +235,5 @@ pub fn launch_debug(executable: &str, port: &str) -> Result<(), String> {
     }
     // The reference ignores a failed start here; the wait for the port reports it.
     let _ = command.spawn();
-    Ok(())
+    Ok(profile)
 }

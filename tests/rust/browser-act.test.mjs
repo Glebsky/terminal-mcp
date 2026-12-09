@@ -10,7 +10,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { connect } from '../conformance/_client.mjs';
-import { ask, comparer, kind, servers } from './_pair.mjs';
+import { ask, comparer, kind, refusals, servers } from './_pair.mjs';
+
+// The audit records of the browser tools, without their time; a tab number only where tab order is fixed,`n// the size of a screenshot only as "not empty" (the pixels of two browsers differ).
+async function browserAudit(file, numbered = true) {
+  return (await refusals(file)).filter(r => r.action.startsWith('BROWSER_'))
+    .map(r => r.action === 'BROWSER_SCREENSHOT' ? { ...r, sizeBytes: r.sizeBytes > 100 } : r)
+    .map(r => { if (numbered || r.action !== 'BROWSER_SELECT_TAB') return r; const { index, ...rest } = r; return rest; });
+}
 
 const EDGE = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
   .filter(Boolean).map(base => path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(existsSync);
@@ -108,6 +115,7 @@ test('R4b: navigate, evaluate, click, type, screenshot and new_tab answer as TS 
     await call('browser_close', {}, 'ok');
     assert.deepEqual(shots, [], 'Rust screenshots differ from TS');
     assert.ok(existsSync(f.at('shots', 'one.png')), 'the screenshot file is written');
+    assert.deepEqual(await browserAudit(f.at('audit-rust.jsonl')), await browserAudit(f.at('audit-ts.jsonl')), 'BROWSER_* audit records differ');
     await c.finish();
   } finally {
     for (const client of [a, b]) await client?.close?.().catch(() => {});

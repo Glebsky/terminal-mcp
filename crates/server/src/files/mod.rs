@@ -10,6 +10,7 @@
 //! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool, and
 //! `write` and `tree` answer the tools that change files.
 mod audit;
+pub use audit::Noted;
 mod error;
 mod held;
 mod list;
