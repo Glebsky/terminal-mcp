@@ -830,9 +830,11 @@ version = "2.0.0"
 dependencies = [
  "axum",
  "chromiumoxide",
+ "futures",
  "http-body",
  "mcp-terminal-core",
  "mcp-terminal-handles",
+ "reqwest",
  "rmcp",
  "serde_json",
  "subtle",

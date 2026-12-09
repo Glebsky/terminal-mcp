@@ -68,6 +68,19 @@ impl NativeTools {
             }
             catalog.push(serde_json::from_value(descriptor)?);
         }
+        // The browser trial (SPEC-011 R4b) adds its tools, described by the same contract.
+        #[cfg(feature = "browser-trial")]
+        for name in crate::browser::TOOLS {
+            if !files.workspace().enabled(name) {
+                continue;
+            }
+            let descriptor = contract
+                .iter()
+                .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+                .cloned()
+                .ok_or_else(|| io::Error::other("missing browser tool descriptor"))?;
+            catalog.push(serde_json::from_value(descriptor)?);
+        }
         let scope = Arc::new(Mutex::new(files.workspace().root().to_owned()));
         let setting = |name: &str| crate::settings::var(name);
         let limits = terminal::Limits {
@@ -309,6 +322,26 @@ impl ServerHandler for NativeTools {
         args: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        #[cfg(feature = "browser-trial")]
+        if let Some(name) = crate::browser::TOOLS
+            .iter()
+            .copied()
+            .find(|t| *t == args.name && self.files.workspace().enabled(t))
+        {
+            let outcome = crate::browser::call(
+                &self.files,
+                name,
+                args.arguments.as_ref(),
+                self.limits.output,
+            )
+            .await;
+            let block = |text: String| vec![ContentBlock::text(text)];
+            return Ok(match outcome {
+                Ok(text) => CallToolResult::success(block(text)),
+                Err(text) => CallToolResult::error(block(text)),
+            }
+            .into());
+        }
         let tool = self
             .files
             .workspace()

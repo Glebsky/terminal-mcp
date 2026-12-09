@@ -19,9 +19,11 @@ tower-http = { version = "0.6", features = ["limit"] }
 # The browser trial (SPEC-011 R4b): only with `--features browser-trial`.
 chromiumoxide = { version = "=0.9.1", optional = true, default-features = false }
 url = { version = "2", optional = true }
+futures = { version = "0.3", optional = true }
+reqwest = { version = "0.13", optional = true, default-features = false }
 
 [features]
-browser-trial = ["dep:chromiumoxide", "dep:url"]
+browser-trial = ["dep:chromiumoxide", "dep:url", "dep:futures", "dep:reqwest"]
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.101.0"

@@ -1,6 +1,7 @@
 //! Tool results as the TS reference prints them: `JSON.stringify(value, replacer, 2)`, with the keys
 //! in the order they were written and every string passed through the caller's masking first.
 
+#[derive(Clone)]
 pub enum Json {
     Null,
     Bool(bool),

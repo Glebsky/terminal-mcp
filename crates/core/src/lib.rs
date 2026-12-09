@@ -78,6 +78,10 @@ impl Workspace {
             .copied()
             .find(|tool| *tool == name && !self.disabled.iter().any(|off| off.as_str() == *tool))
     }
+    /// Whether the owner left a tool on (`DISABLED_TOOLS`), for a tool outside the native catalog.
+    pub fn enabled(&self, name: &str) -> bool {
+        !self.disabled.iter().any(|off| off.as_str() == name)
+    }
     /// Configured credential values that may not leave the server, longest first.
     pub fn secrets(&self) -> &[String] {
         &self.secrets

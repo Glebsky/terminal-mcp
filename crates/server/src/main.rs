@@ -223,6 +223,8 @@ async fn run() -> Result<(), Failure> {
     // The public connector is closed too, its program ended and `disabled` told.
     stop.cancel();
     tunnel.finish().await;
+    #[cfg(feature = "browser-trial")]
+    let _ = tokio::time::timeout(Duration::from_secs(5), browser::shutdown()).await;
     ended
 }
 fn main() -> ExitCode {

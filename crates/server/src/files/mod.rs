@@ -122,6 +122,11 @@ impl Files {
         self.full_access = on;
         self
     }
+    /// `FULL_ACCESS`, which the browser tools also follow.
+    #[cfg(feature = "browser-trial")]
+    pub fn full_access(&self) -> bool {
+        self.full_access
+    }
     /// The start line of the reference that tells the mode of the file tools.
     pub fn mode_line(&self) -> String {
         if self.full_access {
