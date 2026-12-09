@@ -163,11 +163,14 @@ async fn run() -> Result<(), Failure> {
     let options = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
-        .with_allowed_hosts(settings.gate.hosts.clone())
+        // Host is judged by the outer gate, with the patterns of ALLOWED_HOSTS.
+        .disable_allowed_hosts()
         .with_cancellation_token(stop.child_token());
     let svc: StreamableHttpService<handler::NativeTools, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(tools.clone()), Default::default(), options);
+    let root = settings.root.clone();
     let app = Router::new()
+        .route("/", get(move || async move { Json(root) }))
         .route("/health", get(health))
         // Clients that predate Streamable HTTP: one event stream per session, messages posted beside it.
         .route("/sse", get(legacy::open))

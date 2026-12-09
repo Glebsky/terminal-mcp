@@ -12,14 +12,109 @@ use serde_json::json;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
+
+/// The ways in that `AUTH_METHODS` turns on. The reference checks them in this order, whatever the order
+/// of the setting.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Methods {
+    pub none: bool,
+    pub bearer: bool,
+    pub query: bool,
+    pub basic: bool,
+}
+
+/// `AUTH_METHODS` as the reference reads it: split on `;`, `,` and space, any case; nothing means bearer.
+pub fn methods(raw: &str) -> Result<Methods, &'static str> {
+    let mut on = Methods::default();
+    let mut any = false;
+    for name in raw
+        .split(|c: char| c == ';' || c == ',' || text::js_space(c))
+        .filter(|n| !n.is_empty())
+    {
+        any = true;
+        match name.to_lowercase().as_str() {
+            "none" => on.none = true,
+            "bearer" => on.bearer = true,
+            "query" => on.query = true,
+            "basic" => on.basic = true,
+            _ => return Err("Unsupported AUTH_METHODS value. Use bearer, query, basic or none."),
+        }
+    }
+    if !any {
+        on.bearer = true;
+    }
+    Ok(on)
+}
+
+/// The Host values let in: exact names with their port, and `*.domain` patterns; none at all lets any in.
+#[derive(Clone, Debug, Default)]
+pub struct Hosts {
+    exact: Vec<String>,
+    suffixes: Vec<String>,
+}
+
+impl Hosts {
+    /// `ALLOWED_HOSTS`, or `localhost:PORT;127.0.0.1:PORT` when it is not set or empty.
+    pub fn read(raw: Option<&str>, port: u16) -> Hosts {
+        let fallback = format!("localhost:{port};127.0.0.1:{port}");
+        let raw = raw.filter(|r| !r.is_empty()).unwrap_or(&fallback);
+        let mut hosts = Hosts::default();
+        for entry in raw
+            .split(';')
+            .map(|e| e.trim_matches(text::js_space).to_lowercase())
+            .filter(|e| !e.is_empty())
+        {
+            match entry.strip_prefix('*') {
+                Some(suffix) if suffix.starts_with('.') => hosts.suffixes.push(suffix.to_owned()),
+                _ => hosts.exact.push(entry),
+            }
+        }
+        hosts
+    }
+
+    /// Whether a Host header is let in, as the reference's `validateHost` judges it.
+    pub fn allows(&self, host: &str) -> bool {
+        if self.exact.is_empty() && self.suffixes.is_empty() {
+            return true;
+        }
+        let host = host.to_lowercase();
+        if self.exact.contains(&host) {
+            return true;
+        }
+        // Only a trailing `:digits` is taken off for a pattern.
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                name
+            }
+            _ => host.as_str(),
+        };
+        self.suffixes
+            .iter()
+            .any(|s| name.ends_with(s.as_str()) && name.len() > s.len())
+    }
+}
+
+/// Failed attempts in the current minute, for the whole process as in the reference.
+#[derive(Debug)]
+struct Failures {
+    since: Instant,
+    count: u32,
+}
+
+const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const MOST_FAILURES: u32 = 30;
 
 #[derive(Clone)]
 pub struct Gate {
     key: Arc<str>,
-    pub hosts: Vec<String>,
+    methods: Methods,
+    basic: Option<Arc<(String, String)>>,
+    pub hosts: Hosts,
+    failures: Arc<Mutex<Failures>>,
 }
 pub struct Settings {
     /// Where to listen: `HOST`, 127.0.0.1 when it is not set or empty.
@@ -30,6 +125,38 @@ pub struct Settings {
     pub files: Files,
     /// How many legacy event streams may be open at once.
     pub streams: usize,
+    /// What `/` tells about the server, as the reference tells it.
+    pub root: serde_json::Value,
+}
+
+/// The answer of `/`: the reference names the ways in, in the order of `AUTH_METHODS`.
+fn root_page(raw: &str, methods: Methods) -> serde_json::Value {
+    let mut labels: Vec<&str> = Vec::new();
+    for name in raw
+        .split(|c: char| c == ';' || c == ',' || text::js_space(c))
+        .filter(|n| !n.is_empty())
+    {
+        let label = match name.to_lowercase().as_str() {
+            "bearer" => "Bearer Token",
+            "query" => "Key in URL",
+            "basic" => "HTTP Basic",
+            _ => "None",
+        };
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    if labels.is_empty() {
+        labels.push("Bearer Token");
+    }
+    json!({
+        "name": "MCP Terminal Server",
+        "status": "running",
+        "protocol": "Model Context Protocol (Streamable HTTP + SSE)",
+        "endpoints": {"mcp": "/mcp", "sse": "/sse", "messages": "/messages", "health": "/health"},
+        "auth_required": !methods.none,
+        "auth_type": labels.join(", "),
+    })
 }
 fn value(key: &str, default: &str) -> String {
     settings::var(key).unwrap_or_else(|| default.to_owned())
@@ -86,16 +213,42 @@ impl Settings {
         if !value("FULL_ACCESS", "false").eq_ignore_ascii_case("false")
             || !value("TUNNEL_PROVIDER", "none").eq_ignore_ascii_case("none")
             || !value("NGROK_ENABLED", "false").eq_ignore_ascii_case("false")
-            || !value("AUTH_METHODS", "bearer")
-                .trim()
-                .eq_ignore_ascii_case("bearer")
         {
             return Err("Unsupported access, tunnel or auth mode for the local migration slice");
         }
-        let key = settings::var("MCP_API_KEY").ok_or("Missing test credential")?;
-        if key.len() < 32 || !key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err("A printable test credential of at least 32 characters is required");
+        let named_methods = value("AUTH_METHODS", "");
+        let methods = methods(&named_methods)?;
+        if methods.none
+            && settings::var("ALLOW_NO_AUTH").as_deref()
+                != Some("I_UNDERSTAND_ANYONE_CAN_CONTROL_THIS_PC")
+        {
+            return Err(
+                "AUTH_METHODS includes none: anyone who reaches this server can run commands and read files. To allow it, also set ALLOW_NO_AUTH=I_UNDERSTAND_ANYONE_CAN_CONTROL_THIS_PC",
+            );
         }
+        let key = value("MCP_API_KEY", "");
+        if (methods.bearer || methods.query) && key.encode_utf16().count() < 32 {
+            return Err(
+                "MCP_API_KEY must contain at least 32 characters. Generate one with: npm run token",
+            );
+        }
+        let basic = if methods.basic {
+            let user = value("BASIC_AUTH_USER", "")
+                .trim_matches(text::js_space)
+                .to_owned();
+            if user.is_empty() || user.contains(':') {
+                return Err("Basic authentication needs BASIC_AUTH_USER (without ':').");
+            }
+            let password = value("BASIC_AUTH_PASSWORD", "");
+            if password.encode_utf16().count() < 12 {
+                return Err(
+                    "Basic authentication needs a BASIC_AUTH_PASSWORD of at least 12 characters.",
+                );
+            }
+            Some(Arc::new((user, password)))
+        } else {
+            None
+        };
         // `path.resolve(FILES_ROOT || cwd/workspace)`, made when missing, as the reference does at start.
         let cwd = env_cwd()?;
         let named_root = value("FILES_ROOT", "");
@@ -116,15 +269,7 @@ impl Settings {
             .into_os_string()
             .into_string()
             .map_err(|_| "FILES_ROOT must be representable as text")?;
-        let mut hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-        if let Some(allow) = settings::var("ALLOWED_HOSTS")
-            && !allow.trim().is_empty()
-        {
-            hosts.retain(|h| allow.split(';').any(|a| h.eq_ignore_ascii_case(a.trim())));
-        }
-        if hosts.is_empty() {
-            return Err("No permitted local Host remains");
-        }
+        let hosts = Hosts::read(settings::var("ALLOWED_HOSTS").as_deref(), port);
         // Protect literal values in the only user-controlled output. Do not read an env file or log these values.
         let mut other: Vec<String> = [
             "NGROK_AUTHTOKEN",
@@ -142,7 +287,9 @@ impl Settings {
             other.push(v)
         }
         let mut private: Vec<&str> = other.iter().map(String::as_str).collect();
-        private.push(&key);
+        if !key.is_empty() {
+            private.push(&key);
+        }
         let workspace = Workspace::new(&root, &value("DISABLED_TOOLS", ""), &private);
         // What belongs to the server itself. The environment file is located, never read.
         let home = cwd;
@@ -160,30 +307,192 @@ impl Settings {
             port,
             gate: Gate {
                 key: Arc::from(key),
+                methods,
+                basic,
                 hosts,
+                failures: Arc::new(Mutex::new(Failures {
+                    since: Instant::now(),
+                    count: 0,
+                })),
             },
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
+            root: root_page(&named_methods, methods),
         })
     }
 }
 fn reject(code: StatusCode, message: &'static str) -> Response {
     (code, Json(json!({"error":message}))).into_response()
 }
+/// Equal secrets, compared without telling by time where they differ; different lengths are unequal.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && bool::from(a.ct_eq(b))
+}
+
+/// `%XX` and `+` as a query string carries them.
+fn unescape(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hex = |b: u8| (b as char).to_digit(16);
+                match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                    (Some(high), Some(low)) => {
+                        out.push((high * 16 + low) as u8);
+                        i += 2;
+                    }
+                    _ => out.push(b'%'),
+                }
+            }
+            other => out.push(other),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The first non-empty of `key`, `api_key` and `token` in the query, as the reference looks for them.
+fn query_key(query: Option<&str>) -> Option<String> {
+    let pairs: Vec<(String, String)> = query
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.split_once('=') {
+            Some((k, v)) => (unescape(k), unescape(v)),
+            None => (unescape(p), String::new()),
+        })
+        .collect();
+    ["key", "api_key", "token"].iter().find_map(|name| {
+        let mut found = pairs.iter().filter(|(k, _)| k == name);
+        let first = found.next()?;
+        // A repeated parameter is a list in the reference, not a string: it is not taken.
+        if found.next().is_some() || first.1.is_empty() {
+            None
+        } else {
+            Some(first.1.clone())
+        }
+    })
+}
+
+/// Base64 as Node decodes it leniently: other characters are skipped, padding ends the data.
+fn base64(text: &str) -> Vec<u8> {
+    let mut bits = 0u32;
+    let mut held = 0;
+    let mut out = Vec::new();
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            _ => continue,
+        };
+        bits = (bits << 6) | u32::from(v);
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    out
+}
+
+impl Gate {
+    /// Whether the request carries a way in that is turned on.
+    fn admits(&self, h: &axum::http::HeaderMap, query: Option<&str>) -> bool {
+        if self.methods.none {
+            return true;
+        }
+        let authorization = h
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if self.methods.bearer {
+            let bearer = authorization
+                .split_once(' ')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
+                .map(|(_, v)| v.trim_start())
+                .unwrap_or("");
+            let alt = h
+                .get("x-api-key")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if (!bearer.is_empty() && same(self.key.as_bytes(), bearer.as_bytes()))
+                || (!alt.is_empty() && same(self.key.as_bytes(), alt.as_bytes()))
+            {
+                return true;
+            }
+        }
+        if self.methods.query
+            && let Some(given) = query_key(query)
+            && same(self.key.as_bytes(), given.as_bytes())
+        {
+            return true;
+        }
+        if self.methods.basic
+            && let Some(pair) = &self.basic
+            && let Some((scheme, rest)) = authorization.split_once(|c: char| text::js_space(c))
+            && scheme.eq_ignore_ascii_case("basic")
+        {
+            let encoded = rest.trim_matches(text::js_space);
+            if !encoded.is_empty()
+                && encoded
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+            {
+                let decoded = String::from_utf8_lossy(&base64(encoded)).into_owned();
+                if let Some((user, password)) = decoded.split_once(':') {
+                    let (want_user, want_password) = &**pair;
+                    if same(want_user.as_bytes(), user.as_bytes())
+                        & same(want_password.as_bytes(), password.as_bytes())
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// One more failure in the current minute; `Some(seconds)` once the limit is passed.
+    fn failed(&self) -> Option<u64> {
+        let mut f = self
+            .failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        if now.duration_since(f.since) >= FAILURE_WINDOW {
+            f.since = now;
+            f.count = 0;
+        }
+        f.count += 1;
+        if f.count <= MOST_FAILURES {
+            return None;
+        }
+        let left = (f.since + FAILURE_WINDOW).saturating_duration_since(now);
+        Some(left.as_millis().div_ceil(1000).max(1) as u64)
+    }
+}
+
 pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Response {
     let h = req.headers();
+    // The first Host is the one judged, as Node keeps the first of several.
     let host = h
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if h.get_all(header::HOST).iter().count() != 1
-        || !gate.hosts.iter().any(|a| a.eq_ignore_ascii_case(host))
-    {
+    if !gate.hosts.allows(host) {
         return reject(
             StatusCode::MISDIRECTED_REQUEST,
             "Host header is not allowed",
         );
     }
+    // Stricter than the reference by the owner's decision of 09.12.2026: a page of another site may not call in.
     if let Some(origin) = h.get(header::ORIGIN)
         && (h.get_all(header::ORIGIN).iter().count() != 1
             || origin
@@ -193,30 +502,38 @@ pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Re
     {
         return reject(StatusCode::FORBIDDEN, "Origin is not allowed");
     }
-    if req.uri().path() != "/health" {
-        let bearer = h
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split_once(' '))
-            .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
-            .map(|(_, v)| v.trim_start())
-            .unwrap_or("");
-        let alt = h
-            .get("x-api-key")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let matched = gate.key.as_bytes().ct_eq(bearer.as_bytes())
-            | gate.key.as_bytes().ct_eq(alt.as_bytes());
-        if !bool::from(matched) {
-            let mut r = reject(StatusCode::UNAUTHORIZED, "Unauthorized");
-            r.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                HeaderValue::from_static("Bearer realm=\"notion-terminal-mcp\""),
-            );
-            return r;
-        }
+    // `/` and `/health` are open to anyone the Host check lets in, as in the reference.
+    let path = req.uri().path();
+    if path == "/" || path == "/health" {
+        return next.run(req).await;
     }
-    next.run(req).await
+    if gate.admits(h, req.uri().query()) {
+        return next.run(req).await;
+    }
+    if let Some(seconds) = gate.failed() {
+        let mut r = reject(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many failed authentication attempts",
+        );
+        if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+            r.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        return r;
+    }
+    let mut r = reject(StatusCode::UNAUTHORIZED, "Unauthorized");
+    if gate.methods.bearer {
+        r.headers_mut().append(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Bearer realm=\"notion-terminal-mcp\""),
+        );
+    }
+    if gate.methods.basic {
+        r.headers_mut().append(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"notion-terminal-mcp\", charset=\"UTF-8\""),
+        );
+    }
+    r
 }
 
 #[cfg(test)]
