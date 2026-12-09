@@ -1,5 +1,4 @@
-//! The browser trial (SPEC-011 R4b): built only with the `browser-trial` feature, never advertised by the
-//! ordinary build until the owner decides between a full port and a Node component.
+//! The browser tools (SPEC-011 R4b): all 12 in Rust on `chromiumoxide`, owner's decision of 09.12.2026.
 //!
 //! One browser session for the whole process, as the reference's `browserManager`: a browser this
 //! server started (`launched`) or one it attached to (`connected`), and the tab the tools work on.

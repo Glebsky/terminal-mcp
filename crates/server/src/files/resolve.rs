@@ -158,13 +158,11 @@ impl Files {
     }
     /// A `file:` page for a browser tool: `resolveTarget(path, { tool })` of the reference.
     /// Where `browser_screenshot` writes: like `file_write`, from the session directory.
-    #[cfg(feature = "browser-trial")]
     pub fn browser_target(&self, path: &str, cwd: &str, tool: &str) -> Result<String, String> {
         self.place(path, cwd, tool, false)
             .map(|(target, _)| target)
             .map_err(|e| e.to_string())
     }
-    #[cfg(feature = "browser-trial")]
     pub fn browser_file(&self, path: &str, tool: &str) -> Result<String, String> {
         self.locate(path, self.workspace.root(), Some(tool))
             .map(|(target, _)| target)

@@ -68,8 +68,7 @@ impl NativeTools {
             }
             catalog.push(serde_json::from_value(descriptor)?);
         }
-        // The browser trial (SPEC-011 R4b) adds its tools, described by the same contract.
-        #[cfg(feature = "browser-trial")]
+        // The browser tools (SPEC-011 R4b) follow, as TS registers them, described by the same contract.
         for name in crate::browser::TOOLS {
             if !files.workspace().enabled(name) {
                 continue;
@@ -322,7 +321,6 @@ impl ServerHandler for NativeTools {
         args: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        #[cfg(feature = "browser-trial")]
         if let Some(name) = crate::browser::TOOLS
             .iter()
             .copied()

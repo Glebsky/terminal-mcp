@@ -123,7 +123,6 @@ impl Files {
         self
     }
     /// `FULL_ACCESS`, which the browser tools also follow.
-    #[cfg(feature = "browser-trial")]
     pub fn full_access(&self) -> bool {
         self.full_access
     }

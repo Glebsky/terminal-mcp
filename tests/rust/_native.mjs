@@ -15,7 +15,9 @@ const binary = process.env.RUST_MCP_BIN || path.join(repo, 'target', 'debug', ex
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Tools the Rust server implements, in the order the TS server registers them (SPEC-011). Nothing else is advertised.
-export const NATIVE_TOOLS = ['terminal_execute', 'file_read', 'file_write', 'file_replace', 'file_search', 'file_list', 'file_stat', 'file_mkdir', 'file_move', 'file_delete', 'workspace_get_cwd', 'workspace_set_cwd'];
+// Since R4b all 24: the browser tools follow the others, as in TS.
+export const NATIVE_TOOLS = ['terminal_execute', 'file_read', 'file_write', 'file_replace', 'file_search', 'file_list', 'file_stat', 'file_mkdir', 'file_move', 'file_delete', 'workspace_get_cwd', 'workspace_set_cwd',
+  'browser_open', 'browser_navigate', 'browser_evaluate', 'browser_click', 'browser_type', 'browser_get_content', 'browser_screenshot', 'browser_connect', 'browser_list_tabs', 'browser_select_tab', 'browser_new_tab', 'browser_close'];
 const contract = JSON.parse(await fs.readFile(new URL('../../contracts/tools.json', import.meta.url), 'utf8'));
 /** Their descriptors from the locked contract: as registered, or sorted by name the way `toolContract` returns them. */
 export const nativeCatalog = (sorted = false) =>

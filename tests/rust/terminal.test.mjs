@@ -19,9 +19,10 @@ test('R4a: the catalog is twelve tools, terminal_execute described as the TS ser
     const locked = contract.find(tool => tool.name === 'terminal_execute');
     const described = (await toolContract(ts.client)).filter(tool => names.includes(tool.name));
     assert.deepEqual(described.find(tool => tool.name === 'terminal_execute'), locked, 'the locked contract no longer matches the TS server');
-    const offered = (await rust.client.listTools()).tools.map(tool => tool.name);
+    // Since R4b the Rust server also offers the browser tools; R4a checks its twelve among them.
+    const offered = (await rust.client.listTools()).tools.map(tool => tool.name).filter(name => names.includes(name));
     assert.deepEqual(offered, order, `the Rust binary offers ${offered.length} tools, not the twelve of R4a`);
-    assert.deepEqual(await toolContract(rust.client), described, 'the Rust server describes a tool differently from the TS server');
+    assert.deepEqual((await toolContract(rust.client)).filter(tool => names.includes(tool.name)), described, 'the Rust server describes a tool differently from the TS server');
   });
 });
 

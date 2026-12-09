@@ -11,20 +11,18 @@ mcp-terminal-handles = { path = "../handles" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 http-body = "1"
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
-serde_json = "1"
+# `preserve_order`: `browser_evaluate` prints the page's JSON with its own key order, as `JSON.stringify`.
+serde_json = { version = "1", features = ["preserve_order"] }
 subtle = "2.6"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower-http = { version = "0.6", features = ["limit"] }
-# The browser trial (SPEC-011 R4b): only with `--features browser-trial`.
-chromiumoxide = { version = "=0.9.1", optional = true, default-features = false }
-url = { version = "2", optional = true }
-futures = { version = "0.3", optional = true }
-reqwest = { version = "0.13", optional = true, default-features = false }
-base64 = { version = "0.22", optional = true }
-
-[features]
-browser-trial = ["dep:chromiumoxide", "dep:url", "dep:futures", "dep:reqwest", "dep:base64", "serde_json/preserve_order"]
+# The browser tools (SPEC-011 R4b, owner's decision of 09.12.2026: all 12 in Rust).
+chromiumoxide = { version = "=0.9.1", default-features = false }
+url = "2"
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false }
+base64 = "0.22"
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.101.0"

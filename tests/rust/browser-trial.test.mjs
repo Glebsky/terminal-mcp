@@ -85,7 +85,7 @@ test('R4b: the trial browser tools answer as TS on Edge', { skip: trial, timeout
       PROTECTED_PATHS: [f.at('audit-ts.jsonl'), f.at('audit-rust.jsonl')].join(';') });
     a = await connect(pair.ts); b = await connect(pair.rs);
     const names = (await b.listTools()).tools.map(x => x.name);
-    if (!names.includes('browser_open')) { t.skip('the Rust server is not the trial build (--features browser-trial)'); return; }
+    assert.ok(names.includes('browser_open'), 'the Rust server offers no browser tools');
     const c = comparer(), go = c.lane(a, b);
     let n = 0;
     const call = (name, args, expect) => go(`${++n} ${name} ${JSON.stringify(args)}`, name, args, expect);
