@@ -7,6 +7,7 @@ mod input;
 mod legacy;
 mod settings;
 mod terminal;
+mod tunnel;
 
 use axum::{
     Json, Router,
@@ -169,6 +170,7 @@ async fn run() -> Result<(), Failure> {
     let svc: StreamableHttpService<handler::NativeTools, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(tools.clone()), Default::default(), options);
     let root = settings.root.clone();
+    let hosts = settings.gate.hosts.clone();
     let app = Router::new()
         .route("/", get(move || async move { Json(root) }))
         .route("/health", get(health))
@@ -199,8 +201,8 @@ async fn run() -> Result<(), Failure> {
         .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     control::emit(json!({"type":"server:ready"}))
         .map_err(|_| fail("Desktop control output closed"))?;
-    control::emit(json!({"type":"tunnel:status","provider":"none","state":"disabled"}))
-        .map_err(|_| fail("Desktop control output closed"))?;
+    // The tunnel tells its own state, `disabled` for none, as the reference's `startTunnel` does.
+    let tunnel = tunnel::start(settings.tunnel, hosts, stop.child_token());
     monitor
         .start_reporter(stop.clone())
         .map_err(|_| fail("Cannot start the desktop monitor"))?;
@@ -208,13 +210,17 @@ async fn run() -> Result<(), Failure> {
         .with_graceful_shutdown(stop.clone().cancelled_owned())
         .into_future();
     tokio::pin!(serve);
-    tokio::select! {
+    let ended = tokio::select! {
         result=&mut serve => result.map_err(|_|fail("HTTP listener stopped unexpectedly")),
         _=stop.cancelled() => match tokio::time::timeout(Duration::from_secs(3),&mut serve).await {
             Ok(result)=>result.map_err(|_|fail("HTTP listener failed during shutdown")),
             Err(_)=>Ok(()), // Drop the listener and remaining connections on process exit, like the TS grace bound.
         }
-    }
+    };
+    // The public connector is closed too, its program ended and `disabled` told.
+    stop.cancel();
+    tunnel.finish().await;
+    ended
 }
 fn main() -> ExitCode {
     let built = tokio::runtime::Builder::new_current_thread()

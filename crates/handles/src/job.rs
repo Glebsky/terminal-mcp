@@ -23,6 +23,12 @@ impl Job {
         sys::new()
     }
 
+    /// A job whose processes end when its last handle closes: a tunnel program ends with the server,
+    /// however the server ends (SPEC-011 R4c, FR-11).
+    pub fn ending_with_owner() -> io::Result<Job> {
+        sys::ending_with_owner()
+    }
+
     /// Puts the process into the job. Every process it starts from now on is in the job too.
     pub fn assign(&self, process: RawProcess) -> io::Result<()> {
         sys::assign(self, process)
@@ -74,8 +80,10 @@ mod sys {
                 Thread32Next,
             },
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-                JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+                QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
             },
             Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
         },
@@ -103,6 +111,24 @@ mod sys {
         Ok(Job {
             handle: owned(handle)?,
         })
+    }
+
+    pub fn ending_with_owner() -> io::Result<Job> {
+        let job = new()?;
+        // SAFETY: a plain structure of integers, for which all zeroes is a valid value.
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+        // SAFETY: the job handle lives in `job`; `info` is a live buffer of `size` bytes for the call.
+        done(unsafe {
+            SetInformationJobObject(
+                job.handle.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                size,
+            )
+        })?;
+        Ok(job)
     }
 
     pub fn assign(job: &Job, process: RawProcess) -> io::Result<()> {
@@ -201,6 +227,9 @@ mod sys {
         ))
     }
     pub fn new() -> io::Result<Job> {
+        unsupported()
+    }
+    pub fn ending_with_owner() -> io::Result<Job> {
         unsupported()
     }
     pub fn assign(_: &Job, _: RawProcess) -> io::Result<()> {

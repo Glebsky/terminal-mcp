@@ -1,5 +1,6 @@
 use crate::files::Files;
 use crate::settings;
+use crate::tunnel;
 use axum::{
     Json,
     extract::{Request, State},
@@ -12,7 +13,7 @@ use serde_json::json;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -55,6 +56,9 @@ pub fn methods(raw: &str) -> Result<Methods, &'static str> {
 pub struct Hosts {
     exact: Vec<String>,
     suffixes: Vec<String>,
+    /// The host of the tunnel while it has an address and is not let in already, as the reference adds
+    /// and takes it out of its set (SPEC-011 R4c, FR-10).
+    temporary: Arc<RwLock<Option<String>>>,
 }
 
 impl Hosts {
@@ -68,21 +72,53 @@ impl Hosts {
             .map(|e| e.trim_matches(text::js_space).to_lowercase())
             .filter(|e| !e.is_empty())
         {
-            match entry.strip_prefix('*') {
-                Some(suffix) if suffix.starts_with('.') => hosts.suffixes.push(suffix.to_owned()),
-                _ => hosts.exact.push(entry),
-            }
+            hosts.add(entry);
         }
         hosts
     }
 
+    fn add(&mut self, entry: String) {
+        match entry.strip_prefix('*') {
+            Some(suffix) if suffix.starts_with('.') => self.suffixes.push(suffix.to_owned()),
+            _ => self.exact.push(entry),
+        }
+    }
+
+    /// One more entry, as the reference adds `NGROK_DOMAIN` to its set; an empty one adds nothing.
+    pub fn with(mut self, entry: &str) -> Hosts {
+        let entry = entry.to_lowercase();
+        if !entry.is_empty() && !self.exact.contains(&entry) {
+            self.add(entry);
+        }
+        self
+    }
+
+    /// Whether the host is in the list as it is, as `Set.has` of the reference answers.
+    pub fn listed_exactly(&self, host: &str) -> bool {
+        self.exact.iter().any(|e| e == host)
+    }
+
+    pub fn set_temporary(&self, host: Option<String>) {
+        *self.temporary.write().unwrap_or_else(|e| e.into_inner()) = host;
+    }
+
+    fn temporary(&self) -> Option<String> {
+        self.temporary
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Whether a Host header is let in, as the reference's `validateHost` judges it.
     pub fn allows(&self, host: &str) -> bool {
-        if self.exact.is_empty() && self.suffixes.is_empty() {
-            return true;
-        }
+        (self.exact.is_empty() && self.suffixes.is_empty() && self.temporary().is_none())
+            || self.listed(host)
+    }
+
+    /// Whether the host is named by the list or is the tunnel's, without the open door of an empty list.
+    pub fn listed(&self, host: &str) -> bool {
         let host = host.to_lowercase();
-        if self.exact.contains(&host) {
+        if self.exact.contains(&host) || self.temporary().as_deref() == Some(host.as_str()) {
             return true;
         }
         // Only a trailing `:digits` is taken off for a pattern.
@@ -127,6 +163,8 @@ pub struct Settings {
     pub streams: usize,
     /// What `/` tells about the server, as the reference tells it.
     pub root: serde_json::Value,
+    /// The public tunnel of this run (FR-9).
+    pub tunnel: tunnel::Config,
 }
 
 /// The answer of `/`: the reference names the ways in, in the order of `AUTH_METHODS`.
@@ -210,12 +248,13 @@ impl Settings {
         // `integerEnv("PORT", 3000)`; a number past 65535 is refused by listen in TS.
         let port = u16::try_from(positive(settings::var("PORT").as_deref(), 3000))
             .map_err(|_| "PORT must be at most 65535")?;
-        if !value("FULL_ACCESS", "false").eq_ignore_ascii_case("false")
-            || !value("TUNNEL_PROVIDER", "none").eq_ignore_ascii_case("none")
-            || !value("NGROK_ENABLED", "false").eq_ignore_ascii_case("false")
-        {
+        if !value("FULL_ACCESS", "false").eq_ignore_ascii_case("false") {
             return Err("Unsupported access, tunnel or auth mode for the local migration slice");
         }
+        let provider = tunnel::Provider::read(
+            &value("TUNNEL_PROVIDER", ""),
+            settings::var("NGROK_ENABLED").as_deref(),
+        )?;
         let named_methods = value("AUTH_METHODS", "");
         let methods = methods(&named_methods)?;
         if methods.none
@@ -269,7 +308,9 @@ impl Settings {
             .into_os_string()
             .into_string()
             .map_err(|_| "FILES_ROOT must be representable as text")?;
-        let hosts = Hosts::read(settings::var("ALLOWED_HOSTS").as_deref(), port);
+        let tunnel = tunnel::Config::read(provider, &host, port, &key);
+        let hosts = Hosts::read(settings::var("ALLOWED_HOSTS").as_deref(), port)
+            .with(tunnel.ngrok_domain());
         // Protect literal values in the only user-controlled output. Do not read an env file or log these values.
         let mut other: Vec<String> = [
             "NGROK_AUTHTOKEN",
@@ -318,6 +359,7 @@ impl Settings {
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
             root: root_page(&named_methods, methods),
+            tunnel,
         })
     }
 }
@@ -495,10 +537,12 @@ pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Re
     // Stricter than the reference by the owner's decision of 09.12.2026: a page of another site may not call in.
     if let Some(origin) = h.get(header::ORIGIN)
         && (h.get_all(header::ORIGIN).iter().count() != 1
-            || origin
-                .to_str()
-                .ok()
-                .is_none_or(|v| !v.eq_ignore_ascii_case(&format!("http://{host}"))))
+            || origin.to_str().ok().is_none_or(|v| {
+                // `https://` only for the tunnel and the names of ALLOWED_HOSTS (FR-7).
+                !(v.eq_ignore_ascii_case(&format!("http://{host}"))
+                    || (v.eq_ignore_ascii_case(&format!("https://{host}"))
+                        && gate.hosts.listed(host)))
+            }))
     {
         return reject(StatusCode::FORBIDDEN, "Origin is not allowed");
     }
