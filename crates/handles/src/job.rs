@@ -39,6 +39,13 @@ impl Job {
     }
 }
 
+/// Keeps the standard input, output and error of this process out of the processes it starts. Windows
+/// hands every inheritable handle to a child, so without this a command and whatever it leaves running
+/// would hold the pipes the server talks to its parent through, as the reference's children do not.
+pub fn private_std_handles() {
+    sys::private_std_handles();
+}
+
 /// The handle of a live process, borrowed for one call (`Child::raw_handle` of std or tokio).
 #[cfg(windows)]
 pub type RawProcess = std::os::windows::io::RawHandle;
@@ -125,6 +132,24 @@ mod sys {
         Ok(info.ActiveProcesses)
     }
 
+    pub fn private_std_handles() {
+        use windows_sys::Win32::{
+            Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
+            System::Console::{
+                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+            },
+        };
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: GetStdHandle takes a constant and returns a handle this process owns, or none.
+            let handle = unsafe { GetStdHandle(which) };
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                continue;
+            }
+            // SAFETY: the handle is live for the life of the process; only its inherit flag changes.
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+
     pub fn resume(pid: u32) -> io::Result<()> {
         // SAFETY: no pointers; the snapshot handle is owned below.
         let snapshot = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) })?;
@@ -187,6 +212,7 @@ mod sys {
     pub fn active(_: &Job) -> io::Result<u32> {
         unsupported()
     }
+    pub fn private_std_handles() {}
     pub fn resume(_: u32) -> io::Result<()> {
         unsupported()
     }

@@ -205,6 +205,8 @@ pub async fn run(
             ..Run::default()
         });
     }
+    // The server's own pipes to its parent stay out of the command and of what it leaves running.
+    job::private_std_handles();
     let mut child = shell_command(command, cmd);
     child.env_clear();
     for (name, value) in std::env::vars_os() {
