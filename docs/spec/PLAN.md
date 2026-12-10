@@ -147,10 +147,10 @@
 
 ### Шаги 2.1–3.1
 
-- 2.1: [SPEC-013](SPEC-013-approvals.md) ✔ `71606c3`, `32f5d66`.
-- 2.2: [SPEC-014](SPEC-014-history.md) ✔ `953eea6`, `c8deb73`.
+- 2.1: [SPEC-013](SPEC-013-approvals.md) ✔.
+- 2.2: [SPEC-014](SPEC-014-history.md) ✔.
 - 2.3: [SPEC-015](SPEC-015-access.md): токены `eeacf40`, `29348ff` ✔; [OAuth](SPEC-015-oauth.md): спека, сервер `0c6a7f0` ✔.
-- 3.1: [SPEC-016](SPEC-016-files.md): спека ✔.
+- 3.1: [SPEC-016](SPEC-016-files.md): спека, сервер `6696814` ✔.
 
 <a id="debts"></a>
 ## Долги и уборка
