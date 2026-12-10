@@ -149,7 +149,7 @@
 
 - 2.1: [SPEC-013](SPEC-013-approvals.md) ([журнал](LOG-013.md#s013-log)) ✔ `71606c3`, `32f5d66`.
 - 2.2: [SPEC-014](SPEC-014-history.md) ([журнал](LOG-014.md#s014-log)) ✔ `953eea6`, `c8deb73`.
-- 2.3: [SPEC-015](SPEC-015-access.md) ([журнал](LOG-015.md#s015-log)): спека ✔, вход, канал, панель.
+- 2.3: [SPEC-015](SPEC-015-access.md) ([журнал](LOG-015.md#s015-log)): спека, `eeacf40`, `29348ff` ✔.
 
 <a id="debts"></a>
 ## Долги и уборка
