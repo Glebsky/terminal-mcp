@@ -1,4 +1,10 @@
-use crate::{approval, files::Files, gate::positive, input::Input, terminal};
+use crate::{
+    approval,
+    files::{FILE_COPY, Files},
+    gate::positive,
+    input::Input,
+    terminal,
+};
 use mcp_terminal_core::{
     FILE_DELETE, FILE_LIST, FILE_MKDIR, FILE_MOVE, FILE_READ, FILE_REPLACE, FILE_SEARCH, FILE_STAT,
     FILE_WRITE, NATIVE_TOOLS, SERVER_NAME, SET_CWD, TERMINAL_EXECUTE, json::Json, paths,
@@ -73,7 +79,15 @@ impl NativeTools {
                     format!("Number of bytes to read (max: {most})").into(),
                 );
             }
+            if files.v2() {
+                v2_descriptor(name, &mut descriptor)?;
+            }
+            let copy = (name == FILE_MOVE && files.v2() && files.workspace().enabled(FILE_COPY))
+                .then(|| copy_descriptor(&descriptor));
             catalog.push(serde_json::from_value(descriptor)?);
+            if let Some(copy) = copy {
+                catalog.push(serde_json::from_value(copy)?);
+            }
         }
         // The browser tools (SPEC-011 R4b) follow, as TS registers them, described by the same contract.
         for name in crate::browser::TOOLS {
@@ -176,9 +190,13 @@ impl NativeTools {
         }
         let cwd = held(&self.scope).clone();
         // A new file is a lower risk than one that is overwritten.
-        let exists = (tool == FILE_WRITE)
-            .then(|| args.and_then(|a| a.get("path")).and_then(Value::as_str))
-            .flatten()
+        let key = match tool {
+            FILE_WRITE => Some("path"),
+            FILE_COPY => Some("destination"),
+            _ => None,
+        };
+        let exists = key
+            .and_then(|key| args.and_then(|a| a.get(key)).and_then(Value::as_str))
             .and_then(|path| self.files.browser_target(path, &cwd, tool).ok())
             .map(|target| std::path::Path::new(&target).exists());
         let risk = approval::risk(tool, args, exists);
@@ -244,6 +262,119 @@ fn session_id(lead: &str) -> Arc<str> {
     let _ = getrandom::fill(&mut bytes);
     let tail: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     Arc::from(format!("{lead}-{tail}"))
+}
+
+/// SPEC-016: what `TOOLS_V2=on` adds to a descriptor of the contract.
+fn v2_descriptor(name: &str, descriptor: &mut Value) -> io::Result<()> {
+    let schema = descriptor
+        .get_mut("inputSchema")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| io::Error::other("unexpected descriptor"))?;
+    let print = serde_json::json!({
+        "description": "SHA-256 fingerprint from file_read or file_stat; the call fails with CONFLICT if the file has changed since",
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{64}$",
+    });
+    let properties = |schema: &mut Map<String, Value>| -> io::Result<Map<String, Value>> {
+        schema
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .map(std::mem::take)
+            .ok_or_else(|| io::Error::other("unexpected descriptor"))
+    };
+    match name {
+        FILE_WRITE => {
+            let mut props = properties(schema)?;
+            props.insert("expected_fingerprint".to_owned(), print);
+            schema.insert("properties".to_owned(), Value::Object(props));
+        }
+        FILE_REPLACE => {
+            let mut props = properties(schema)?;
+            props.insert("expected_fingerprint".to_owned(), print);
+            let edit = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "target": props.get("target").cloned().unwrap_or(Value::Null),
+                    "replacement": props.get("replacement").cloned().unwrap_or(Value::Null),
+                    "allow_multiple": props.get("allow_multiple").cloned().unwrap_or(Value::Null),
+                },
+                "required": ["target", "replacement"],
+            });
+            props.insert(
+                "edits".to_owned(),
+                serde_json::json!({
+                    "description": "Instead of target and replacement: up to 128 edits applied in order, all of them or none; the file is written once",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 128,
+                    "items": edit,
+                }),
+            );
+            schema.insert("properties".to_owned(), Value::Object(props));
+            schema.insert("required".to_owned(), serde_json::json!(["path"]));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// SPEC-016 FR-2: `file_copy`, described like `file_move`, whose arguments it takes.
+fn copy_descriptor(moving: &Value) -> Value {
+    let mut copy = moving.clone();
+    copy["name"] = FILE_COPY.into();
+    copy["title"] = "Copy a file".into();
+    copy["description"] =
+        "Copy one regular file. The source is not changed; an existing destination is kept unless overwrite is true.".into();
+    copy["inputSchema"]["properties"]["overwrite"]["description"] =
+        "Whether to replace an existing destination file".into();
+    copy["annotations"]["destructiveHint"] = false.into();
+    copy
+}
+
+/// SPEC-016 FR-5: the edits of `file_replace`, checked as its schema says.
+fn edits(arguments: Option<&Map<String, Value>>) -> Result<Vec<(String, String, bool)>, String> {
+    let refuse = |why: &str| {
+        Err(format!(
+            "MCP error -32602: Input validation error: Invalid arguments for tool {FILE_REPLACE}: {why}"
+        ))
+    };
+    let fields = arguments.cloned().unwrap_or_default();
+    if fields.contains_key("target") || fields.contains_key("replacement") {
+        return refuse("edits cannot be combined with target or replacement");
+    }
+    let Some(list) = fields.get("edits").and_then(Value::as_array) else {
+        return refuse("Invalid input: expected array at edits");
+    };
+    if list.is_empty() || list.len() > 128 {
+        return refuse("edits must have 1 to 128 items");
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (at, edit) in list.iter().enumerate() {
+        let find = edit.get("target").and_then(Value::as_str).unwrap_or("");
+        let with = edit.get("replacement").and_then(Value::as_str);
+        let every = edit.get("allow_multiple");
+        if find.is_empty() {
+            return refuse(&format!(
+                "Too small: expected string to have >=1 characters at edits.{at}.target"
+            ));
+        }
+        let Some(with) = with else {
+            return refuse(&format!(
+                "Invalid input: expected string at edits.{at}.replacement"
+            ));
+        };
+        let every = match every {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(every)) => *every,
+            Some(_) => {
+                return refuse(&format!(
+                    "Invalid input: expected boolean at edits.{at}.allow_multiple"
+                ));
+            }
+        };
+        out.push((find.to_owned(), with.to_owned(), every));
+    }
+    Ok(out)
 }
 
 fn held(scope: &Mutex<String>) -> MutexGuard<'_, String> {
@@ -318,16 +449,38 @@ fn answer(
             let data = input.any("data");
             let base64 = input.choice("encoding", &["utf8", "base64"]) == 1;
             let append = input.flag("append");
+            let expected = files
+                .v2()
+                .then(|| input.maybe("expected_fingerprint"))
+                .flatten();
             input.accept()?;
-            files.write(path, &here(), data, base64, append)
+            files.write(path, &here(), data, base64, append, expected)
+        }
+        FILE_REPLACE if files.v2() && arguments.is_some_and(|a| a.contains_key("edits")) => {
+            let path = input.text("path");
+            let expected = input.maybe("expected_fingerprint");
+            input.accept()?;
+            let edits = edits(arguments)?;
+            files.replace_many(path, &here(), &edits, expected)
+        }
+        FILE_COPY => {
+            let source = input.text("source");
+            let destination = input.text("destination");
+            let overwrite = input.flag("overwrite");
+            input.accept()?;
+            files.copy(source, destination, &here(), overwrite)
         }
         FILE_REPLACE => {
             let path = input.text("path");
             let find = input.text("target");
             let with = input.any("replacement");
             let every = input.flag("allow_multiple");
+            let expected = files
+                .v2()
+                .then(|| input.maybe("expected_fingerprint"))
+                .flatten();
             input.accept()?;
-            files.replace(path, &here(), find, with, every)
+            files.replace(path, &here(), find, with, every, expected)
         }
         FILE_MKDIR => {
             let path = input.text("path");
@@ -434,11 +587,14 @@ impl ServerHandler for NativeTools {
             }
             .into());
         }
-        let tool = self
-            .files
-            .workspace()
-            .tool(&args.name)
-            .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
+        let copy =
+            self.files.v2() && args.name == FILE_COPY && self.files.workspace().enabled(FILE_COPY);
+        let tool = if copy {
+            Some(FILE_COPY)
+        } else {
+            self.files.workspace().tool(&args.name)
+        }
+        .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
         let block = |text: String| vec![ContentBlock::text(text)];
         if let Err(text) = self.admit(tool, args.arguments.as_ref(), &context).await {
             return Ok(CallToolResult::error(block(text)).into());

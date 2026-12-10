@@ -39,6 +39,10 @@ pub enum Refusal {
     Fixed(&'static str),
     /// Something has the name a move was to give, and the caller did not ask to replace it.
     Taken(String),
+    /// SPEC-016 FR-4: the file is not the version the caller read.
+    Conflict(String),
+    /// SPEC-016 FR-5: one edit of a series cannot be made; nothing was written.
+    Edit { index: usize, why: Box<Refusal> },
 }
 
 impl fmt::Display for Refusal {
@@ -81,6 +85,14 @@ impl fmt::Display for Refusal {
                 f,
                 "Destination already exists: {to}. Set overwrite=true to replace it."
             ),
+            Self::Conflict(input) => write!(
+                f,
+                "CONFLICT: \"{input}\" has changed since it was read (expected_fingerprint does not match). Read it again and retry."
+            ),
+            Self::Edit { index, why } => write!(
+                f,
+                "Edit {index} cannot be applied, nothing was written: {why}"
+            ),
             Self::Repeated { times, input } => write!(
                 f,
                 "Target content appears {times} times in file \"{input}\". Provide more unique surrounding context or set allow_multiple: true."
@@ -119,6 +131,7 @@ pub(super) const EEXIST: Words = ("EEXIST", "file already exists");
 pub(super) const ENOTDIR: Words = ("ENOTDIR", "not a directory");
 pub(super) const EISDIR: Words = ("EISDIR", "illegal operation on a directory");
 pub(super) const EPERM: Words = ("EPERM", "operation not permitted");
+pub(super) const EINVAL: Words = ("EINVAL", "invalid argument");
 
 /// An error the reference names where Windows names none, or names another one.
 pub(super) fn node(words: Words, call: &'static str, path: Option<&str>) -> Refusal {

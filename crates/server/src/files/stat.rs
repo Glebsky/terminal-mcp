@@ -42,7 +42,8 @@ impl Files {
             _ => itself.real.as_deref(),
         };
         let mut fields = vec![("path", Json::Str(target.to_owned()))];
-        if self.blocked(target, real) {
+        let blocked = self.blocked(target, real);
+        if blocked {
             fields.push(("protected", Json::Bool(true)));
         }
         let led = to.map(|to| to.and_then(|to| to.file.metadata().ok()));
@@ -76,6 +77,15 @@ impl Files {
         fields.push(("created_at", Json::Str(stamp(shown.created()))));
         fields.push(("modified_at", Json::Str(stamp(shown.modified()))));
         fields.push(("mode", Json::Num(form | access)));
+        // SPEC-016 FR-3: a file that may be read gets its fingerprint, a folder `null`.
+        if self.v2 {
+            let print = (!shown.is_dir() && !blocked)
+                .then(|| hold(target, Want::Bytes, true).ok())
+                .flatten()
+                .filter(|opened| self.inside(opened))
+                .and_then(|mut opened| super::fingerprint(&mut opened.file).ok());
+            fields.push(("fingerprint", print.map_or(Json::Null, Json::Str)));
+        }
         Ok(Json::Map(fields))
     }
 }

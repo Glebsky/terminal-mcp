@@ -36,6 +36,36 @@ use queue::Queues;
 use resolve::real_target;
 use std::fs;
 
+/// SPEC-016: the copy of one file, only with `TOOLS_V2=on`.
+pub const FILE_COPY: &str = "file_copy";
+
+/// SPEC-016 FR-3: the SHA-256 of every byte of an open file, as 64 lowercase hex digits.
+pub(super) fn fingerprint(file: &mut fs::File) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(0))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+/// The fingerprint of bytes already read.
+pub(super) fn fingerprint_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub struct Files {
     workspace: Workspace,
     /// Where the server was started: relative settings resolve from it and its `.env` files are private.
@@ -50,6 +80,8 @@ pub struct Files {
     queues: Queues,
     /// SPEC-014: what the tools changed, while `HISTORY=on`.
     history: History,
+    /// SPEC-016: `TOOLS_V2=on`: `file_copy`, fingerprints and series of edits.
+    v2: bool,
 }
 
 impl Files {
@@ -121,12 +153,21 @@ impl Files {
             audit_file,
             queues: Queues::default(),
             history: History::off(),
+            v2: false,
         }
     }
     /// The same tools keeping their history in `history` (SPEC-014).
     pub fn with_history(mut self, history: History) -> Self {
         self.history = history;
         self
+    }
+    /// The same tools with `TOOLS_V2` as the owner set it (SPEC-016).
+    pub fn with_tools_v2(mut self, on: bool) -> Self {
+        self.v2 = on;
+        self
+    }
+    pub fn v2(&self) -> bool {
+        self.v2
     }
     /// The same tools with `FULL_ACCESS` as the owner set it.
     pub fn with_full_access(mut self, on: bool) -> Self {

@@ -284,6 +284,15 @@ impl Settings {
             }
             Some(_) => return Err("HISTORY must be on or off"),
         };
+        // SPEC-016: file_copy, fingerprints and series of edits (`TOOLS_V2=on`).
+        let tools_v2 = match settings::var("TOOLS_V2")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") => true,
+            Some(_) => return Err("TOOLS_V2 must be on or off"),
+        };
         // SPEC-015: named access tokens (`ACCESS_TOKENS=on`).
         let access = match settings::var("ACCESS_TOKENS")
             .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
@@ -403,6 +412,7 @@ impl Settings {
             positive(settings::var("MAX_FILE_BYTES").as_deref(), 10_485_760),
         )
         .with_full_access(full_access)
+        .with_tools_v2(tools_v2)
         .with_history(match history {
             Some(dir) => {
                 crate::files::History::open(dir).map_err(|_| "The history folder cannot be made")?

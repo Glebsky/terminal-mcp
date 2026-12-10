@@ -398,7 +398,10 @@ fn a_folder_swapped_after_it_was_judged_gets_nothing_written() {
     });
     let write = |i: usize, append: bool| {
         let target = judged[i].clone();
-        s.told(s.files.write_at(asked[i], target, "written", false, append))
+        s.told(
+            s.files
+                .write_at(asked[i], target, "written", false, append, None),
+        )
     };
     assert!(write(0, false).is_ok() && write(0, true).is_ok() && write(1, true).is_ok());
     let inside = fs::read_to_string(s.at("root/flip/inside.txt")).unwrap();
@@ -437,7 +440,7 @@ fn a_link_to_a_file_is_written_through_and_a_whole_new_file_takes_its_name() {
         let placed = s.files.place("flip/link.txt", &s.root, FILE_WRITE, false);
         s.told(
             s.files
-                .write_at("flip/link.txt", placed.unwrap().0, "+", false, append),
+                .write_at("flip/link.txt", placed.unwrap().0, "+", false, append, None),
         )
     };
     // More at the end goes where the link leads, as in the reference.
@@ -465,7 +468,7 @@ fn a_folder_swapped_after_it_was_judged_gets_nothing_replaced() {
     let replace = || {
         let target = judged.clone();
         let files = &s.files;
-        s.told(files.replace_at("flip/inside.txt", target, "words", "WORDS", false))
+        s.told(files.replace_at("flip/inside.txt", target, "words", "WORDS", false, None))
     };
     assert!(replace().is_ok());
     let inside = fs::read_to_string(s.at("root/flip/inside.txt")).unwrap();

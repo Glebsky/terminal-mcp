@@ -63,6 +63,8 @@ pub fn risk(tool: &str, args: Option<&Map<String, Value>>, exists: Option<bool>)
         "browser_screenshot" => Risk::None,
         FILE_MKDIR => Risk::Low,
         FILE_WRITE if !flag("append") && exists == Some(false) => Risk::Low,
+        // SPEC-016: a copy that makes a new file is low, one that replaces a file high.
+        crate::files::FILE_COPY if !flag("overwrite") && exists == Some(false) => Risk::Low,
         FILE_DELETE if flag("recursive") => Risk::Critical,
         TERMINAL_EXECUTE => Risk::Critical,
         // Every other tool changes files or drives the browser; in doubt, the higher risk.

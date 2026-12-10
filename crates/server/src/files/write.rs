@@ -3,9 +3,10 @@
 //! handle: a name is made under that folder and not under a path, so a folder that is swapped for a
 //! link after it was judged gets nothing. This is stricter than the reference, which works by name.
 use super::{
-    Files,
+    FILE_COPY, Files,
     audit::Noted,
-    error::{EEXIST, EISDIR, ENOTDIR, EPERM, Refusal, absent, errno, failure, moved, node},
+    error::{EEXIST, EINVAL, EISDIR, ENOTDIR, EPERM, Refusal, absent, errno, failure, moved, node},
+    fingerprint, fingerprint_of,
     held::{Held, Want, enter, held, hold, is_folder, link, verbatim},
 };
 use mcp_terminal_core::{FILE_MKDIR, FILE_REPLACE, FILE_WRITE, json::Json, paths, text};
@@ -197,9 +198,29 @@ impl Files {
         data: &str,
         base64: bool,
         append: bool,
+        expected: Option<&str>,
     ) -> Result<Json, Refusal> {
         let (target, _) = self.place(input, cwd, FILE_WRITE, false)?;
-        self.write_at(input, target, data, base64, append)
+        self.write_at(input, target, data, base64, append, expected)
+    }
+    /// SPEC-016 FR-4: the file `target` is still the version with the fingerprint `expected`.
+    fn unchanged(&self, input: &str, target: &str, expected: &str) -> Result<(), Refusal> {
+        let opened = match hold(target, Want::Bytes, true) {
+            Ok(opened) => opened,
+            Err(error) if absent(&error) => return Err(Refusal::Conflict(input.to_owned())),
+            Err(error) => return Err(failure(&error, "open", Some(target))),
+        };
+        self.admit(&opened, input, target, Some(FILE_WRITE))?;
+        if is_folder(&opened) {
+            return Err(node(EISDIR, "open", Some(target)));
+        }
+        let mut file = opened.file;
+        let now = fingerprint(&mut file).map_err(|error| failure(&error, "read", None))?;
+        if now.eq_ignore_ascii_case(expected.trim()) {
+            Ok(())
+        } else {
+            Err(Refusal::Conflict(input.to_owned()))
+        }
     }
     /// What `write` answers about `target`, the path `place` let through for `input`.
     pub(super) fn write_at(
@@ -209,6 +230,7 @@ impl Files {
         data: &str,
         base64: bool,
         append: bool,
+        expected: Option<&str>,
     ) -> Result<Json, Refusal> {
         let decoded;
         let bytes = if base64 {
@@ -226,6 +248,9 @@ impl Files {
         }
         {
             let _turn = self.queues.wait(&[&target], &self.home);
+            if let Some(expected) = expected {
+                self.unchanged(input, &target, expected)?;
+            }
             let record = self.history.begin(FILE_WRITE, &[&target])?;
             let (dir, name) = self.above(input, &target, FILE_WRITE, None)?;
             let file = Named {
@@ -401,9 +426,10 @@ impl Files {
         find: &str,
         with: &str,
         every: bool,
+        expected: Option<&str>,
     ) -> Result<Json, Refusal> {
         let (target, _) = self.place(input, cwd, FILE_REPLACE, false)?;
-        self.replace_at(input, target, find, with, every)
+        self.replace_at(input, target, find, with, every, expected)
     }
     /// What `replace` answers about `target`, the path `place` let through for `input`.
     pub(super) fn replace_at(
@@ -413,10 +439,16 @@ impl Files {
         find: &str,
         with: &str,
         every: bool,
+        expected: Option<&str>,
     ) -> Result<Json, Refusal> {
         // From the read to the write: two edits of one file never start from the same text.
         let _turn = self.queues.wait(&[&target], &self.home);
         let original = self.whole(input, &target)?;
+        if let Some(expected) = expected
+            && !fingerprint_of(original.as_bytes()).eq_ignore_ascii_case(expected.trim())
+        {
+            return Err(Refusal::Conflict(input.to_owned()));
+        }
         let places = original.matches(find).count() as u64;
         if places == 0 {
             // A call that is sent again after its first attempt landed is told so, and is no error.
@@ -502,5 +534,171 @@ impl Files {
         read.map_err(|error| failure(&error, "read", None))?;
         // Read as other text and written back, every letter outside ASCII would be lost.
         String::from_utf8(bytes).map_err(|_| Refusal::NotUtf8(input.to_owned()))
+    }
+
+    /// SPEC-016 FR-5: a series of edits of one file, in their order, all of them or none. Each is
+    /// `(target, replacement, allow_multiple)`. The file is written once.
+    pub fn replace_many(
+        &self,
+        input: &str,
+        cwd: &str,
+        edits: &[(String, String, bool)],
+        expected: Option<&str>,
+    ) -> Result<Json, Refusal> {
+        let (target, _) = self.place(input, cwd, FILE_REPLACE, false)?;
+        let _turn = self.queues.wait(&[&target], &self.home);
+        let original = self.whole(input, &target)?;
+        if let Some(expected) = expected
+            && !fingerprint_of(original.as_bytes()).eq_ignore_ascii_case(expected.trim())
+        {
+            return Err(Refusal::Conflict(input.to_owned()));
+        }
+        let mut text = original;
+        let mut replaced = 0u64;
+        for (at, (find, with, every)) in edits.iter().enumerate() {
+            let fail = |why: Refusal| Refusal::Edit {
+                index: at + 1,
+                why: Box::new(why),
+            };
+            let places = text.matches(find.as_str()).count() as u64;
+            if places == 0 {
+                return Err(fail(Refusal::NotFound(input.to_owned())));
+            }
+            if places > 1 && !every {
+                return Err(fail(Refusal::Repeated {
+                    times: places,
+                    input: input.to_owned(),
+                }));
+            }
+            // The text is taken as it is: a BOM and the line ends stay as they were.
+            text = if *every {
+                text.replace(find.as_str(), with)
+            } else {
+                text.replacen(find.as_str(), with, 1)
+            };
+            replaced += if *every { places } else { 1 };
+            if text.len() as u64 > self.max_bytes {
+                return Err(fail(Refusal::TooLarge {
+                    what: "Result",
+                    most: self.max_bytes,
+                }));
+            }
+        }
+        {
+            let record = self.history.begin(FILE_REPLACE, &[&target])?;
+            let (dir, name) = self.above(input, &target, FILE_REPLACE, Some("open"))?;
+            let file = Named {
+                dir: &dir,
+                name,
+                input,
+                target: &target,
+                tool: FILE_REPLACE,
+            };
+            self.swap(&file, text.as_bytes())?;
+            record.commit(self);
+        }
+        let noted = [
+            ("path", Noted::Text(&target)),
+            ("edits", Noted::Count(edits.len() as u64)),
+            ("replacements", Noted::Count(replaced)),
+        ];
+        self.audit(FILE_REPLACE, &noted);
+        Ok(Json::Map(vec![
+            ("path", Json::Str(target)),
+            ("edits", Json::Num(edits.len() as u64)),
+            ("replacements", Json::Num(replaced)),
+        ]))
+    }
+
+    /// SPEC-016 FR-2: `file_copy`, one regular file; the source stays as it is. The copy is written
+    /// beside its destination and then takes its name, as `file_write` writes a whole file.
+    pub fn copy(
+        &self,
+        source: &str,
+        destination: &str,
+        cwd: &str,
+        overwrite: bool,
+    ) -> Result<Json, Refusal> {
+        let (from, _) = self.place(source, cwd, FILE_COPY, false)?;
+        let (to, _) = self.place(destination, cwd, FILE_COPY, false)?;
+        if paths::policy_key(&from, &self.home) == paths::policy_key(&to, &self.home) {
+            return Err(node(EINVAL, "copyfile", Some(&to)));
+        }
+        let _turn = self.queues.wait(&[&from, &to], &self.home);
+        // The source itself, a link not followed: links and folders are not copied.
+        let opened = hold(&from, Want::Bytes, false)
+            .map_err(|error| failure(&error, "copyfile", Some(&from)))?;
+        self.admit(&opened, source, &from, Some(FILE_COPY))?;
+        if is_folder(&opened) {
+            return Err(node(EISDIR, "copyfile", Some(&from)));
+        }
+        if link(&opened) {
+            return Err(node(EINVAL, "copyfile", Some(&from)));
+        }
+        let mut file = opened.file;
+        let size = file
+            .metadata()
+            .map_err(|error| failure(&error, "fstat", None))?
+            .len();
+        if size > self.max_bytes {
+            return Err(Refusal::TooLarge {
+                what: "File",
+                most: self.max_bytes,
+            });
+        }
+        let mut bytes = Vec::new();
+        let read = file.read_to_end(&mut bytes);
+        read.map_err(|error| failure(&error, "read", None))?;
+        drop(file);
+        // The folder of the copy must be there; what has its name already is looked at, not followed.
+        let (dir, name) = self.above(destination, &to, FILE_COPY, Some("copyfile"))?;
+        let facts = Request {
+            access: 0,
+            share: SHARE_ALL,
+            existing: Existing::Open,
+            kind: Kind::Either,
+        };
+        let overwritten = match handles::open_in(&dir.file, OsStr::new(name), facts) {
+            Ok(found) => {
+                let found = held(found);
+                if is_folder(&found) {
+                    return Err(node(EISDIR, "copyfile", Some(&to)));
+                }
+                if link(&found) {
+                    return Err(node(EINVAL, "copyfile", Some(&to)));
+                }
+                if !overwrite {
+                    return Err(node(EEXIST, "copyfile", Some(&to)));
+                }
+                true
+            }
+            Err(error) if absent(&error) => false,
+            Err(error) => return Err(failure(&error, "copyfile", Some(&to))),
+        };
+        {
+            let record = self.history.begin(FILE_COPY, &[&to])?;
+            let copy = Named {
+                dir: &dir,
+                name,
+                input: destination,
+                target: &to,
+                tool: FILE_COPY,
+            };
+            self.swap(&copy, &bytes)?;
+            record.commit(self);
+        }
+        let noted = [
+            ("source", Noted::Text(&from)),
+            ("path", Noted::Text(&to)),
+            ("bytes", Noted::Count(size)),
+            ("overwritten", Noted::Flag(overwritten)),
+        ];
+        self.audit(FILE_COPY, &noted);
+        Ok(Json::Map(vec![
+            ("source", Json::Str(from)),
+            ("destination", Json::Str(to)),
+            ("bytes", Json::Num(size)),
+            ("overwritten", Json::Bool(overwritten)),
+        ]))
     }
 }
