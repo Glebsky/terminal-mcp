@@ -94,7 +94,10 @@ fn refuse(code: StatusCode, message: &'static str) -> Response {
 }
 
 /// `GET /sse`: one stream, one session, one service instance.
-pub async fn open(State(legacy): State<Legacy>) -> Response {
+pub async fn open(
+    State(legacy): State<Legacy>,
+    principal: Option<axum::Extension<crate::access::Principal>>,
+) -> Response {
     let id = session_id();
     let stop = legacy.0.stop.child_token();
     let (inbox, requests) = mpsc::channel(QUEUE);
@@ -119,7 +122,11 @@ pub async fn open(State(legacy): State<Legacy>) -> Response {
     }
     let (registry, tools, key, ended) = (
         legacy.clone(),
-        legacy.0.tools.session(),
+        legacy
+            .0
+            .tools
+            .session()
+            .with_principal(principal.map(|p| p.0)),
         id.clone(),
         stop.clone(),
     );

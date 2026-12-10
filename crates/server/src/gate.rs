@@ -153,6 +153,8 @@ pub struct Gate {
     failures: Arc<Mutex<Failures>>,
     /// The open legacy streams, for a message that names its stream instead of carrying the key.
     streams: Option<crate::legacy::Legacy>,
+    /// SPEC-015: the named tokens (`ACCESS_TOKENS=on`).
+    pub access: Arc<crate::access::Access>,
 }
 impl Gate {
     pub fn with_streams(mut self, streams: crate::legacy::Legacy) -> Gate {
@@ -280,6 +282,17 @@ impl Settings {
             }
             Some(_) => return Err("HISTORY must be on or off"),
         };
+        // SPEC-015: named access tokens (`ACCESS_TOKENS=on`).
+        let access = match settings::var("ACCESS_TOKENS")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => None,
+            Some("on") => {
+                Some(crate::access::default_dir().ok_or("ACCESS_TOKENS=on needs LOCALAPPDATA")?)
+            }
+            Some(_) => return Err("ACCESS_TOKENS must be on or off"),
+        };
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -364,16 +377,17 @@ impl Settings {
         // What belongs to the server itself. The environment file is located, never read.
         let home = cwd;
         let named = |key: &str| value(key, "").trim_matches(text::js_space).to_owned();
+        // The folders of the history and of the tokens are closed to the tools like server configuration.
+        let mut protected = value("PROTECTED_PATHS", "");
+        for dir in history.iter().chain(access.iter()) {
+            protected = format!("{protected};{}", dir.display());
+        }
         let files = Files::new(
             workspace,
             home,
             &named("DOTENV_PATH"),
             &named("AUDIT_LOG_FILE"),
-            &match &history {
-                // The history folder is closed to the tools like server configuration.
-                Some(dir) => format!("{};{}", value("PROTECTED_PATHS", ""), dir.display()),
-                None => value("PROTECTED_PATHS", ""),
-            },
+            &protected,
             positive(settings::var("MAX_FILE_BYTES").as_deref(), 10_485_760),
         )
         .with_full_access(full_access)
@@ -396,6 +410,10 @@ impl Settings {
                     count: 0,
                 })),
                 streams: None,
+                access: match access {
+                    Some(dir) => crate::access::Access::open(dir)?,
+                    None => crate::access::Access::off(),
+                },
             },
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
@@ -543,6 +561,41 @@ impl Gate {
         false
     }
 
+    /// SPEC-015: the live token the request carries, by the ways in that are turned on.
+    fn token(
+        &self,
+        h: &axum::http::HeaderMap,
+        query: Option<&str>,
+    ) -> Option<crate::access::Principal> {
+        if !self.access.on() || self.methods.none {
+            return None;
+        }
+        if self.methods.bearer {
+            let authorization = h
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let bearer = authorization
+                .split_once(' ')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
+                .map(|(_, v)| v.trim_start())
+                .unwrap_or("");
+            let alt = h
+                .get("x-api-key")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if let Some(who) = self.access.find(bearer).or_else(|| self.access.find(alt)) {
+                return Some(who);
+            }
+        }
+        if self.methods.query
+            && let Some(given) = query_key(query)
+        {
+            return self.access.find(&given);
+        }
+        None
+    }
+
     /// One more failure in the current minute; `Some(seconds)` once the limit is passed.
     fn failed(&self) -> Option<u64> {
         let mut f = self
@@ -563,7 +616,7 @@ impl Gate {
     }
 }
 
-pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Response {
+pub async fn authorize(State(gate): State<Gate>, mut req: Request, next: Next) -> Response {
     let h = req.headers();
     // The first Host is the one judged, as Node keeps the first of several.
     let host = h
@@ -604,6 +657,31 @@ pub async fn authorize(State(gate): State<Gate>, req: Request, next: Next) -> Re
         return next.run(req).await;
     }
     if gate.admits(h, req.uri().query()) {
+        // SPEC-015 FR-5: with tokens on, the old key is a way in of its own name.
+        if gate.access.on() && !gate.methods.none {
+            let who = crate::access::Principal {
+                id: "legacy-key".to_owned(),
+                name: "legacy-key".to_owned(),
+                read_only: false,
+                legacy: true,
+            };
+            let _ = gate.access.spend(&who);
+            req.extensions_mut().insert(who);
+        }
+        return next.run(req).await;
+    }
+    if let Some(who) = gate.token(h, req.uri().query()) {
+        if let Err(seconds) = gate.access.spend(&who) {
+            let mut r = reject(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests for this token",
+            );
+            if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+                r.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+            return r;
+        }
+        req.extensions_mut().insert(who);
         return next.run(req).await;
     }
     if let Some(seconds) = gate.failed() {

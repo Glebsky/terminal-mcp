@@ -416,7 +416,11 @@ fn read_until_stop(
                             }
                         }
                         // SPEC-014: a command of the history, answered on its own thread.
-                        Some(kind) if kind.starts_with("history:") => history(v),
+                        Some(kind)
+                            if kind.starts_with("history:") || kind.starts_with("token:") =>
+                        {
+                            history(v)
+                        }
                         _ => {}
                     }
                 }
@@ -439,6 +443,7 @@ pub fn watch_parent(
     monitor: Monitor,
     approvals: crate::approval::Approvals,
     files: std::sync::Arc<crate::files::Files>,
+    access: std::sync::Arc<crate::access::Access>,
 ) -> io::Result<()> {
     std::thread::Builder::new()
         .name("desktop-control".into())
@@ -448,9 +453,17 @@ pub fn watch_parent(
                 |on| monitor.set(on),
                 |id, allow| approvals.respond(id, allow),
                 |frame| {
-                    let files = files.clone();
+                    let (files, access) = (files.clone(), access.clone());
                     std::thread::spawn(move || {
-                        let _ = emit(files.history_command(&frame));
+                        let token = frame["type"]
+                            .as_str()
+                            .is_some_and(|k| k.starts_with("token:"));
+                        let answer = if token {
+                            access.command(&frame)
+                        } else {
+                            files.history_command(&frame)
+                        };
+                        let _ = emit(answer);
                     });
                 },
             );

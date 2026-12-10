@@ -30,6 +30,9 @@ pub struct NativeTools {
     shared: Arc<Mutex<String>>,
     /// SPEC-014: the session what these tools change is recorded under.
     session: Arc<str>,
+    /// SPEC-015: the tokens, and the token a legacy SSE session came in with.
+    access: Arc<crate::access::Access>,
+    principal: Option<crate::access::Principal>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
     limits: terminal::Limits,
     /// SPEC-013: the calls that wait for the owner; off unless the server turned them on.
@@ -98,6 +101,8 @@ impl NativeTools {
             catalog: Arc::new(catalog),
             shared: scope.clone(),
             session: session_id("p"),
+            access: crate::access::Access::off(),
+            principal: None,
             scope,
         })
     }
@@ -114,15 +119,52 @@ impl NativeTools {
             scope: Arc::new(Mutex::new(held(&self.scope).clone())),
             shared: self.shared.clone(),
             session: session_id("s"),
+            access: self.access.clone(),
+            principal: None,
             limits: self.limits,
             approvals: self.approvals.clone(),
         }
+    }
+    /// SPEC-015: the named tokens.
+    pub fn with_access(mut self, access: Arc<crate::access::Access>) -> Self {
+        self.access = access;
+        self
+    }
+    /// SPEC-015: the token a legacy SSE session came in with.
+    pub fn with_principal(mut self, principal: Option<crate::access::Principal>) -> Self {
+        self.principal = principal;
+        self
     }
     pub fn with_approvals(mut self, approvals: approval::Approvals) -> Self {
         self.approvals = approvals;
         self
     }
     /// SPEC-013: `Ok` when the call may run, `Err` with the refusal when the owner did not allow it.
+    /// SPEC-015 FR-6, FR-8: a token that was revoked or has ended stops here, a `read` token may call
+    /// only the tools without risk; then the owner's approval (SPEC-013).
+    async fn admit(
+        &self,
+        tool: &str,
+        args: Option<&Map<String, Value>>,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<(), String> {
+        let who = context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<crate::access::Principal>())
+            .cloned()
+            .or_else(|| self.principal.clone());
+        if let Some(who) = who.as_ref().filter(|who| !who.legacy) {
+            if !self.access.still(&who.id) {
+                return Err("Unauthorized: this token was revoked or has expired".to_owned());
+            }
+            if who.read_only && approval::risk(tool, args, None) != approval::Risk::None {
+                self.access.refused(who, tool);
+                return Err(format!("This token may only read: {tool} is not allowed"));
+            }
+        }
+        self.approve(tool, args, &context.ct).await
+    }
     async fn approve(
         &self,
         tool: &str,
@@ -373,10 +415,7 @@ impl ServerHandler for NativeTools {
             .copied()
             .find(|t| *t == args.name && self.files.workspace().enabled(t))
         {
-            if let Err(text) = self
-                .approve(name, args.arguments.as_ref(), &context.ct)
-                .await
-            {
+            if let Err(text) = self.admit(name, args.arguments.as_ref(), &context).await {
                 return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
             }
             let cwd = held(&self.scope).clone();
@@ -401,10 +440,7 @@ impl ServerHandler for NativeTools {
             .tool(&args.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
         let block = |text: String| vec![ContentBlock::text(text)];
-        if let Err(text) = self
-            .approve(tool, args.arguments.as_ref(), &context.ct)
-            .await
-        {
+        if let Err(text) = self.admit(tool, args.arguments.as_ref(), &context).await {
             return Ok(CallToolResult::error(block(text)).into());
         }
         if tool == TERMINAL_EXECUTE {

@@ -18,6 +18,9 @@ The receiver ignores unknown event types and non-JSON control lines rather than 
 | `{"type":"history:list","request_id":"<r>","session":"<s>","limit":200}` | SPEC-014, Rust server with `HISTORY=on` only: the recorded operations, newest first; `session` and `limit` are optional. |
 | `{"type":"history:rollback","request_id":"<r>","id":"<operation>"}` | Puts one operation back while its paths are as it left them. |
 | `{"type":"history:rollback_session","request_id":"<r>","session":"<s>"}` | Puts back every operation of a session, newest first; refused with `BARRIER` when `terminal_execute` ran in it. |
+| `{"type":"token:create","request_id":"<r>","name":"Cursor","scope":"read","limit_per_min":1200,"expires_in_days":30}` | SPEC-015, Rust server with `ACCESS_TOKENS=on` only: a named token; `scope` is `read` or `full`, `limit_per_min` and `expires_in_days` are optional. |
+| `{"type":"token:list","request_id":"<r>"}` | The tokens, without their secrets or hashes. |
+| `{"type":"token:revoke","request_id":"<r>","id":"<token id>"}` | Revokes a token; it stops at the next request. |
 
 ## Events: server → desktop
 
@@ -29,6 +32,7 @@ The receiver ignores unknown event types and non-JSON control lines rather than 
 | `approval:request` | SPEC-013, Rust server with `APPROVALS=on` only. `id` (32 hex characters), `tool`, `risk` (`low`, `high`, `critical`), `cwd`, `summary` (the arguments that tell what the call does, masked like every output, at most 2000 characters), `expires_in_ms`. The call does not start until `approval:response` allows it. |
 | `approval:closed` | `id`, `outcome`: `allow`, `deny`, `timeout`, `unavailable`, `cancel` or `shutdown`. The card for `id` is taken away. |
 | `history:result` | SPEC-014: the answer to one `history:*` command with its `request_id`: `ok`, and `items` (operations with `id`, `session`, `tool`, `time_ms`, `rolled_back`, `barrier`, `paths` with `kind`, `size` and `sha` before and after) or `done`; on failure `error` (`OFF`, `MISSING`, `ALREADY`, `CONFLICT`, `BARRIER`, `REFUSED`, `FAILED`, `INVALID`), `message` and sometimes `path`. File contents are never sent. |
+| `token:result` | SPEC-015: the answer to one `token:*` command with its `request_id`: `ok`, and `tokens` (each with `id`, `name`, `scope`, `limit_per_min`, `created_at_ms`, `expires_at_ms`, `revoked_at_ms`, `live`) or `token`; only the answer to `token:create` carries `secret`, once. On failure `error` (`OFF`, `INVALID`, `TAKEN`, `MISSING`, `FAILED`) and `message`. |
 | `monitor:snapshot` | `snapshot` object as below. Only when monitoring is enabled and a control channel is attached. Not displayed as a log line. |
 
 A monitor snapshot has numeric `received`, `sent` (bytes this interval), `totalReceived`, `totalSent`, `totalRequests`, `activeRequests`, `activeSse`, `activeHttp`, `sampledAt` (Unix epoch ms); `recentClients` and `operations` are arrays. A recent client contains `client`, `displayName`, optional `version`, `peer`, `operation`, `lastSeen` (ISO timestamp), and `requests` (number). An operation contains `operation`, `received`, `sent`. The counter semantics and cadence are unchanged. Extra fields do not require a renderer update. A disconnected child is never sent commands through a closed input pipe.

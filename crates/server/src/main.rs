@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod access;
 mod approval;
 mod browser;
 mod control;
@@ -159,8 +160,11 @@ async fn run() -> Result<(), Failure> {
     let approvals = approval::Approvals::new(settings.approvals, shell, stop.clone());
     let tools = handler::NativeTools::new(settings.files)
         .map_err(|_| fail("Cannot build the native tool catalog"))?
-        .with_approvals(approvals.clone());
+        .with_approvals(approvals.clone())
+        .with_access(settings.gate.access.clone());
     let files = tools.files_handle();
+    let access = settings.gate.access.clone();
+    access.attach(files.clone());
     let monitor = control::Monitor::new();
     let legacy = legacy::Legacy::new(
         tools.clone(),
@@ -213,7 +217,7 @@ async fn run() -> Result<(), Failure> {
             }
         });
     }
-    control::watch_parent(stop.clone(), monitor.clone(), approvals, files)
+    control::watch_parent(stop.clone(), monitor.clone(), approvals, files, access)
         .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     println!("MCP Terminal listening on http://{host}:{port}/mcp");
     println!("{mode_line}");
