@@ -178,6 +178,8 @@ fn menu(app: &AppHandle, status: &Value) -> tauri::Result<Menu<Wry>> {
     });
     // SPEC-014: the history panel over the window.
     items.push(Box::new(item("history", "История…", running)?));
+    // SPEC-015: the tokens panel over the window.
+    items.push(Box::new(item("tokens", "Токены…", running)?));
     items.push(Box::new(item("restart", "Перезапустить сервер", running)?));
     items.push(Box::new(separator()?));
     items.push(Box::new(CheckMenuItem::with_id(
@@ -243,6 +245,10 @@ fn chosen(app: &AppHandle, id: &str) {
         "history" => {
             show(app);
             let _ = app.emit("history:open", ());
+        }
+        "tokens" => {
+            show(app);
+            let _ = app.emit("tokens:open", ());
         }
         "quit" => quit(app),
         _ => {}

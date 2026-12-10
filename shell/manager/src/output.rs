@@ -235,7 +235,8 @@ pub fn event(frame: &str) -> Option<Event> {
                 "expires_in_ms": expires,
             })))
         }
-        "history:result" => message
+        // SPEC-015: `token:result` goes the same way; its secret is never logged.
+        "history:result" | "token:result" => message
             .get("request_id")
             .is_some_and(Value::is_string)
             .then(|| Event::HistoryResult(serde_json::json!(message))),

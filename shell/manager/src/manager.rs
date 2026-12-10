@@ -332,6 +332,9 @@ impl Manager {
             "history:list",
             "history:rollback",
             "history:rollback_session",
+            "token:create",
+            "token:list",
+            "token:revoke",
         ]
         .contains(&kind)
         {
@@ -339,13 +342,18 @@ impl Manager {
         }
         let mut command =
             json!({ "type": kind, "request_id": frame["request_id"].as_str().unwrap_or_default() });
-        for key in ["id", "session"] {
+        for key in ["id", "session", "name", "scope"] {
             if let Some(text) = frame[key].as_str() {
                 command[key] = json!(text);
             }
         }
         if let Some(limit) = frame["limit"].as_u64() {
             command["limit"] = json!(limit.min(500));
+        }
+        for key in ["limit_per_min", "expires_in_days"] {
+            if let Some(number) = frame[key].as_u64() {
+                command[key] = json!(number);
+            }
         }
         let mut state = lock(&self.inner.state);
         state

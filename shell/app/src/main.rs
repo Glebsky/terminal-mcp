@@ -57,7 +57,12 @@ impl Sink for ToWindow {
     }
 
     fn history(&self, frame: &Value) {
-        let _ = self.app.emit("history:event", frame);
+        let name = if frame["type"] == "token:result" {
+            "token:event"
+        } else {
+            "history:event"
+        };
+        let _ = self.app.emit(name, frame);
     }
 }
 

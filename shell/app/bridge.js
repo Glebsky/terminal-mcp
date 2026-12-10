@@ -228,6 +228,105 @@
     drawHistory();
   });
 
+  // SPEC-015: the tokens panel, opened from the tray. A new token is shown once and kept nowhere.
+  var TWORDS = {
+    en: { title: 'Access tokens', close: 'Close', create: 'Create', revoke: 'Revoke', name: 'Name', limit: 'Requests per minute', days: 'Days (0: no end)', read: 'read only', full: 'full', copy: 'Copy', once: 'Copy the token now: it is shown only once.', empty: 'No tokens yet.', gone: 'revoked or ended' },
+    ru: { title: 'Токены доступа', close: 'Закрыть', create: 'Создать', revoke: 'Отозвать', name: 'Имя', limit: 'Запросов в минуту', days: 'Дней (0: без срока)', read: 'только чтение', full: 'полный', copy: 'Копировать', once: 'Скопируйте токен сейчас: он показывается один раз.', empty: 'Токенов пока нет.', gone: 'отозван или истёк' },
+    uk: { title: 'Токени доступу', close: 'Закрити', create: 'Створити', revoke: 'Відкликати', name: 'Назва', limit: 'Запитів за хвилину', days: 'Днів (0: без терміну)', read: 'лише читання', full: 'повний', copy: 'Копіювати', once: 'Скопіюйте токен зараз: його показують лише раз.', empty: 'Токенів поки немає.', gone: 'відкликано або закінчився' },
+  };
+  var tokensOpen = false;
+  var tokenList = [];
+  var tokenNote = '';
+  var tokenSecret = '';
+  function twords() {
+    var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    return TWORDS[lang] || TWORDS.en;
+  }
+  function tokenAsk(frame) {
+    asked += 1;
+    frame.request_id = 'ui-' + asked;
+    invoke('history_command', { frame: frame }).catch(function (error) { console.error('history_command', error); });
+  }
+  var BUTTON = 'padding:5px 11px;border-radius:6px;border:1px solid #555;background:#2b2d33;color:#eee;cursor:pointer';
+  var FIELD = 'padding:5px 8px;border-radius:6px;border:1px solid #555;background:#15161a;color:#eee';
+  function drawTokens() {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', drawTokens, { once: true }); return; }
+    var old = document.getElementById('mcp-tokens');
+    if (old) old.remove();
+    if (!tokensOpen) { tokenSecret = ''; return; }
+    var w = twords();
+    var veil = element('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px system-ui,sans-serif');
+    veil.id = 'mcp-tokens';
+    var box = element('div', 'width:min(720px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
+    var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
+    head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
+    var close = element('button', BUTTON, w.close);
+    close.onclick = function () { tokensOpen = false; drawTokens(); };
+    head.appendChild(close);
+    box.appendChild(head);
+    if (tokenSecret) {
+      var shown = element('div', 'margin-bottom:10px;padding:10px;border-radius:6px;background:#2a2616;border:1px solid #f5a524');
+      shown.appendChild(element('div', 'margin-bottom:6px', w.once));
+      shown.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;margin-bottom:6px', tokenSecret));
+      var copy = element('button', BUTTON, w.copy);
+      var secret = tokenSecret;
+      copy.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(secret).catch(function () {}); };
+      shown.appendChild(copy);
+      box.appendChild(shown);
+    }
+    if (tokenNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', tokenNote));
+    var form = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px');
+    var name = element('input', FIELD + ';flex:1;min-width:140px');
+    name.placeholder = w.name;
+    name.maxLength = 64;
+    var scope = element('select', FIELD);
+    [['read', w.read], ['full', w.full]].forEach(function (o) { var opt = element('option', '', o[1]); opt.value = o[0]; scope.appendChild(opt); });
+    var limit = element('input', FIELD + ';width:90px');
+    limit.type = 'number'; limit.min = '1'; limit.value = '1200'; limit.title = w.limit;
+    var days = element('input', FIELD + ';width:70px');
+    days.type = 'number'; days.min = '0'; days.value = '0'; days.title = w.days;
+    var create = element('button', BUTTON, w.create);
+    create.onclick = function () {
+      tokenAsk({ type: 'token:create', name: name.value, scope: scope.value, limit_per_min: Math.max(1, Math.floor(Number(limit.value) || 1200)), expires_in_days: Math.max(0, Math.floor(Number(days.value) || 0)) });
+    };
+    [name, scope, limit, days, create].forEach(function (n) { form.appendChild(n); });
+    box.appendChild(form);
+    if (!tokenList.length) box.appendChild(element('div', 'opacity:.7', w.empty));
+    tokenList.forEach(function (token) {
+      var row = element('div', 'border-top:1px solid #333;padding:8px 0;display:flex;justify-content:space-between;gap:8px;align-items:center');
+      var end = token.expires_at_ms ? ' · → ' + new Date(Number(token.expires_at_ms)).toLocaleDateString() : '';
+      row.appendChild(element('div', token.live ? '' : 'opacity:.5', String(token.name) + ' · ' + (token.scope === 'full' ? w.full : w.read) + ' · ' + token.limit_per_min + '/min' + end + (token.live ? '' : ' · ' + w.gone)));
+      if (token.live) {
+        var revoke = element('button', BUTTON, w.revoke);
+        revoke.onclick = function () { tokenAsk({ type: 'token:revoke', id: String(token.id) }); };
+        row.appendChild(revoke);
+      }
+      box.appendChild(row);
+    });
+    veil.appendChild(box);
+    document.body.appendChild(veil);
+  }
+  tauri.event.listen('tokens:open', function () {
+    tokensOpen = true;
+    tokenNote = '';
+    tokenSecret = '';
+    drawTokens();
+    tokenAsk({ type: 'token:list' });
+  });
+  tauri.event.listen('token:event', function (message) {
+    var frame = message.payload || {};
+    if (Array.isArray(frame.tokens)) {
+      tokenList = frame.tokens;
+    } else if (frame.ok) {
+      tokenNote = '';
+      if (frame.secret) tokenSecret = String(frame.secret);
+      tokenAsk({ type: 'token:list' });
+    } else {
+      tokenNote = String(frame.error || '') + ': ' + String(frame.message || '');
+    }
+    drawTokens();
+  });
+
   // WebView2 does not act on -webkit-app-region, so the title bar is dragged from here: a press of
   // the main button on .drag-region outside .no-drag moves the window, a double click maximises it.
   document.addEventListener('mousedown', function (event) {
