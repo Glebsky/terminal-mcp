@@ -26,6 +26,8 @@ pub trait Sink: Send + Sync {
     fn snapshot(&self, snapshot: &Value);
     /// SPEC-013: `approval:request` or `approval:closed` for the card in the window.
     fn approval(&self, _frame: &Value) {}
+    /// SPEC-014: `history:result` for the history panel in the window.
+    fn history(&self, _frame: &Value) {}
 }
 
 /// Which server is started.
@@ -322,6 +324,36 @@ impl Manager {
         })
     }
 
+    /// SPEC-014: one `history:*` command of the window for the running child. Only the known commands
+    /// and their fields go through. False when no child runs or it could not be written.
+    pub fn history(&self, frame: &Value) -> bool {
+        let kind = frame["type"].as_str().unwrap_or_default();
+        if ![
+            "history:list",
+            "history:rollback",
+            "history:rollback_session",
+        ]
+        .contains(&kind)
+        {
+            return false;
+        }
+        let mut command =
+            json!({ "type": kind, "request_id": frame["request_id"].as_str().unwrap_or_default() });
+        for key in ["id", "session"] {
+            if let Some(text) = frame[key].as_str() {
+                command[key] = json!(text);
+            }
+        }
+        if let Some(limit) = frame["limit"].as_u64() {
+            command["limit"] = json!(limit.min(500));
+        }
+        let mut state = lock(&self.inner.state);
+        state
+            .child
+            .as_mut()
+            .is_some_and(|child| child.send(&command))
+    }
+
     /// Starts the server unless it is there already. Only `server:ready` makes it "running".
     pub fn start(&self) -> Outcome {
         let inner = &self.inner;
@@ -577,6 +609,7 @@ impl Inner {
                     self.sink.approval(&frame);
                 }
             }
+            Event::HistoryResult(frame) => self.sink.history(&frame),
             Event::ApprovalClosed { id, outcome } => {
                 state.approvals.retain(|(waiting, _)| *waiting != id);
                 self.sink

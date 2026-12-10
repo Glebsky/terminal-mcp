@@ -139,6 +139,95 @@
     render();
   });
 
+  // SPEC-014: the history panel, opened from the tray. It asks the server through the shell and
+  // shows paths, sizes and fingerprints only; text is set as text.
+  var HWORDS = {
+    en: { title: 'History', close: 'Close', undo: 'Roll back', session: 'Roll back session', empty: 'Nothing recorded yet.', done: 'Rolled back.', none: 'none', back: 'rolled back', barrier: 'command: the session cannot be rolled back past it' },
+    ru: { title: 'История', close: 'Закрыть', undo: 'Откатить', session: 'Откатить сессию', empty: 'Пока ничего не записано.', done: 'Откачено.', none: 'нет', back: 'откачено', barrier: 'команда: сессию дальше не откатить' },
+    uk: { title: 'Історія', close: 'Закрити', undo: 'Відкотити', session: 'Відкотити сесію', empty: 'Поки нічого не записано.', done: 'Відкочено.', none: 'немає', back: 'відкочено', barrier: 'команда: сесію далі не відкотити' },
+  };
+  var historyOpen = false;
+  var historyItems = [];
+  var historyNote = '';
+  var asked = 0;
+  function hwords() {
+    var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    return HWORDS[lang] || HWORDS.en;
+  }
+  function ask(frame) {
+    asked += 1;
+    frame.request_id = 'ui-' + asked;
+    invoke('history_command', { frame: frame }).catch(function (error) { console.error('history_command', error); });
+  }
+  function state(s, w) {
+    if (!s || s.kind === 'none') return w.none;
+    return s.kind + ' ' + (s.size === undefined || s.size === null ? '' : s.size + ' B ') + String(s.sha || '').slice(0, 12);
+  }
+  function drawHistory() {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', drawHistory, { once: true }); return; }
+    var old = document.getElementById('mcp-history');
+    if (old) old.remove();
+    if (!historyOpen) return;
+    var w = hwords();
+    var veil = element('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px system-ui,sans-serif');
+    veil.id = 'mcp-history';
+    var box = element('div', 'width:min(760px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
+    var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
+    head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
+    var close = element('button', 'padding:6px 12px;border-radius:6px;border:1px solid #555;background:#2b2d33;color:#eee;cursor:pointer', w.close);
+    close.onclick = function () { historyOpen = false; drawHistory(); };
+    head.appendChild(close);
+    box.appendChild(head);
+    if (historyNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', historyNote));
+    if (!historyItems.length) box.appendChild(element('div', 'opacity:.7', w.empty));
+    var sessions = {};
+    historyItems.forEach(function (item) {
+      var row = element('div', 'border-top:1px solid #333;padding:8px 0');
+      var top = element('div', 'display:flex;justify-content:space-between;gap:8px;align-items:center');
+      var when = new Date(Number(item.time_ms || 0)).toLocaleString();
+      top.appendChild(element('div', 'font-weight:600', when + ' · ' + item.tool + (item.rolled_back ? ' · ' + w.back : '')));
+      if (!item.rolled_back && !item.barrier) {
+        var undo = element('button', 'padding:4px 10px;border-radius:6px;border:1px solid #555;background:#2b2d33;color:#eee;cursor:pointer', w.undo);
+        undo.onclick = function () { ask({ type: 'history:rollback', id: String(item.id) }); };
+        top.appendChild(undo);
+      }
+      row.appendChild(top);
+      if (item.barrier) row.appendChild(element('div', 'opacity:.7', w.barrier));
+      (item.paths || []).forEach(function (p) {
+        row.appendChild(element('div', 'opacity:.85;word-break:break-all;font-family:Consolas,monospace;font-size:12px', String(p.path) + '  ' + state(p.before, w) + ' → ' + state(p.after, w)));
+      });
+      var s = String(item.session || '');
+      if (s && !sessions[s]) {
+        sessions[s] = true;
+        var whole = element('button', 'margin-top:6px;padding:4px 10px;border-radius:6px;border:1px solid #555;background:#2b2d33;color:#eee;cursor:pointer', w.session + ' ' + s);
+        whole.onclick = function () { ask({ type: 'history:rollback_session', session: s }); };
+        row.appendChild(whole);
+      }
+      box.appendChild(row);
+    });
+    veil.appendChild(box);
+    document.body.appendChild(veil);
+  }
+  tauri.event.listen('history:open', function () {
+    historyOpen = true;
+    historyNote = '';
+    drawHistory();
+    ask({ type: 'history:list', limit: 50 });
+  });
+  tauri.event.listen('history:event', function (message) {
+    var frame = message.payload || {};
+    if (Array.isArray(frame.items)) {
+      historyItems = frame.items;
+    } else if (frame.ok) {
+      historyNote = hwords().done;
+      ask({ type: 'history:list', limit: 50 });
+    } else {
+      historyNote = String(frame.error || '') + ': ' + String(frame.message || '');
+      if (frame.error === 'CONFLICT' || frame.error === 'FAILED') ask({ type: 'history:list', limit: 50 });
+    }
+    drawHistory();
+  });
+
   // WebView2 does not act on -webkit-app-region, so the title bar is dragged from here: a press of
   // the main button on .drag-region outside .no-drag moves the window, a double click maximises it.
   document.addEventListener('mousedown', function (event) {

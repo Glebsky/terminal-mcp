@@ -55,6 +55,10 @@ impl Sink for ToWindow {
             let _ = self.app.run_on_main_thread(move || tray::attention(&app));
         }
     }
+
+    fn history(&self, frame: &Value) {
+        let _ = self.app.emit("history:event", frame);
+    }
 }
 
 /// Opens an address in the browser. Only http and https, and nothing a command line could read as
@@ -148,6 +152,12 @@ fn approval_answer(shell: State<'_, Shell>, id: String, allow: bool) -> bool {
     shell.manager.answer(&id, allow)
 }
 
+/// SPEC-014: a command of the history panel for the running server.
+#[tauri::command(async)]
+fn history_command(shell: State<'_, Shell>, frame: Value) -> bool {
+    shell.manager.history(&frame)
+}
+
 #[tauri::command]
 fn window_minimize(window: WebviewWindow) {
     let _ = window.minimize();
@@ -225,6 +235,7 @@ fn main() {
             logs_clear,
             monitor_set,
             approval_answer,
+            history_command,
             window_minimize,
             window_toggle_maximize,
             window_start_drag,

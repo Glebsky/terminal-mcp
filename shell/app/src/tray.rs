@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::sync::atomic::Ordering;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const TRAY: &str = "main";
 pub const WINDOW: &str = "main";
@@ -176,6 +176,8 @@ fn menu(app: &AppHandle, status: &Value) -> tauri::Result<Menu<Wry>> {
     } else {
         Box::new(item("start", "Запустить сервер", !starting)?)
     });
+    // SPEC-014: the history panel over the window.
+    items.push(Box::new(item("history", "История…", running)?));
     items.push(Box::new(item("restart", "Перезапустить сервер", running)?));
     items.push(Box::new(separator()?));
     items.push(Box::new(CheckMenuItem::with_id(
@@ -237,6 +239,10 @@ fn chosen(app: &AppHandle, id: &str) {
                 manager.note(format!("Start with Windows was not changed: {error}"));
             }
             refresh(app, &status);
+        }
+        "history" => {
+            show(app);
+            let _ = app.emit("history:open", ());
         }
         "quit" => quit(app),
         _ => {}

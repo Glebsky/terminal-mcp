@@ -160,6 +160,8 @@ pub enum Event {
     Snapshot(Value),
     /// SPEC-013: a call waits for the owner; the frame as the window gets it.
     Approval(Value),
+    /// SPEC-014: the answer to one `history:*` command, as the server sent it.
+    HistoryResult(Value),
     /// SPEC-013: the call with this `id` no longer waits.
     ApprovalClosed {
         id: String,
@@ -233,6 +235,10 @@ pub fn event(frame: &str) -> Option<Event> {
                 "expires_in_ms": expires,
             })))
         }
+        "history:result" => message
+            .get("request_id")
+            .is_some_and(Value::is_string)
+            .then(|| Event::HistoryResult(serde_json::json!(message))),
         "approval:closed" => Some(Event::ApprovalClosed {
             id: approval_id(message.get("id"))?.to_owned(),
             outcome: text("outcome").unwrap_or("unavailable").to_owned(),
