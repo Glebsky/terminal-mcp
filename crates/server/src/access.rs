@@ -17,6 +17,8 @@ const WINDOW_MS: u64 = 60_000;
 const DEFAULT_LIMIT: u64 = 1200;
 const MOST_LIMIT: u64 = 100_000;
 const FILE: &str = "tokens.json";
+/// How long an ended OAuth access token is kept: a little past its refresh token.
+const KEEP_OAUTH_MS: u64 = 31 * 86_400_000;
 
 /// Who a request came in as.
 #[derive(Clone, Debug)]
@@ -27,6 +29,8 @@ pub struct Principal {
     pub read_only: bool,
     /// The old `MCP_API_KEY`, kept as a way in by the owner's decision.
     pub legacy: bool,
+    /// An access token of an OAuth client (SPEC-015, second slice): only in the Authorization header.
+    pub oauth: bool,
 }
 
 fn now_ms() -> u64 {
@@ -130,6 +134,7 @@ impl Access {
                     name: token["name"].as_str().unwrap_or_default().to_owned(),
                     read_only: token["scope"] != "full",
                     legacy: false,
+                    oauth: token["kind"] == "oauth",
                 });
             }
         }
@@ -221,6 +226,7 @@ impl Access {
     fn public(token: &Value) -> Value {
         json!({
             "id": token["id"], "name": token["name"], "scope": token["scope"],
+            "kind": token["kind"].as_str().unwrap_or("named"),
             "limit_per_min": token["limit_per_min"], "created_at_ms": token["created_at_ms"],
             "expires_at_ms": token["expires_at_ms"], "revoked_at_ms": token["revoked_at_ms"],
             "live": Self::live(token, now_ms()),
@@ -278,7 +284,7 @@ impl Access {
         let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         if tokens
             .iter()
-            .any(|t| t["name"] == name.as_str() && Self::live(t, now))
+            .any(|t| t["name"] == name.as_str() && t["kind"] != "oauth" && Self::live(t, now))
         {
             return json!({ "ok": false, "error": "TAKEN", "message": "A live token already has this name" });
         }
@@ -303,6 +309,63 @@ impl Access {
             ],
         );
         json!({ "ok": true, "token": Self::public(&token), "secret": secret })
+    }
+    /// SPEC-015 FR-8: the access token of an OAuth client, a named token of kind `oauth` that ends
+    /// in `ttl_ms`. Ended OAuth tokens are pruned as new ones come.
+    pub fn issue(&self, name: &str, read_only: bool, ttl_ms: u64) -> Option<(String, String)> {
+        if !self.on() {
+            return None;
+        }
+        let mut random = [0u8; 48];
+        getrandom::fill(&mut random).ok()?;
+        let secret = format!(
+            "mt_{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&random[..32])
+        );
+        let id = hex(&random[32..]);
+        let now = now_ms();
+        let scope = if read_only { "read" } else { "full" };
+        let token = json!({
+            "id": id, "name": name, "kind": "oauth", "hash": digest(&secret), "scope": scope,
+            "limit_per_min": DEFAULT_LIMIT, "created_at_ms": now, "expires_at_ms": now + ttl_ms,
+            "revoked_at_ms": null,
+        });
+        let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next: Vec<Value> = tokens
+            .iter()
+            .filter(|t| {
+                t["kind"] != "oauth"
+                    || t["expires_at_ms"]
+                        .as_u64()
+                        .is_some_and(|end| end + KEEP_OAUTH_MS > now)
+            })
+            .cloned()
+            .collect();
+        next.push(token);
+        self.save(&next).ok()?;
+        *tokens = next;
+        drop(tokens);
+        self.audit(
+            "TOKEN_CREATE",
+            &[
+                ("id", Noted::Text(&id)),
+                ("name", Noted::Text(name)),
+                ("scope", Noted::Text(scope)),
+                ("kind", Noted::Text("oauth")),
+            ],
+        );
+        Some((secret, id))
+    }
+    /// Whether the owner revoked the token `id`; an ended or pruned one is not revoked.
+    pub fn revoked(&self, id: &str) -> bool {
+        let tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        tokens
+            .iter()
+            .any(|t| t["id"] == id && !t["revoked_at_ms"].is_null())
+    }
+    /// The end of an OAuth chain (FR-9): the token stops, with no answer to give.
+    pub fn revoke_quietly(&self, id: &str) {
+        let _ = self.revoke(id);
     }
     fn revoke(&self, id: &str) -> Value {
         let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());

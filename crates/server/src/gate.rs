@@ -155,6 +155,8 @@ pub struct Gate {
     streams: Option<crate::legacy::Legacy>,
     /// SPEC-015: the named tokens (`ACCESS_TOKENS=on`).
     pub access: Arc<crate::access::Access>,
+    /// SPEC-015, second slice: OAuth 2.1 (`OAUTH=on`).
+    pub oauth: bool,
 }
 impl Gate {
     pub fn with_streams(mut self, streams: crate::legacy::Legacy) -> Gate {
@@ -293,6 +295,16 @@ impl Settings {
             }
             Some(_) => return Err("ACCESS_TOKENS must be on or off"),
         };
+        // SPEC-015, second slice: OAuth 2.1 on top of the named tokens.
+        let oauth = match settings::var("OAUTH")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") if access.is_some() => true,
+            Some("on") => return Err("OAUTH=on needs ACCESS_TOKENS=on"),
+            Some(_) => return Err("OAUTH must be on or off"),
+        };
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -414,6 +426,7 @@ impl Settings {
                     Some(dir) => crate::access::Access::open(dir)?,
                     None => crate::access::Access::off(),
                 },
+                oauth,
             },
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
@@ -591,7 +604,8 @@ impl Gate {
         if self.methods.query
             && let Some(given) = query_key(query)
         {
-            return self.access.find(&given);
+            // An OAuth token never rides in a URL.
+            return self.access.find(&given).filter(|who| !who.oauth);
         }
         None
     }
@@ -643,7 +657,8 @@ pub async fn authorize(State(gate): State<Gate>, mut req: Request, next: Next) -
     }
     // `/` and `/health` are open to anyone the Host check lets in, as in the reference.
     let path = req.uri().path();
-    if path == "/" || path == "/health" {
+    // SPEC-015 FR-1: with OAuth on, its metadata and endpoints come before any token.
+    if path == "/" || path == "/health" || (gate.oauth && crate::oauth::OPEN.contains(&path)) {
         return next.run(req).await;
     }
     // `authenticateMessages`: a client that put the key in the /sse URL posts to the URL it was given,
@@ -664,6 +679,7 @@ pub async fn authorize(State(gate): State<Gate>, mut req: Request, next: Next) -
                 name: "legacy-key".to_owned(),
                 read_only: false,
                 legacy: true,
+                oauth: false,
             };
             let _ = gate.access.spend(&who);
             req.extensions_mut().insert(who);
@@ -694,7 +710,12 @@ pub async fn authorize(State(gate): State<Gate>, mut req: Request, next: Next) -
         }
         return r;
     }
+    let challenge = gate.oauth.then(|| crate::oauth::challenge(h));
     let mut r = reject(StatusCode::UNAUTHORIZED, "Unauthorized");
+    // FR-3: the client learns where the resource metadata is.
+    if let Some(value) = challenge.and_then(|c| HeaderValue::from_str(&c).ok()) {
+        r.headers_mut().append(header::WWW_AUTHENTICATE, value);
+    }
     if gate.methods.bearer {
         r.headers_mut().append(
             header::WWW_AUTHENTICATE,

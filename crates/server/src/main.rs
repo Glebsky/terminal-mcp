@@ -8,6 +8,7 @@ mod gate;
 mod handler;
 mod input;
 mod legacy;
+mod oauth;
 mod settings;
 mod terminal;
 mod tunnel;
@@ -165,6 +166,16 @@ async fn run() -> Result<(), Failure> {
     let files = tools.files_handle();
     let access = settings.gate.access.clone();
     access.attach(files.clone());
+    // SPEC-015, second slice: the server is its own authorization server.
+    let oauth = if settings.gate.oauth {
+        let dir = access::default_dir().ok_or_else(|| fail("OAUTH=on needs LOCALAPPDATA"))?;
+        Some(
+            oauth::OAuth::open(dir, access.clone(), approvals.clone(), files.clone())
+                .map_err(&fail)?,
+        )
+    } else {
+        None
+    };
     let monitor = control::Monitor::new();
     let legacy = legacy::Legacy::new(
         tools.clone(),
@@ -184,14 +195,18 @@ async fn run() -> Result<(), Failure> {
     let root = settings.root.clone();
     let hosts = settings.gate.hosts.clone();
     let gate = settings.gate.with_streams(legacy.clone());
-    let app = Router::new()
+    let mut app = Router::new()
         .route("/", get(move || async move { Json(root) }))
         .route("/health", get(health))
         // Clients that predate Streamable HTTP: one event stream per session, messages posted beside it.
         .route("/sse", get(legacy::open))
         .route("/messages", post(legacy::accept))
         .with_state(legacy)
-        .nest_service("/mcp", svc)
+        .nest_service("/mcp", svc);
+    if let Some(o) = oauth {
+        app = app.merge(oauth::routes(o));
+    }
+    let app = app
         // The outer gate and size limit run BEFORE observation, including all refusal paths.
         .layer(middleware::from_fn_with_state(monitor.clone(), observe))
         .layer(RequestBodyLimitLayer::new(body_limit))

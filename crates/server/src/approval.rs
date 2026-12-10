@@ -200,6 +200,39 @@ impl Approvals {
         if !self.on || risk == Risk::None {
             return Ok(());
         }
+        match self
+            .card(files, tool, risk, summary, cwd, cancel, self.wait)
+            .await
+        {
+            Outcome::Allow => Ok(()),
+            other => Err(other.refusal().to_owned()),
+        }
+    }
+
+    /// SPEC-015 FR-12: the owner's consent to an OAuth client, on the same card whatever
+    /// `APPROVALS` says. No shell or no answer in 120 s is a refusal.
+    pub async fn consent(&self, files: &Files, name: &str, full: bool, summary: String) -> bool {
+        let label: String = format!("OAuth: {name}").chars().take(64).collect();
+        let risk = if full { Risk::Critical } else { Risk::High };
+        let summary: String = summary.chars().take(SUMMARY).collect();
+        let none = CancellationToken::new();
+        self.card(files, &label, risk, summary, "", &none, consent_wait())
+            .await
+            == Outcome::Allow
+    }
+
+    /// One card: the question, the wait and the audit records.
+    #[allow(clippy::too_many_arguments)]
+    async fn card(
+        &self,
+        files: &Files,
+        tool: &str,
+        risk: Risk,
+        summary: String,
+        cwd: &str,
+        cancel: &CancellationToken,
+        wait: Duration,
+    ) -> Outcome {
         let id = new_id();
         let details = [
             ("id", Noted::Text(&id)),
@@ -225,7 +258,7 @@ impl Approvals {
                 "risk": risk.as_str(),
                 "cwd": cwd,
                 "summary": summary,
-                "expires_in_ms": self.wait.as_millis() as u64,
+                "expires_in_ms": wait.as_millis() as u64,
             }));
             let outcome = tokio::select! {
                 answer = rx => match answer {
@@ -233,7 +266,7 @@ impl Approvals {
                     Ok(false) => Outcome::Deny,
                     Err(_) => Outcome::Unavailable,
                 },
-                () = tokio::time::sleep(self.wait) => Outcome::Timeout,
+                () = tokio::time::sleep(wait) => Outcome::Timeout,
                 () = cancel.cancelled() => Outcome::Cancel,
                 () = self.stop.cancelled() => Outcome::Shutdown,
             };
@@ -249,10 +282,7 @@ impl Approvals {
             ("outcome", Noted::Text(outcome.as_str())),
         ];
         files.audit("APPROVAL_DECISION", &details);
-        match outcome {
-            Outcome::Allow => Ok(()),
-            other => Err(other.refusal().to_owned()),
-        }
+        outcome
     }
 }
 
@@ -268,6 +298,19 @@ fn wait() -> Duration {
         return Duration::from_millis(ms);
     }
     WAIT
+}
+
+/// 120 s for an OAuth consent; a debug build reads `MCP_CONSENT_TIMEOUT_MS`.
+fn consent_wait() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("MCP_CONSENT_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(120)
 }
 
 /// 128 random bits as hex (FR-4).
