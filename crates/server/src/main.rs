@@ -160,6 +160,7 @@ async fn run() -> Result<(), Failure> {
     let tools = handler::NativeTools::new(settings.files)
         .map_err(|_| fail("Cannot build the native tool catalog"))?
         .with_approvals(approvals.clone());
+    let files = tools.files_handle();
     let monitor = control::Monitor::new();
     let legacy = legacy::Legacy::new(
         tools.clone(),
@@ -202,7 +203,17 @@ async fn run() -> Result<(), Failure> {
             port,
             message: "Cannot bind local HTTP listener",
         })?;
-    control::watch_parent(stop.clone(), monitor.clone(), approvals)
+    // SPEC-014 FR-5: old records go every hour while the server runs.
+    if files.history().on() {
+        let sweeping = files.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+                sweeping.history().sweep();
+            }
+        });
+    }
+    control::watch_parent(stop.clone(), monitor.clone(), approvals, files)
         .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     println!("MCP Terminal listening on http://{host}:{port}/mcp");
     println!("{mode_line}");

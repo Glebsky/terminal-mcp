@@ -154,6 +154,7 @@ impl Files {
             return Err(Refusal::Fixed("Source and destination are the same path"));
         }
         let _turn = self.queues.wait(&[&from, &to], &self.home);
+        let record = self.history.begin(FILE_MOVE, &[&from, &to])?;
         let (above, name) = self.above(source, &from, FILE_MOVE, Some("lstat"))?;
         let object = grip(&above.file, name, false).map_err(|error| {
             // The reference looks before it moves: what is not there fails the look.
@@ -208,6 +209,7 @@ impl Files {
             return Err(moved(&error, &from, &to));
         }
         drop(object);
+        record.commit(self);
         // The move is over: a backup that cannot be removed is told, and is no error.
         let left = kept.and_then(|(there, aside, path)| {
             let gone = self.wipe(&dir.file, &aside, there, (destination, &path));
@@ -268,6 +270,7 @@ impl Files {
             return Err(Refusal::Fixed(words));
         }
         let _turn = self.queues.wait(&[&target], &self.home);
+        let record = self.history.begin(FILE_DELETE, &[&target])?;
         let (dir, name) = self.above(input, &target, FILE_DELETE, Some("lstat"))?;
         let object = grip(&dir.file, name, false).map_err(|error| {
             // The reference looks before it removes: what is not there fails the look.
@@ -280,6 +283,7 @@ impl Files {
             return Err(Refusal::Fixed(words));
         }
         self.wipe(&dir.file, name, object, (input, &target))?;
+        record.commit(self);
         let noted = [
             ("path", Noted::Text(&target)),
             ("recursive", Noted::Flag(recursive)),

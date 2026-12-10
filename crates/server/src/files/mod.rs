@@ -10,6 +10,7 @@
 //! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool, and
 //! `write` and `tree` answer the tools that change files.
 mod audit;
+pub mod history;
 pub use audit::Noted;
 mod error;
 mod held;
@@ -25,6 +26,7 @@ mod tree;
 mod write;
 
 use held::{plain, verbatim};
+pub use history::History;
 use mcp_terminal_core::{
     Workspace, paths,
     protect::{self, Protected},
@@ -46,6 +48,8 @@ pub struct Files {
     audit_file: Option<String>,
     /// Who waits for which path: the tools that change files take turns on a path.
     queues: Queues,
+    /// SPEC-014: what the tools changed, while `HISTORY=on`.
+    history: History,
 }
 
 impl Files {
@@ -116,7 +120,13 @@ impl Files {
             full_access: false,
             audit_file,
             queues: Queues::default(),
+            history: History::off(),
         }
+    }
+    /// The same tools keeping their history in `history` (SPEC-014).
+    pub fn with_history(mut self, history: History) -> Self {
+        self.history = history;
+        self
     }
     /// The same tools with `FULL_ACCESS` as the owner set it.
     pub fn with_full_access(mut self, on: bool) -> Self {

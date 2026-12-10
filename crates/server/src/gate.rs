@@ -269,6 +269,17 @@ impl Settings {
             Some("on") => true,
             Some(_) => return Err("APPROVALS must be on or off"),
         };
+        // SPEC-014: the history of the tools that change files (`HISTORY=on`).
+        let history = match settings::var("HISTORY")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => None,
+            Some("on") => {
+                Some(crate::files::history::default_dir().ok_or("HISTORY=on needs LOCALAPPDATA")?)
+            }
+            Some(_) => return Err("HISTORY must be on or off"),
+        };
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -358,10 +369,20 @@ impl Settings {
             home,
             &named("DOTENV_PATH"),
             &named("AUDIT_LOG_FILE"),
-            &value("PROTECTED_PATHS", ""),
+            &match &history {
+                // The history folder is closed to the tools like server configuration.
+                Some(dir) => format!("{};{}", value("PROTECTED_PATHS", ""), dir.display()),
+                None => value("PROTECTED_PATHS", ""),
+            },
             positive(settings::var("MAX_FILE_BYTES").as_deref(), 10_485_760),
         )
-        .with_full_access(full_access);
+        .with_full_access(full_access)
+        .with_history(match history {
+            Some(dir) => {
+                crate::files::History::open(dir).map_err(|_| "The history folder cannot be made")?
+            }
+            None => crate::files::History::off(),
+        });
         Ok(Self {
             host,
             port,

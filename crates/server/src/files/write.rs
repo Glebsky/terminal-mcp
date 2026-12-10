@@ -40,7 +40,9 @@ impl Files {
     }
     /// What `mkdir` answers about `target`, the path `place` let through for `input`.
     pub(super) fn mkdir_at(&self, input: &str, target: String) -> Result<Json, Refusal> {
+        let record = self.history.begin(FILE_MKDIR, &[&target])?;
         self.folder(input, &target, FILE_MKDIR, true)?;
+        record.commit(self);
         self.audit(FILE_MKDIR, &[("path", Noted::Text(&target))]);
         // As the reference answers, also for a folder that was there.
         Ok(Json::Map(vec![
@@ -224,6 +226,7 @@ impl Files {
         }
         {
             let _turn = self.queues.wait(&[&target], &self.home);
+            let record = self.history.begin(FILE_WRITE, &[&target])?;
             let (dir, name) = self.above(input, &target, FILE_WRITE, None)?;
             let file = Named {
                 dir: &dir,
@@ -237,6 +240,7 @@ impl Files {
             } else {
                 self.swap(&file, bytes)?;
             }
+            record.commit(self);
         }
         let noted = [
             ("path", Noted::Text(&target)),
@@ -450,6 +454,7 @@ impl Files {
             });
         }
         {
+            let record = self.history.begin(FILE_REPLACE, &[&target])?;
             let (dir, name) = self.above(input, &target, FILE_REPLACE, Some("open"))?;
             let file = Named {
                 dir: &dir,
@@ -459,6 +464,7 @@ impl Files {
                 tool: FILE_REPLACE,
             };
             self.swap(&file, updated.as_bytes())?;
+            record.commit(self);
         }
         let noted = [
             ("path", Noted::Text(&target)),

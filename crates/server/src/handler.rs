@@ -28,6 +28,8 @@ pub struct NativeTools {
     /// The working directory of the `/mcp` requests, which for them is `scope` itself. A removal of
     /// the tree it is in moves it back to the root, whoever asked for the removal.
     shared: Arc<Mutex<String>>,
+    /// SPEC-014: the session what these tools change is recorded under.
+    session: Arc<str>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
     limits: terminal::Limits,
     /// SPEC-013: the calls that wait for the owner; off unless the server turned them on.
@@ -95,17 +97,23 @@ impl NativeTools {
             files: Arc::new(files),
             catalog: Arc::new(catalog),
             shared: scope.clone(),
+            session: session_id("p"),
             scope,
         })
     }
     /// The same tools for one legacy SSE session: its working directory starts where the shared one
     /// is now and then moves on its own. `/mcp` requests use clones, which all share one directory.
+    /// The files these tools work on, shared with the control pipe (SPEC-014).
+    pub fn files_handle(&self) -> Arc<Files> {
+        self.files.clone()
+    }
     pub fn session(&self) -> Self {
         Self {
             files: self.files.clone(),
             catalog: self.catalog.clone(),
             scope: Arc::new(Mutex::new(held(&self.scope).clone())),
             shared: self.shared.clone(),
+            session: session_id("s"),
             limits: self.limits,
             approvals: self.approvals.clone(),
         }
@@ -188,6 +196,14 @@ impl NativeTools {
 }
 
 /// A working directory is one string, replaced whole: a holder that panicked left it usable.
+/// A session of the history: `p` for the process (`/mcp`), `s` for a legacy SSE session.
+fn session_id(lead: &str) -> Arc<str> {
+    let mut bytes = [0u8; 8];
+    let _ = getrandom::fill(&mut bytes);
+    let tail: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    Arc::from(format!("{lead}-{tail}"))
+}
+
 fn held(scope: &Mutex<String>) -> MutexGuard<'_, String> {
     scope.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -392,6 +408,9 @@ impl ServerHandler for NativeTools {
             return Ok(CallToolResult::error(block(text)).into());
         }
         if tool == TERMINAL_EXECUTE {
+            // SPEC-014 FR-9: what a command changes is not known; its session cannot be put back past it.
+            let history = self.files.history();
+            crate::files::history::in_session(&self.session, || history.barrier());
             let outcome = self.terminal(args.arguments.as_ref(), &context.ct).await;
             return Ok(match outcome {
                 Ok(text) => CallToolResult::success(block(text)),
@@ -402,8 +421,11 @@ impl ServerHandler for NativeTools {
         let (files, arguments) = (self.files.clone(), args.arguments);
         let (scope, shared) = (self.scope.clone(), self.shared.clone());
         // Disk work blocks: keep it off the thread that serves every other request.
+        let session = self.session.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            answer(&files, &scope, &shared, tool, arguments.as_ref())
+            crate::files::history::in_session(&session, || {
+                answer(&files, &scope, &shared, tool, arguments.as_ref())
+            })
         })
         .await
         .map_err(|_| ErrorData::internal_error("The tool stopped unexpectedly", None))?;

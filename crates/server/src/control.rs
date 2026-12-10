@@ -381,6 +381,7 @@ fn read_until_stop(
     mut input: impl Read,
     mut set_monitor: impl FnMut(bool),
     mut approve: impl FnMut(&str, bool),
+    mut history: impl FnMut(Value),
 ) {
     let mut buf = [0u8; 1024];
     let mut line = Vec::new();
@@ -414,6 +415,8 @@ fn read_until_stop(
                                 approve(id, allow);
                             }
                         }
+                        // SPEC-014: a command of the history, answered on its own thread.
+                        Some(kind) if kind.starts_with("history:") => history(v),
                         _ => {}
                     }
                 }
@@ -435,6 +438,7 @@ pub fn watch_parent(
     stop: CancellationToken,
     monitor: Monitor,
     approvals: crate::approval::Approvals,
+    files: std::sync::Arc<crate::files::Files>,
 ) -> io::Result<()> {
     std::thread::Builder::new()
         .name("desktop-control".into())
@@ -443,6 +447,12 @@ pub fn watch_parent(
                 io::stdin().lock(),
                 |on| monitor.set(on),
                 |id, allow| approvals.respond(id, allow),
+                |frame| {
+                    let files = files.clone();
+                    std::thread::spawn(move || {
+                        let _ = emit(files.history_command(&frame));
+                    });
+                },
             );
             // Nobody is left to answer: every waiting call is refused before the server stops.
             approvals.shell_gone();
@@ -595,6 +605,7 @@ mod tests {
             &mut input,
             |_| panic!("unexpected monitor command"),
             |_, _| panic!("unexpected approval"),
+            |_| {},
         );
         assert_eq!(input.0, b"after");
     }
