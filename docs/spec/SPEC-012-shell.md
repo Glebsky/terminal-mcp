@@ -1,6 +1,6 @@
 # SPEC-012 · Шаг 1.3: оболочка Tauri 2 и R2c, первая пробная сборка
 
-Состояние и флажки: [PLAN, шаг 1.3](PLAN.md#tasks). Журнал: [LOG-012](LOG-012.md#log-012). Откуда требования: [ROADMAP, 012](ROADMAP.md#spec-012), [SPEC-011, R2c](SPEC-011-R1-R2.md#client-presence), [контракт управления](../../contracts/control.md), база замеров в [DECISIONS](DECISIONS.md#stack-check), [правило версий](ROADMAP.md#versions). Разбор 06.12.2026 на `cb270c7` отдельными Программистом, Тестером и Дизайнером; их выводы сведены ниже, расхождения записаны в журнале.
+Состояние и флажки: [PLAN, шаг 1.3](PLAN.md#tasks). Журнал: [LOG-012](LOG-012.md#log-012). Откуда требования: [ROADMAP, 012](ROADMAP.md#spec-012), [SPEC-011, R2c](SPEC-011-R1-R2.md#client-presence), [контракт управления](../../contracts/control.md), база замеров в [DECISIONS](DECISIONS-stack.md#stack-check), [правило версий](ROADMAP.md#versions). Разбор 06.12.2026 на `cb270c7` отдельными Программистом, Тестером и Дизайнером; их выводы сведены ниже, расхождения записаны в журнале.
 
 <a id="s012-scope"></a>
 ## Что входит и что нет

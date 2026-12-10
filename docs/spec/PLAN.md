@@ -145,11 +145,12 @@
 
 Откат: [SPEC-011-R4a](SPEC-011-R4a.md#r4a-risks).
 
-### Шаги 2.1–2.3
+### Шаги 2.1–3.1
 
 - 2.1: [SPEC-013](SPEC-013-approvals.md) ✔ `71606c3`, `32f5d66`.
 - 2.2: [SPEC-014](SPEC-014-history.md) ✔ `953eea6`, `c8deb73`.
-- 2.3: [SPEC-015](SPEC-015-access.md) ([журнал](LOG-015.md#s015-log)): токены `eeacf40`, `29348ff` ✔; [OAuth](SPEC-015-oauth.md): спека, сервер `0c6a7f0` ✔.
+- 2.3: [SPEC-015](SPEC-015-access.md): токены `eeacf40`, `29348ff` ✔; [OAuth](SPEC-015-oauth.md): спека, сервер `0c6a7f0` ✔.
+- 3.1: [SPEC-016](SPEC-016-files.md): спека ✔.
 
 <a id="debts"></a>
 ## Долги и уборка
