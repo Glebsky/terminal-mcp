@@ -149,7 +149,7 @@
 
 - 2.1: [SPEC-013](SPEC-013-approvals.md) ✔ `71606c3`, `32f5d66`.
 - 2.2: [SPEC-014](SPEC-014-history.md) ✔ `953eea6`, `c8deb73`.
-- 2.3: [SPEC-015](SPEC-015-access.md) ([журнал](LOG-015.md#s015-log)): токены `eeacf40`, `29348ff` ✔; [OAuth](SPEC-015-oauth.md): спека ✔.
+- 2.3: [SPEC-015](SPEC-015-access.md) ([журнал](LOG-015.md#s015-log)): токены `eeacf40`, `29348ff` ✔; [OAuth](SPEC-015-oauth.md): спека, сервер `0c6a7f0` ✔.
 
 <a id="debts"></a>
 ## Долги и уборка
