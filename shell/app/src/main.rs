@@ -188,22 +188,29 @@ fn client_check(shell: State<'_, Shell>) -> Value {
     clients::check(&client_context(&shell))
 }
 
-/// SPEC-017: the press. `secret` is the token the window has just created, when tokens are the way in.
+/// SPEC-017: the press for one client. `secret` is the token the window has just created, when
+/// tokens are the way in.
 #[tauri::command(async)]
 fn client_write(
     shell: State<'_, Shell>,
+    client: String,
     secret: Option<String>,
     token_id: Option<String>,
 ) -> Value {
+    let Some(client) = clients::Client::parse(&client) else {
+        return serde_json::json!({ "ok": false, "message": "Unknown client" });
+    };
     match clients::write(
         &client_context(&shell),
+        client,
         secret.as_deref(),
         token_id.as_deref(),
     ) {
         Ok(done) => {
             if let Some(path) = done["path"].as_str() {
                 shell.manager.note(format!(
-                    "Cursor: the entry {} was written to {path}",
+                    "{}: the entry {} was written to {path}",
+                    client.title(),
                     clients::NAME
                 ));
             }
@@ -213,15 +220,18 @@ fn client_write(
     }
 }
 
-/// SPEC-017: the undo of the last write.
+/// SPEC-017: the undo of the last write for one client.
 #[tauri::command(async)]
-fn client_undo(shell: State<'_, Shell>) -> Value {
-    match clients::undo() {
+fn client_undo(shell: State<'_, Shell>, client: String) -> Value {
+    let Some(client) = clients::Client::parse(&client) else {
+        return serde_json::json!({ "ok": false, "message": "Unknown client" });
+    };
+    match clients::undo(client) {
         Ok(done) => {
             if let Some(path) = done["path"].as_str() {
                 shell
                     .manager
-                    .note(format!("Cursor: {path} is back as it was"));
+                    .note(format!("{}: {path} is back as it was", client.title()));
             }
             done
         }

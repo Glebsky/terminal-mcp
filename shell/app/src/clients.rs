@@ -1,6 +1,7 @@
-//! SPEC-017, first slice: Cursor's global `mcp.json` gets an entry for this server, and only when
-//! the owner presses the button. Strict JSON, a byte copy before each write, a temporary file and a
-//! rename, and an undo of the last write. The secret of a token never reaches a log or an error.
+//! SPEC-017: an MCP client's own settings file gets an entry for this server, and only when the
+//! owner presses the button. First slice: Cursor; second slice: Claude Code, VS Code and Codex CLI.
+//! Strict JSON (or TOML for Codex), a byte copy before each write, a temporary file and a rename,
+//! and an undo of the last write per client. The secret of a token never reaches a log or an error.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -9,7 +10,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The name of the entry in `mcpServers`.
+/// The name of the entry in the client's file.
 pub const NAME: &str = "mcp-terminal";
 
 /// How the client gets in, from the settings of the shell's `.env` (FR-4).
@@ -44,6 +45,98 @@ impl Mode {
     }
 }
 
+/// The clients the card knows, in its order (second slice, owner's decision 14.12).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    Cursor,
+    ClaudeCode,
+    VsCode,
+    Codex,
+}
+
+pub const CLIENTS: [Client; 4] = [
+    Client::Cursor,
+    Client::ClaudeCode,
+    Client::VsCode,
+    Client::Codex,
+];
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+impl Client {
+    pub fn parse(id: &str) -> Option<Self> {
+        CLIENTS.into_iter().find(|client| client.id() == id)
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Cursor => "cursor",
+            Self::ClaudeCode => "claude-code",
+            Self::VsCode => "vscode",
+            Self::Codex => "codex",
+        }
+    }
+    /// The name of the token made for it, and how the card calls it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Cursor => "Cursor",
+            Self::ClaudeCode => "Claude Code",
+            Self::VsCode => "VS Code",
+            Self::Codex => "Codex",
+        }
+    }
+    /// The folder that shows the client is there, and the file in it. A debug build may point the
+    /// folder elsewhere for the checks.
+    fn place(self) -> Option<(PathBuf, PathBuf)> {
+        let (key, folder) = match self {
+            Self::Cursor => ("MCP_CURSOR_DIR", home().map(|h| h.join(".cursor"))),
+            // `~/.claude.json`, or inside CLAUDE_CONFIG_DIR when it is set.
+            Self::ClaudeCode => (
+                "MCP_CLAUDE_DIR",
+                std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(home),
+            ),
+            Self::VsCode => (
+                "MCP_VSCODE_DIR",
+                std::env::var_os("APPDATA")
+                    .filter(|value| !value.is_empty())
+                    .map(|base| PathBuf::from(base).join("Code").join("User")),
+            ),
+            Self::Codex => ("MCP_CODEX_DIR", home().map(|h| h.join(".codex"))),
+        };
+        let folder = overridden(key).or(folder)?;
+        let file = folder.join(match self {
+            Self::Cursor | Self::VsCode => "mcp.json",
+            Self::ClaudeCode => ".claude.json",
+            Self::Codex => "config.toml",
+        });
+        Some((folder, file))
+    }
+    /// Whether the client is installed: its folder, or for Claude Code its file, is there.
+    fn present(self, folder: &Path, file: &Path) -> bool {
+        match self {
+            Self::ClaudeCode => file.is_file(),
+            _ => folder.is_dir(),
+        }
+    }
+    /// The key of the servers' object in a JSON file.
+    fn key(self) -> &'static str {
+        match self {
+            Self::VsCode => "servers",
+            _ => "mcpServers",
+        }
+    }
+    /// Claude Code and VS Code need `"type": "http"` beside the address.
+    fn typed(self) -> bool {
+        matches!(self, Self::ClaudeCode | Self::VsCode)
+    }
+}
+
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -59,15 +152,6 @@ fn overridden(key: &str) -> Option<PathBuf> {
     } else {
         None
     }
-}
-
-/// `%USERPROFILE%\.cursor`.
-fn cursor_folder() -> Option<PathBuf> {
-    overridden("MCP_CURSOR_DIR").or_else(|| {
-        std::env::var_os("USERPROFILE")
-            .filter(|value| !value.is_empty())
-            .map(|home| PathBuf::from(home).join(".cursor"))
-    })
 }
 
 /// `%LOCALAPPDATA%\MCP Terminal Data\clients` (FR-6).
@@ -95,61 +179,178 @@ fn mark(bytes: &[u8]) -> String {
 
 /// What the file holds now.
 enum Found {
-    /// No `mcp.json` yet.
+    /// No file yet.
     New,
-    /// A strict JSON object; the entry is not there.
-    Add(Map<String, Value>, Vec<u8>),
+    /// A file we can add our entry to, with its bytes.
+    Add(Vec<u8>),
     /// Our entry is there already, as we would write it.
     Same,
     /// Another entry has our name.
     Taken,
-    /// Broken JSON, comments, or another shape.
+    /// Broken JSON or TOML, comments in JSON, or another shape.
     Invalid(String),
 }
 
-fn ours(entry: &Value, url: &str, mode: Mode) -> bool {
+fn bearer(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.starts_with("Bearer mt_"))
+}
+
+/// Our JSON entry: `url` (and `"type": "http"` where needed), plus the header with a token.
+fn ours_json(client: Client, entry: &Value, url: &str, mode: Mode) -> bool {
     let Some(fields) = entry.as_object() else {
         return false;
     };
     if fields.get("url").and_then(Value::as_str) != Some(url) {
         return false;
     }
+    let typed = usize::from(client.typed());
+    if client.typed() && fields.get("type").and_then(Value::as_str) != Some("http") {
+        return false;
+    }
     match mode {
-        Mode::OAuth => fields.len() == 1,
+        Mode::OAuth => fields.len() == 1 + typed,
         Mode::Token => {
-            fields.len() == 2
-                && fields["headers"]
-                    .as_object()
-                    .filter(|headers| headers.len() == 1)
-                    .and_then(|headers| headers.get("Authorization"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value.starts_with("Bearer mt_"))
+            fields.len() == 2 + typed
+                && bearer(
+                    fields["headers"]
+                        .as_object()
+                        .filter(|headers| headers.len() == 1)
+                        .and_then(|headers| headers.get("Authorization"))
+                        .and_then(Value::as_str),
+                )
         }
         Mode::Off => false,
     }
 }
 
-fn look(file: &Path, url: &str, mode: Mode) -> Found {
-    let bytes = match fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Found::New,
-        Err(error) => return Found::Invalid(format!("cannot read the file: {error}")),
+fn ours_toml(entry: &toml_edit::Item, url: &str, mode: Mode) -> bool {
+    let Some(table) = entry.as_table_like() else {
+        return false;
     };
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(text) else {
+    if table.get("url").and_then(toml_edit::Item::as_str) != Some(url) {
+        return false;
+    }
+    match mode {
+        Mode::OAuth => table.len() == 1,
+        Mode::Token => {
+            table.len() == 2
+                && table
+                    .get("http_headers")
+                    .and_then(toml_edit::Item::as_table_like)
+                    .filter(|headers| headers.len() == 1)
+                    .and_then(|headers| headers.get("Authorization"))
+                    .is_some_and(|value| bearer(value.as_str()))
+        }
+        Mode::Off => false,
+    }
+}
+
+fn read(file: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read the file: {error}")),
+    }
+}
+
+fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
+fn look(client: Client, file: &Path, url: &str, mode: Mode) -> Found {
+    let bytes = match read(file) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Found::New,
+        Err(why) => return Found::Invalid(why),
+    };
+    if client == Client::Codex {
+        let Ok(doc) = std::str::from_utf8(without_bom(&bytes))
+            .map_err(|_| ())
+            .and_then(|text| text.parse::<toml_edit::DocumentMut>().map_err(|_| ()))
+        else {
+            return Found::Invalid("not valid TOML".to_owned());
+        };
+        return match doc.get("mcp_servers") {
+            None => Found::Add(bytes),
+            Some(item) if item.is_table() => match item.get(NAME) {
+                None => Found::Add(bytes),
+                Some(entry) if ours_toml(entry, url, mode) => Found::Same,
+                Some(_) => Found::Taken,
+            },
+            Some(_) => Found::Invalid("mcp_servers is not a table".to_owned()),
+        };
+    }
+    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(without_bom(&bytes)) else {
         return Found::Invalid(
             "not strict JSON with an object at the top (comments are not taken)".to_owned(),
         );
     };
-    match top.get("mcpServers") {
-        None => Found::Add(top, bytes),
+    match top.get(client.key()) {
+        None => Found::Add(bytes),
         Some(Value::Object(servers)) => match servers.get(NAME) {
-            None => Found::Add(top, bytes),
-            Some(entry) if ours(entry, url, mode) => Found::Same,
+            None => Found::Add(bytes),
+            Some(entry) if ours_json(client, entry, url, mode) => Found::Same,
             Some(_) => Found::Taken,
         },
-        Some(_) => Found::Invalid("mcpServers is not an object".to_owned()),
+        Some(_) => Found::Invalid(format!("{} is not an object", client.key())),
     }
+}
+
+/// The new file: the old one with our entry added, everything else as it was.
+fn build(
+    client: Client,
+    before: Option<&[u8]>,
+    url: &str,
+    header: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    if client == Client::Codex {
+        let text = before
+            .map(|bytes| String::from_utf8_lossy(without_bom(bytes)).into_owned())
+            .unwrap_or_default();
+        let mut doc = text
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|_| "Cannot read config.toml.".to_owned())?;
+        let servers = doc
+            .entry("mcp_servers")
+            .or_insert(toml_edit::table())
+            .as_table_mut()
+            .ok_or("mcp_servers is not a table.")?;
+        servers.set_implicit(true);
+        let mut entry = toml_edit::Table::new();
+        entry["url"] = toml_edit::value(url);
+        if let Some(header) = header {
+            let mut headers = toml_edit::InlineTable::new();
+            headers.insert("Authorization", header.into());
+            entry["http_headers"] = toml_edit::value(headers);
+        }
+        servers[NAME] = toml_edit::Item::Table(entry);
+        return Ok(doc.to_string().into_bytes());
+    }
+    let mut top = match before {
+        Some(bytes) => match serde_json::from_slice::<Value>(without_bom(bytes)) {
+            Ok(Value::Object(top)) => top,
+            _ => return Err("Cannot read the file.".to_owned()),
+        },
+        None => Map::new(),
+    };
+    let mut entry = Map::new();
+    if client.typed() {
+        entry.insert("type".to_owned(), json!("http"));
+    }
+    entry.insert("url".to_owned(), json!(url));
+    if let Some(header) = header {
+        entry.insert("headers".to_owned(), json!({ "Authorization": header }));
+    }
+    let servers = top
+        .entry(client.key())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(servers) = servers.as_object_mut() {
+        servers.insert(NAME.to_owned(), Value::Object(entry));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&Value::Object(top))
+        .map_err(|_| "Cannot build the new file.".to_owned())?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 /// What the shell knows: the server's state and port, and the `.env` it was started with.
@@ -165,30 +366,34 @@ impl Context {
     }
 }
 
-/// What the card shows before the press (FR-1..FR-5). Nothing is written.
-pub fn check(context: &Context) -> Value {
-    let mode = Mode::of(&context.env);
+fn last_path(client: Client) -> Option<PathBuf> {
+    copies_folder().map(|folder| match client {
+        // The first slice kept Cursor's record under this name.
+        Client::Cursor => folder.join("last.json"),
+        other => folder.join(format!("last-{}.json", other.id())),
+    })
+}
+
+fn state(client: Client, context: &Context, mode: Mode) -> Value {
     let url = context.url();
-    let folder = cursor_folder();
-    let found = folder.as_ref().is_some_and(|folder| folder.is_dir());
-    let file = folder.as_ref().map(|folder| folder.join("mcp.json"));
-    let state = match (&file, found) {
-        (Some(file), true) => match look(file, &url, mode) {
-            Found::New => json!({ "state": "new" }),
-            Found::Add(..) => json!({ "state": "add" }),
-            Found::Same => json!({ "state": "same" }),
-            Found::Taken => json!({ "state": "taken" }),
-            Found::Invalid(why) => json!({ "state": "invalid", "message": why }),
-        },
+    let place = client.place();
+    let state = match &place {
+        Some((folder, file)) if client.present(folder, file) => {
+            match look(client, file, &url, mode) {
+                Found::New => json!({ "state": "new" }),
+                Found::Add(..) => json!({ "state": "add" }),
+                Found::Same => json!({ "state": "same" }),
+                Found::Taken => json!({ "state": "taken" }),
+                Found::Invalid(why) => json!({ "state": "invalid", "message": why }),
+            }
+        }
         _ => json!({ "state": "missing" }),
     };
     let mut answer = json!({
-        "client": "cursor",
-        "path": file.map(|file| file.display().to_string()),
-        "running": context.running,
-        "url": url,
-        "mode": mode.word(),
-        "undo": last_path().is_some_and(|last| last.is_file()),
+        "client": client.id(),
+        "title": client.title(),
+        "path": place.map(|(_, file)| file.display().to_string()),
+        "undo": last_path(client).is_some_and(|last| last.is_file()),
     });
     if let (Some(into), Value::Object(from)) = (answer.as_object_mut(), state) {
         into.extend(from);
@@ -196,29 +401,55 @@ pub fn check(context: &Context) -> Value {
     answer
 }
 
-fn last_path() -> Option<PathBuf> {
-    copies_folder().map(|folder| folder.join("last.json"))
+/// What the card shows before a press (FR-1..FR-5). Nothing is written.
+pub fn check(context: &Context) -> Value {
+    let mode = Mode::of(&context.env);
+    json!({
+        "running": context.running,
+        "url": context.url(),
+        "mode": mode.word(),
+        "clients": CLIENTS.iter().map(|client| state(*client, context, mode)).collect::<Vec<_>>(),
+    })
 }
 
-/// Writes through a temporary file next to the target and a rename over it (FR-6).
-fn replace(file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temporary = file.with_extension("json.mcp-terminal.tmp");
+/// Writes through a temporary file next to the target and a rename over it (FR-6). With `expected`,
+/// the target must still hold those bytes just before the rename: a client that rewrote its file
+/// meanwhile (Claude Code does) is not overwritten.
+fn replace(file: &Path, bytes: &[u8], expected: Option<Option<&[u8]>>) -> Result<(), String> {
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".mcp-terminal.tmp");
+    let temporary = file.with_file_name(name);
     let written = (|| {
         let mut out = fs::File::create(&temporary)?;
         out.write_all(bytes)?;
         out.sync_all()
     })();
-    if let Err(error) = written.and_then(|()| fs::rename(&temporary, file)) {
+    if let Err(error) = written {
         let _ = fs::remove_file(&temporary);
-        return Err(error);
+        return Err(format!("Cannot write {}: {error}", file.display()));
+    }
+    if let Some(expected) = expected {
+        let now = read(file).unwrap_or(None);
+        if now.as_deref() != expected {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!(
+                "{} changed while it was being written (close the client and try again); nothing was changed.",
+                file.display()
+            ));
+        }
+    }
+    if let Err(error) = fs::rename(&temporary, file) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("Cannot write {}: {error}", file.display()));
     }
     Ok(())
 }
 
-/// The press: the entry goes into the file (FR-4..FR-6). `secret` is the token the window has just
-/// created when the way in is a named token; it is written into the file and nowhere else.
+/// The press: the entry goes into the client's file (FR-4..FR-6). `secret` is the token the window
+/// has just created when the way in is a named token; it is written into the file and nowhere else.
 pub fn write(
     context: &Context,
+    client: Client,
     secret: Option<&str>,
     token_id: Option<&str>,
 ) -> Result<Value, String> {
@@ -237,16 +468,16 @@ pub fn write(
         (Mode::Token, Some(secret)) if secret.starts_with("mt_") => {
             Some(format!("Bearer {secret}"))
         }
-        (Mode::Token, _) => return Err("No token was created for Cursor.".to_owned()),
+        (Mode::Token, _) => return Err(format!("No token was created for {}.", client.title())),
     };
-    let folder = cursor_folder()
-        .filter(|folder| folder.is_dir())
-        .ok_or("Cursor was not found: there is no .cursor folder in the profile.")?;
-    let file = folder.join("mcp.json");
+    let (_, file) = client
+        .place()
+        .filter(|(folder, file)| client.present(folder, file))
+        .ok_or_else(|| format!("{} was not found on this PC.", client.title()))?;
     let url = context.url();
-    let (mut top, before) = match look(&file, &url, mode) {
-        Found::New => (Map::new(), None),
-        Found::Add(top, bytes) => (top, Some(bytes)),
+    let before = match look(client, &file, &url, mode) {
+        Found::New => None,
+        Found::Add(bytes) => Some(bytes),
         Found::Same => return Ok(json!({ "ok": true, "same": true })),
         Found::Taken => {
             return Err(format!(
@@ -258,12 +489,19 @@ pub fn write(
             return Err(format!("{}: {why}; nothing was changed.", file.display()));
         }
     };
+    let bytes = build(client, before.as_deref(), &url, header.as_deref())?;
     let copies = copies_folder().ok_or("No folder for the copies (LOCALAPPDATA is not set).")?;
     fs::create_dir_all(&copies)
         .map_err(|error| format!("Cannot create {}: {error}", copies.display()))?;
     let backup = match &before {
         Some(bytes) => {
-            let path = copies.join(format!("cursor-mcp-{}.json", now_ms()));
+            let base = file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .trim_start_matches('.')
+                .to_owned();
+            let path = copies.join(format!("{}-{}-{}", client.id(), now_ms(), base));
             fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -277,22 +515,10 @@ pub fn write(
         }
         None => None,
     };
-    let mut entry = json!({ "url": url });
-    if let Some(header) = header {
-        entry["headers"] = json!({ "Authorization": header });
-    }
-    let servers = top
-        .entry("mcpServers")
-        .or_insert_with(|| Value::Object(Map::new()));
-    if let Some(servers) = servers.as_object_mut() {
-        servers.insert(NAME.to_owned(), entry);
-    }
-    let mut bytes = serde_json::to_vec_pretty(&Value::Object(top))
-        .map_err(|_| "Cannot build the new file.".to_owned())?;
-    bytes.push(b'\n');
-    replace(&file, &bytes).map_err(|error| format!("Cannot write {}: {error}", file.display()))?;
+    let expected = (client == Client::ClaudeCode).then_some(before.as_deref());
+    replace(&file, &bytes, expected)?;
     let last = json!({
-        "client": "cursor",
+        "client": client.id(),
         "path": file.display().to_string(),
         "backup": backup,
         "created": before.is_none(),
@@ -300,14 +526,16 @@ pub fn write(
         "token_id": token_id,
         "at_ms": now_ms().to_string(),
     });
-    let _ = fs::write(copies.join("last.json"), last.to_string());
+    if let Some(last_file) = last_path(client) {
+        let _ = fs::write(last_file, last.to_string());
+    }
     Ok(json!({ "ok": true, "path": file.display().to_string(), "backup": last["backup"] }))
 }
 
-/// "Undo": the file as it was before the last write, a created file removed (FR-7). Answers the id
-/// of the token to revoke, if one was created.
-pub fn undo() -> Result<Value, String> {
-    let last_file = last_path().ok_or("Nothing to undo.")?;
+/// "Undo": the file as it was before the last write for this client, a created file removed (FR-7).
+/// Answers the id of the token to revoke, if one was created.
+pub fn undo(client: Client) -> Result<Value, String> {
+    let last_file = last_path(client).ok_or("Nothing to undo.")?;
     let last: Value = fs::read(&last_file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -332,12 +560,12 @@ pub fn undo() -> Result<Value, String> {
         let backup = last["backup"].as_str().ok_or("The copy is missing.")?;
         let bytes =
             fs::read(backup).map_err(|error| format!("Cannot read the copy {backup}: {error}"))?;
-        replace(&file, &bytes)
-            .map_err(|error| format!("Cannot write {}: {error}", file.display()))?;
+        let expected = (client == Client::ClaudeCode).then_some(Some(now.as_slice()));
+        replace(&file, &bytes, expected)?;
     }
     let _ = fs::rename(
         &last_file,
-        last_file.with_file_name(format!("undone-{}.json", now_ms())),
+        last_file.with_file_name(format!("undone-{}-{}.json", client.id(), now_ms())),
     );
     Ok(json!({ "ok": true, "path": file.display().to_string(), "token_id": last["token_id"] }))
 }
@@ -355,13 +583,53 @@ mod tests {
     #[test]
     fn ours_needs_the_same_shape() {
         let url = "http://127.0.0.1:3000/mcp";
-        assert!(ours(&json!({ "url": url }), url, Mode::OAuth));
-        assert!(!ours(&json!({ "url": url, "x": 1 }), url, Mode::OAuth));
-        assert!(ours(
+        assert!(ours_json(
+            Client::Cursor,
+            &json!({ "url": url }),
+            url,
+            Mode::OAuth
+        ));
+        assert!(!ours_json(
+            Client::Cursor,
+            &json!({ "url": url, "x": 1 }),
+            url,
+            Mode::OAuth
+        ));
+        assert!(ours_json(
+            Client::Cursor,
             &json!({ "url": url, "headers": { "Authorization": "Bearer mt_abc" } }),
             url,
             Mode::Token
         ));
-        assert!(!ours(&json!({ "url": url }), url, Mode::Token));
+        assert!(!ours_json(
+            Client::Cursor,
+            &json!({ "url": url }),
+            url,
+            Mode::Token
+        ));
+        assert!(!ours_json(
+            Client::ClaudeCode,
+            &json!({ "url": url }),
+            url,
+            Mode::OAuth
+        ));
+        assert!(ours_json(
+            Client::VsCode,
+            &json!({ "type": "http", "url": url }),
+            url,
+            Mode::OAuth
+        ));
+    }
+
+    #[test]
+    fn codex_keeps_the_rest_of_its_file() {
+        let before = b"# mine\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let url = "http://127.0.0.1:3000/mcp";
+        let after = build(Client::Codex, Some(before), url, Some("Bearer mt_abc")).unwrap();
+        let text = String::from_utf8(after).unwrap();
+        assert!(text.starts_with("# mine\nmodel = \"o3\"\n"));
+        assert!(text.contains("[mcp_servers.other]\ncommand = \"x\""));
+        let doc = text.parse::<toml_edit::DocumentMut>().unwrap();
+        assert!(ours_toml(&doc["mcp_servers"][NAME], url, Mode::Token));
     }
 }

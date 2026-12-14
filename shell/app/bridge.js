@@ -495,19 +495,19 @@
     roomRefresh();
   });
 
-  // SPEC-017: connecting Cursor, opened from the tray. A token made here goes into Cursor's file and
-  // nowhere else: it is not shown, kept or logged.
+  // SPEC-017: connecting MCP clients, opened from the tray. A token made here goes into the client's
+  // file and nowhere else: it is not shown, kept or logged.
   var CWORDS = {
-    en: { title: 'Connect a client', close: 'Close', connect: 'Connect Cursor', undo: 'Undo the last write', read: 'read only', full: 'full', missing: 'Cursor was not found: no .cursor folder in the profile.', fresh: 'There is no mcp.json yet: it will be created.', add: 'The entry mcp-terminal will be added; nothing else changes.', same: 'Cursor is connected already.', taken: 'The file has another entry named mcp-terminal: nothing is changed.', invalid: 'The file is not strict JSON, nothing is changed: ', oauth: 'OAuth: only the address goes into the file; Cursor asks for consent on the first call.', token: 'A token named Cursor is created and written into the file.', off: 'Turn ACCESS_TOKENS or OAUTH on in the settings first.', stopped: 'The server is not running: start it first.', done: 'Done: restart Cursor or refresh its MCP list.', undone: 'The file is back as it was.', noserver: 'The server did not take the command.', claude: 'Claude Desktop: its file takes local commands only; a remote server is added in its settings as a connector (a later step).' },
-    ru: { title: 'Подключить клиент', close: 'Закрыть', connect: 'Подключить Cursor', undo: 'Отменить последнюю запись', read: 'только чтение', full: 'полный', missing: 'Cursor не найден: в профиле нет папки .cursor.', fresh: 'Файла mcp.json ещё нет: он будет создан.', add: 'Будет добавлена запись mcp-terminal, остальное не меняется.', same: 'Cursor уже подключён.', taken: 'В файле уже есть другая запись mcp-terminal: ничего не меняется.', invalid: 'Файл не строгий JSON, ничего не меняется: ', oauth: 'OAuth: в файл пишется только адрес; согласие Cursor спросит при первом вызове.', token: 'Будет создан токен «Cursor» и записан в файл.', off: 'Сначала включите ACCESS_TOKENS или OAUTH в настройках.', stopped: 'Сервер не запущен: сначала запустите его.', done: 'Готово: перезапустите Cursor или обновите список MCP.', undone: 'Файл возвращён как был.', noserver: 'Сервер не принял команду.', claude: 'Claude Desktop: его файл принимает только локальные команды; удалённый сервер добавляется в его настройках как коннектор (следующий шаг).' },
+    en: { title: 'Connect a client', close: 'Close', connect: 'Connect', undo: 'Undo the last write', read: 'read only', full: 'full', right: 'Right of a new token:', missing: 'Not found on this PC.', fresh: 'The file is not there yet: it will be created.', add: 'The entry mcp-terminal will be added; nothing else changes.', same: 'Connected already.', taken: 'The file has another entry named mcp-terminal: nothing is changed.', invalid: 'The file cannot be read safely, nothing is changed: ', oauth: 'OAuth: only the address goes into the files; each client asks for consent on its first call.', token: 'A token named after the client is created and written into its file.', off: 'Turn ACCESS_TOKENS or OAUTH on in the settings first.', stopped: 'The server is not running: start it first.', done: 'Done: restart the client or refresh its MCP list.', undone: 'The file is back as it was.', noserver: 'The server did not take the command.', claudeCode: 'Close Claude Code before connecting: it rewrites this file while it runs.', claude: 'Claude Desktop: its file takes local commands only; a remote server is added in its settings as a connector (a later step).' },
+    ru: { title: 'Подключить клиент', close: 'Закрыть', connect: 'Подключить', undo: 'Отменить последнюю запись', read: 'только чтение', full: 'полный', right: 'Право нового токена:', missing: 'Не найден на этом ПК.', fresh: 'Файла ещё нет: он будет создан.', add: 'Будет добавлена запись mcp-terminal, остальное не меняется.', same: 'Уже подключён.', taken: 'В файле уже есть другая запись mcp-terminal: ничего не меняется.', invalid: 'Файл нельзя безопасно прочитать, ничего не меняется: ', oauth: 'OAuth: в файлы пишется только адрес; согласие клиент спросит при первом вызове.', token: 'Будет создан токен с именем клиента и записан в его файл.', off: 'Сначала включите ACCESS_TOKENS или OAUTH в настройках.', stopped: 'Сервер не запущен: сначала запустите его.', done: 'Готово: перезапустите клиент или обновите список MCP.', undone: 'Файл возвращён как был.', noserver: 'Сервер не принял команду.', claudeCode: 'Закройте Claude Code перед подключением: он переписывает этот файл, пока работает.', claude: 'Claude Desktop: его файл принимает только локальные команды; удалённый сервер добавляется в его настройках как коннектор (следующий шаг).' },
   };
   CWORDS.uk = CWORDS.ru;
   var clientsOpen = false;
   var clientInfo = null;
   var clientNote = '';
-  var clientBusy = false;
+  var clientBusy = '';
   var clientScope = 'read';
-  var clientWaiting = '';
+  var clientWaiting = null;
   function cwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return CWORDS[lang] || CWORDS.en;
@@ -517,32 +517,32 @@
   }
   function clientDone(result, okText) {
     var w = cwords();
-    clientBusy = false;
+    clientBusy = '';
     clientNote = result && result.ok ? (result.same ? w.same : okText || w.done) : String((result && result.message) || '');
     clientRefresh();
   }
   function clientFailed(error) { clientDone({ ok: false, message: String(error) }); }
-  function clientConnect() {
+  function clientConnect(c) {
     var w = cwords();
     if (!clientInfo || clientBusy) return;
-    clientBusy = true;
+    clientBusy = c.client;
     clientNote = '';
     if (clientInfo.mode === 'token') {
       asked += 1;
-      clientWaiting = 'cl-' + asked;
-      invoke('history_command', { frame: { type: 'token:create', request_id: clientWaiting, name: 'Cursor', scope: clientScope } }).then(function (sent) {
-        if (!sent) { clientWaiting = ''; clientDone({ ok: false, message: w.noserver }); }
-      }, function (error) { clientWaiting = ''; clientFailed(error); });
+      clientWaiting = { id: 'cl-' + asked, client: c.client };
+      invoke('history_command', { frame: { type: 'token:create', request_id: clientWaiting.id, name: String(c.title), scope: clientScope } }).then(function (sent) {
+        if (!sent) { clientWaiting = null; clientDone({ ok: false, message: w.noserver }); }
+      }, function (error) { clientWaiting = null; clientFailed(error); });
     } else {
-      invoke('client_write', {}).then(function (result) { clientDone(result); }, clientFailed);
+      invoke('client_write', { client: c.client }).then(function (result) { clientDone(result); }, clientFailed);
     }
     drawClients();
   }
-  function clientUndo() {
+  function clientUndo(c) {
     var w = cwords();
     if (clientBusy) return;
-    clientBusy = true;
-    invoke('client_undo').then(function (result) {
+    clientBusy = c.client;
+    invoke('client_undo', { client: c.client }).then(function (result) {
       if (result && result.ok && result.token_id) tokenAsk({ type: 'token:revoke', id: String(result.token_id) });
       clientDone(result, w.undone);
     }, clientFailed);
@@ -556,7 +556,7 @@
     var info = clientInfo || {};
     var veil = element('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px system-ui,sans-serif');
     veil.id = 'mcp-clients';
-    var box = element('div', 'width:min(640px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
+    var box = element('div', 'width:min(680px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
     var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
     head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
     var close = element('button', BUTTON, w.close);
@@ -564,33 +564,41 @@
     head.appendChild(close);
     box.appendChild(head);
     if (clientNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', clientNote));
-    box.appendChild(element('div', 'font-weight:600;margin-bottom:4px', 'Cursor'));
-    if (info.path) box.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;opacity:.8;margin-bottom:4px', String(info.path)));
-    if (info.url) box.appendChild(element('div', 'font-family:Consolas,monospace;opacity:.8;margin-bottom:8px', String(info.url)));
-    var state = { missing: w.missing, 'new': w.fresh, add: w.add, same: w.same, taken: w.taken, invalid: w.invalid + String(info.message || '') }[info.state];
-    if (state) box.appendChild(element('div', 'margin-bottom:6px', state));
-    var ready = info.state === 'new' || info.state === 'add';
-    if (!info.running) box.appendChild(element('div', 'margin-bottom:6px;color:#f5a524', w.stopped));
+    if (info.url) box.appendChild(element('div', 'font-family:Consolas,monospace;opacity:.8;margin-bottom:6px', String(info.url)));
+    if (clientInfo && !info.running) box.appendChild(element('div', 'margin-bottom:6px;color:#f5a524', w.stopped));
     box.appendChild(element('div', 'margin-bottom:10px;' + (info.mode === 'off' ? 'color:#f5a524' : 'opacity:.85'), w[info.mode] || ''));
-    var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px');
     if (info.mode === 'token') {
+      var rights = element('div', 'display:flex;gap:6px;align-items:center;margin-bottom:10px');
+      rights.appendChild(element('div', '', w.right));
       var scope = element('select', FIELD);
       [['read', w.read], ['full', w.full]].forEach(function (o) { var opt = element('option', '', o[1]); opt.value = o[0]; if (o[0] === clientScope) opt.selected = true; scope.appendChild(opt); });
       scope.onchange = function () { clientScope = scope.value === 'full' ? 'full' : 'read'; };
-      row.appendChild(scope);
+      rights.appendChild(scope);
+      box.appendChild(rights);
     }
-    var connect = element('button', BUTTON, w.connect);
-    connect.disabled = clientBusy || !ready || !info.running || info.mode === 'off';
-    if (connect.disabled) connect.style.opacity = '.5';
-    connect.onclick = clientConnect;
-    row.appendChild(connect);
-    if (info.undo) {
-      var undo = element('button', BUTTON, w.undo);
-      undo.disabled = clientBusy;
-      undo.onclick = clientUndo;
-      row.appendChild(undo);
-    }
-    box.appendChild(row);
+    (info.clients || []).forEach(function (c) {
+      var card = element('div', 'border-top:1px solid #333;padding:10px 0');
+      card.appendChild(element('div', 'font-weight:600;margin-bottom:4px', String(c.title)));
+      if (c.path) card.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;opacity:.8;margin-bottom:4px', String(c.path)));
+      var state = { missing: w.missing, 'new': w.fresh, add: w.add, same: w.same, taken: w.taken, invalid: w.invalid + String(c.message || '') }[c.state];
+      if (state) card.appendChild(element('div', 'margin-bottom:6px', state));
+      if (c.client === 'claude-code' && (c.state === 'new' || c.state === 'add')) card.appendChild(element('div', 'margin-bottom:6px;color:#f5a524', w.claudeCode));
+      var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center');
+      var ready = c.state === 'new' || c.state === 'add';
+      var connect = element('button', BUTTON, clientBusy === c.client ? '…' : w.connect);
+      connect.disabled = !!clientBusy || !ready || !info.running || info.mode === 'off';
+      if (connect.disabled) connect.style.opacity = '.5';
+      connect.onclick = function () { clientConnect(c); };
+      row.appendChild(connect);
+      if (c.undo) {
+        var undo = element('button', BUTTON, w.undo);
+        undo.disabled = !!clientBusy;
+        undo.onclick = function () { clientUndo(c); };
+        row.appendChild(undo);
+      }
+      card.appendChild(row);
+      box.appendChild(card);
+    });
     box.appendChild(element('div', 'border-top:1px solid #333;padding-top:8px;opacity:.75', w.claude));
     veil.appendChild(box);
     document.body.appendChild(veil);
@@ -604,14 +612,15 @@
   });
   tauri.event.listen('token:event', function (message) {
     var frame = message.payload || {};
-    if (!clientWaiting || frame.request_id !== clientWaiting) return;
-    clientWaiting = '';
+    if (!clientWaiting || frame.request_id !== clientWaiting.id) return;
+    var client = clientWaiting.client;
+    clientWaiting = null;
     if (!(frame.ok && frame.secret)) {
       clientDone({ ok: false, message: String(frame.error || '') + ': ' + String(frame.message || '') });
       return;
     }
     var id = frame.token && frame.token.id ? String(frame.token.id) : null;
-    invoke('client_write', { secret: String(frame.secret), tokenId: id }).then(function (result) {
+    invoke('client_write', { client: client, secret: String(frame.secret), tokenId: id }).then(function (result) {
       if (id && !(result && result.ok && !result.same)) tokenAsk({ type: 'token:revoke', id: id });
       clientDone(result);
     }, function (error) {
