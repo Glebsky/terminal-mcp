@@ -83,6 +83,8 @@
     "SPEC-012#s012-scope": ["R2c"],
     "SPEC-013#s013-criteria": ["AC1","AC2","AC3","AC4","AC5","AC6","AC7","AC8","AC9","AC10","AC11","FR-1","FR-2","FR-3","FR-4","FR-5","FR-6","FR-7","FR-8","FR-9","FR-10"],
     "SPEC-013#s013-requirements": ["FR-1","FR-2","FR-3","FR-4","FR-5","FR-6","FR-7","FR-8","FR-9","FR-10","R5"],
+    "SPEC-013#s013r-ac": ["AC1","AC2","AC3","AC4","AC5","AC6","AC7","AC8"],
+    "SPEC-013#s013r-fr": ["FR-1","FR-2","FR-3","FR-4","FR-5","FR-6","FR-7","FR-8"],
     "SPEC-014#s014-criteria": ["AC1","AC2","AC3","AC4","AC5","AC6","AC7","AC8","AC9","AC10","AC11","AC12","AC13","FR-1","FR-2","FR-3","FR-4","FR-5","FR-6","FR-7","FR-8","FR-9","FR-10","FR-11"],
     "SPEC-014#s014-requirements": ["FR-1","FR-2","FR-3","FR-4","FR-5","FR-6","FR-7","FR-8","FR-9","FR-10","FR-11"],
     "SPEC-015#s015-criteria": ["AC1","AC2","AC3","AC4","AC5","AC6","AC7","AC8","AC9","AC10","AC11","AC12","FR-1","FR-2","FR-3","FR-4","FR-5","FR-6","FR-7","FR-8","FR-9","FR-10","FR-11"],
