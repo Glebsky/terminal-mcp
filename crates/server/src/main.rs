@@ -7,6 +7,7 @@ mod files;
 mod gate;
 mod handler;
 mod input;
+mod jobs;
 mod legacy;
 mod oauth;
 mod rooms;
@@ -171,6 +172,12 @@ async fn run() -> Result<(), Failure> {
     let rooms = std::sync::Arc::new(rooms::Rooms::new(access.clone(), settings.gate.swarm));
     let tools = if settings.gate.swarm {
         tools.with_rooms(rooms.clone())
+    } else {
+        tools
+    };
+    // SPEC-016, second slice: background jobs and read_image; every job ends with the server.
+    let tools = if files.v2() {
+        tools.with_jobs(std::sync::Arc::new(jobs::Jobs::new(stop.clone())))
     } else {
         tools
     };

@@ -41,6 +41,8 @@ pub struct NativeTools {
     principal: Option<crate::access::Principal>,
     /// SPEC-021: the rooms of agents, with SWARM=on.
     rooms: Option<Arc<crate::rooms::Rooms>>,
+    /// SPEC-016, second slice: the background jobs, with TOOLS_V2=on.
+    jobs: Option<Arc<crate::jobs::Jobs>>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
     limits: terminal::Limits,
     /// SPEC-013: the calls that wait for the owner; off unless the server turned them on.
@@ -120,6 +122,7 @@ impl NativeTools {
             access: crate::access::Access::off(),
             principal: None,
             rooms: None,
+            jobs: None,
             scope,
         })
     }
@@ -139,6 +142,7 @@ impl NativeTools {
             access: self.access.clone(),
             principal: None,
             rooms: self.rooms.clone(),
+            jobs: self.jobs.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
         }
@@ -159,6 +163,108 @@ impl NativeTools {
         self.catalog = Arc::new(catalog);
         self.rooms = Some(rooms);
         self
+    }
+    /// SPEC-016, second slice: the background jobs and `read_image` join the list (`TOOLS_V2=on`).
+    pub fn with_jobs(mut self, jobs: Arc<crate::jobs::Jobs>) -> Self {
+        let id = serde_json::json!({ "type": "string", "minLength": 1, "maxLength": 64, "description": "The job_id that job_start answered" });
+        let schema = |properties: Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" });
+        let descriptors = [
+            serde_json::json!({ "name": crate::jobs::JOB_START, "description": "Start a long PowerShell or cmd command in the background and return at once with its job_id. At most 15 minutes; it ends when the server stops.", "inputSchema": schema(serde_json::json!({ "command": { "type": "string", "minLength": 1 }, "shell": { "type": "string", "enum": ["powershell", "cmd"], "default": "powershell" }, "cwd": { "type": "string" }, "timeout_ms": { "type": "integer", "minimum": 1, "maximum": terminal::MOST_TIMEOUT_MS } }), &["command"]) }),
+            serde_json::json!({ "name": crate::jobs::JOB_STATUS, "description": "The state of one of your background jobs: running, exited, timed_out, stopped or server_stopped, with its exit code.", "inputSchema": schema(serde_json::json!({ "job_id": id }), &["job_id"]) }),
+            serde_json::json!({ "name": crate::jobs::JOB_OUTPUT, "description": "Output of one of your background jobs from position cursor (stdout and stderr together). The last 2 MiB are kept; lost is true when older output was dropped. Continue from next_cursor.", "inputSchema": schema(serde_json::json!({ "job_id": id, "cursor": { "type": "integer", "minimum": 0, "default": 0 }, "max_bytes": { "type": "integer", "minimum": 1, "maximum": 1_048_576, "default": 65_536 } }), &["job_id"]) }),
+            serde_json::json!({ "name": crate::jobs::JOB_STOP, "description": "Stop one of your background jobs and everything it started.", "inputSchema": schema(serde_json::json!({ "job_id": id }), &["job_id"]) }),
+            serde_json::json!({ "name": crate::files::READ_IMAGE, "description": "Read a PNG, JPEG, GIF or WebP file (at most 10 MiB) and return it as an image.", "inputSchema": schema(serde_json::json!({ "path": { "type": "string", "minLength": 1, "description": "Path to the image file" } }), &["path"]) }),
+        ];
+        let mut catalog = (*self.catalog).clone();
+        for descriptor in descriptors {
+            let enabled = descriptor["name"]
+                .as_str()
+                .is_some_and(|name| self.files.workspace().enabled(name));
+            if enabled && let Ok(tool) = serde_json::from_value(descriptor) {
+                catalog.push(tool);
+            }
+        }
+        self.catalog = Arc::new(catalog);
+        self.jobs = Some(jobs);
+        self
+    }
+    /// SPEC-016, second slice: one call of a background-job tool or `read_image`.
+    async fn extra(
+        &self,
+        name: &'static str,
+        arguments: Option<&Map<String, Value>>,
+        context: &RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let block = |text: String| vec![ContentBlock::text(text)];
+        let fail = |text: String| CallToolResult::error(block(text));
+        let Some(jobs) = self.jobs.clone() else {
+            return fail("Unknown or disabled tool".to_owned());
+        };
+        if let Err(text) = self.admit(name, arguments, context).await {
+            return fail(text);
+        }
+        // A job belongs to the token it was started with; without tokens, to this session.
+        let owner = match self.who(context).filter(|who| !who.legacy) {
+            Some(who) => format!("token:{}", who.id),
+            None => format!("session:{}", self.session),
+        };
+        let get = |key: &str| arguments.and_then(|a| a.get(key));
+        let text = |key: &str| get(key).and_then(Value::as_str);
+        let id = text("job_id").unwrap_or_default();
+        let outcome = match name {
+            crate::jobs::JOB_START => {
+                let Some(command) = text("command").filter(|c| !c.is_empty()) else {
+                    return fail("INVALID: command is required".to_owned());
+                };
+                let cmd = text("shell") == Some("cmd");
+                let timeout = get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(terminal::MOST_TIMEOUT_MS);
+                let here = held(&self.scope).clone();
+                let wanted = text("cwd").map_or_else(|| here.clone(), str::to_owned);
+                let files = self.files.clone();
+                match tokio::task::spawn_blocking(move || files.terminal_cwd(&wanted, &here)).await
+                {
+                    Ok(Ok(cwd)) => {
+                        // SPEC-014: what a command changes is not known; the session cannot go back past it.
+                        let history = self.files.history();
+                        crate::files::history::in_session(&self.session, || history.barrier());
+                        jobs.start(&owner, command, cmd, &cwd, timeout)
+                    }
+                    Ok(Err(text)) => Err(text),
+                    Err(_) => Err("The tool stopped unexpectedly".to_owned()),
+                }
+            }
+            crate::jobs::JOB_STATUS => jobs.status(&owner, id),
+            crate::jobs::JOB_OUTPUT => jobs.output(
+                &owner,
+                id,
+                get("cursor").and_then(Value::as_u64).unwrap_or(0),
+                get("max_bytes").and_then(Value::as_u64),
+            ),
+            crate::jobs::JOB_STOP => jobs.stop(&owner, id),
+            _ => {
+                let Some(path) = text("path").map(str::to_owned) else {
+                    return fail("INVALID: path is required".to_owned());
+                };
+                let (files, cwd) = (self.files.clone(), held(&self.scope).clone());
+                return match tokio::task::spawn_blocking(move || files.read_image(&path, &cwd))
+                    .await
+                {
+                    Ok(Ok((mime, data))) => {
+                        CallToolResult::success(vec![ContentBlock::image(data, mime)])
+                    }
+                    Ok(Err(refusal)) => fail(refusal.to_string()),
+                    Err(_) => fail("The tool stopped unexpectedly".to_owned()),
+                };
+            }
+        };
+        match outcome {
+            Ok(value) => CallToolResult::success(block(
+                serde_json::to_string_pretty(&value).unwrap_or_default(),
+            )),
+            Err(text) => fail(text),
+        }
     }
     /// The token of this call: the request's, or the one its legacy SSE session came in with.
     fn who(&self, context: &RequestContext<RoleServer>) -> Option<crate::access::Principal> {
@@ -599,6 +705,18 @@ impl ServerHandler for NativeTools {
                 Err(text) => CallToolResult::error(block(text)),
             }
             .into());
+        }
+        if self.jobs.is_some()
+            && let Some(name) = crate::jobs::TOOLS
+                .iter()
+                .copied()
+                .chain([crate::files::READ_IMAGE])
+                .find(|t| *t == args.name && self.files.workspace().enabled(t))
+        {
+            return Ok(self
+                .extra(name, args.arguments.as_ref(), &context)
+                .await
+                .into());
         }
         if let Some(name) = crate::browser::TOOLS
             .iter()

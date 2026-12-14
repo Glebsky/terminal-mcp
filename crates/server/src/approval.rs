@@ -67,6 +67,10 @@ pub fn risk(tool: &str, args: Option<&Map<String, Value>>, exists: Option<bool>)
         crate::files::FILE_COPY if !flag("overwrite") && exists == Some(false) => Risk::Low,
         FILE_DELETE if flag("recursive") => Risk::Critical,
         TERMINAL_EXECUTE => Risk::Critical,
+        // SPEC-016, second slice: a background command is as risky as any command.
+        crate::jobs::JOB_START => Risk::Critical,
+        crate::jobs::JOB_STOP => Risk::High,
+        crate::jobs::JOB_STATUS | crate::jobs::JOB_OUTPUT | crate::files::READ_IMAGE => Risk::None,
         // Every other tool changes files or drives the browser; in doubt, the higher risk.
         _ => Risk::High,
     }

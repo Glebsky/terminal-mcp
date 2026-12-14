@@ -37,6 +37,8 @@ use resolve::real_target;
 use std::fs;
 
 /// SPEC-016: the copy of one file, only with `TOOLS_V2=on`.
+/// SPEC-016, second slice: one image file as MCP image content.
+pub const READ_IMAGE: &str = "read_image";
 pub const FILE_COPY: &str = "file_copy";
 
 /// SPEC-016 FR-3: the SHA-256 of every byte of an open file, as 64 lowercase hex digits.

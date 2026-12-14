@@ -190,21 +190,9 @@ fn shell_command(command: &str, cmd: bool) -> Command {
     child
 }
 
-/// Runs `command` in `cwd` and says what became of it. `cancel` is the cancel of this call.
-pub async fn run(
-    command: &str,
-    cmd: bool,
-    cwd: &str,
-    timeout_ms: u64,
-    limits: Limits,
-    cancel: &CancellationToken,
-) -> io::Result<Run> {
-    if cancel.is_cancelled() {
-        return Ok(Run {
-            aborted: true,
-            ..Run::default()
-        });
-    }
+/// Starts `command` in `cwd` inside `tree`: suspended until it is in the job, so nothing it
+/// starts can be outside it, with both output channels piped (SPEC-016: also the background jobs).
+pub fn start(command: &str, cmd: bool, cwd: &str, tree: &Job) -> io::Result<tokio::process::Child> {
     // The server's own pipes to its parent stay out of the command and of what it leaves running.
     job::private_std_handles();
     let mut child = shell_command(command, cmd);
@@ -236,7 +224,6 @@ pub async fn run(
     #[cfg(windows)]
     child.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
 
-    let tree = Job::new()?;
     let mut child = child.spawn()?;
     // The process is suspended until it is in the job, so nothing it starts can be outside it.
     let placed = match child.raw_handle() {
@@ -251,6 +238,26 @@ pub async fn run(
         let _ = child.start_kill();
         return Err(error);
     }
+    Ok(child)
+}
+
+/// Runs `command` in `cwd` and says what became of it. `cancel` is the cancel of this call.
+pub async fn run(
+    command: &str,
+    cmd: bool,
+    cwd: &str,
+    timeout_ms: u64,
+    limits: Limits,
+    cancel: &CancellationToken,
+) -> io::Result<Run> {
+    if cancel.is_cancelled() {
+        return Ok(Run {
+            aborted: true,
+            ..Run::default()
+        });
+    }
+    let tree = Job::new()?;
+    let mut child = start(command, cmd, cwd, &tree)?;
 
     let (out, err) = (
         Arc::new(Mutex::new(Capped::default())),
