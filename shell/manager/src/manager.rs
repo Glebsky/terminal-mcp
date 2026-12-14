@@ -335,6 +335,15 @@ impl Manager {
             "token:create",
             "token:list",
             "token:revoke",
+            "room:list",
+            "room:open",
+            "room:invite",
+            "room:report",
+            "room:accept",
+            "room:revoke",
+            "room:handoff",
+            "room:cancel",
+            "room:close",
         ]
         .contains(&kind)
         {
@@ -342,7 +351,19 @@ impl Manager {
         }
         let mut command =
             json!({ "type": kind, "request_id": frame["request_id"].as_str().unwrap_or_default() });
-        for key in ["id", "session", "name", "scope"] {
+        for key in [
+            "id",
+            "session",
+            "name",
+            "scope",
+            "goal",
+            "coordinator",
+            "token",
+            "role",
+            "to",
+            "brief",
+            "excerpt",
+        ] {
             if let Some(text) = frame[key].as_str() {
                 command[key] = json!(text);
             }
@@ -350,7 +371,18 @@ impl Manager {
         if let Some(limit) = frame["limit"].as_u64() {
             command["limit"] = json!(limit.min(500));
         }
-        for key in ["limit_per_min", "expires_in_days"] {
+        // SPEC-021: room and task numbers; a room command's `id` is a task number.
+        if let Some(review) = frame["review"].as_bool() {
+            command["review"] = json!(review);
+        }
+        for key in [
+            "limit_per_min",
+            "expires_in_days",
+            "room",
+            "source",
+            "next",
+            "id",
+        ] {
             if let Some(number) = frame[key].as_u64() {
                 command[key] = json!(number);
             }

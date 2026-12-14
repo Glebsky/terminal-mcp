@@ -316,7 +316,8 @@
   tauri.event.listen('token:event', function (message) {
     var frame = message.payload || {};
     // The client card's own token (SPEC-017) is not shown here.
-    if (String(frame.request_id || '').indexOf('cl-') === 0) return;
+    var asking = String(frame.request_id || '');
+    if (asking.indexOf('cl-') === 0 || asking.indexOf('rm-') === 0) return;
     if (Array.isArray(frame.tokens)) {
       tokenList = frame.tokens;
     } else if (frame.ok) {
@@ -327,6 +328,171 @@
       tokenNote = String(frame.error || '') + ': ' + String(frame.message || '');
     }
     drawTokens();
+  });
+
+  // SPEC-021: the rooms of agents, opened from the tray. The owner opens, invites, reads, accepts and
+  // closes; an invitation code is shown once here and kept nowhere.
+  var RWORDS = {
+    en: { title: 'Agent rooms', close: 'Close', open: 'Open a room', goal: 'Goal of the room', coordinator: 'Coordinator', invite: 'Invite', role: 'Role', report: 'Report', accept: 'Accept', closeRoom: 'Close the room', code: 'Invitation code: shown once, valid 10 minutes. Give it to the agent.', hide: 'Hide', copy: 'Copy', empty: 'No rooms.', notokens: 'No live named tokens with the full right: create them in Tokens.', noserver: 'The server did not take the command.', off: 'Rooms are off: SWARM=on in the settings (ACCESS_TOKENS=on as well).', noreport: 'No report yet.' },
+    ru: { title: 'Комнаты агентов', close: 'Закрыть', open: 'Открыть комнату', goal: 'Цель комнаты', coordinator: 'Координатор', invite: 'Пригласить', role: 'Роль', report: 'Отчёт', accept: 'Принять', closeRoom: 'Закрыть комнату', code: 'Код приглашения: показывается один раз, действует 10 минут. Передайте его агенту.', hide: 'Скрыть', copy: 'Копировать', empty: 'Комнат нет.', notokens: 'Нет живых именных токенов с полным правом: создайте их в «Токенах…».', noserver: 'Сервер не принял команду.', off: 'Комнаты выключены: SWARM=on в настройках (нужен и ACCESS_TOKENS=on).', noreport: 'Отчёта ещё нет.' },
+  };
+  RWORDS.uk = RWORDS.ru;
+  var roomsOpen = false;
+  var roomList = [];
+  var roomTokens = [];
+  var roomNote = '';
+  var roomCode = '';
+  var roomReport = null;
+  var roomWaiting = {};
+  function rwords() {
+    var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    return RWORDS[lang] || RWORDS.en;
+  }
+  function roomFailure(frame) {
+    return frame.error === 'OFF' ? rwords().off : String(frame.error || '') + ': ' + String(frame.message || '');
+  }
+  function roomAsk(frame, then) {
+    asked += 1;
+    var id = 'rm-' + asked;
+    frame.request_id = id;
+    roomWaiting[id] = then;
+    invoke('history_command', { frame: frame }).then(function (sent) {
+      if (!sent) { delete roomWaiting[id]; roomNote = rwords().noserver; drawRooms(); }
+    }, function (error) { delete roomWaiting[id]; roomNote = String(error); drawRooms(); });
+  }
+  function roomRefresh() {
+    roomAsk({ type: 'room:list' }, function (frame) {
+      if (frame.ok) roomList = frame.rooms || []; else roomNote = roomFailure(frame);
+      drawRooms();
+    });
+    roomAsk({ type: 'token:list' }, function (frame) {
+      roomTokens = (frame.tokens || []).filter(function (t) {
+        return t.scope === 'full' && t.kind !== 'oauth' && !t.revoked_at_ms && (!t.expires_at_ms || t.expires_at_ms > Date.now());
+      });
+      drawRooms();
+    });
+  }
+  function roomDo(frame) {
+    roomAsk(frame, function (answer) {
+      if (answer.ok) {
+        roomNote = '';
+        if (answer.code) roomCode = String(answer.code);
+        if (frame.type === 'room:report') roomReport = { room: frame.room, id: frame.id, body: answer.body };
+      } else roomNote = roomFailure(answer);
+      roomRefresh();
+    });
+  }
+  function tokenSelect() {
+    var select = element('select', FIELD);
+    roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });
+    return select;
+  }
+  function drawRooms() {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
+    var old = document.getElementById('mcp-rooms');
+    if (old) old.remove();
+    if (!roomsOpen) return;
+    var w = rwords();
+    var veil = element('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px system-ui,sans-serif');
+    veil.id = 'mcp-rooms';
+    var box = element('div', 'width:min(760px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
+    var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
+    head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
+    var close = element('button', BUTTON, w.close);
+    close.onclick = function () { roomsOpen = false; roomCode = ''; roomReport = null; drawRooms(); };
+    head.appendChild(close);
+    box.appendChild(head);
+    if (roomNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', roomNote));
+    if (roomCode) {
+      var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#26331f');
+      shown.appendChild(element('div', 'margin-bottom:6px', w.code));
+      shown.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;margin-bottom:6px', roomCode));
+      var copy = element('button', BUTTON, w.copy);
+      copy.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(roomCode); };
+      var hide = element('button', BUTTON, w.hide);
+      hide.onclick = function () { roomCode = ''; drawRooms(); };
+      shown.appendChild(copy);
+      shown.appendChild(hide);
+      box.appendChild(shown);
+    }
+    if (roomReport) {
+      var rep = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33');
+      rep.appendChild(element('div', 'font-weight:600;margin-bottom:4px', '#' + roomReport.room + ' · ' + w.report + ' ' + roomReport.id));
+      rep.appendChild(element('div', 'white-space:pre-wrap;word-break:break-word', roomReport.body == null ? w.noreport : String(roomReport.body)));
+      var hideReport = element('button', BUTTON, w.hide);
+      hideReport.onclick = function () { roomReport = null; drawRooms(); };
+      rep.appendChild(hideReport);
+      box.appendChild(rep);
+    }
+    if (!roomTokens.length) box.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.notokens));
+    var form = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px');
+    var goal = element('input', FIELD + ';flex:1;min-width:220px');
+    goal.placeholder = w.goal;
+    goal.maxLength = 2048;
+    var coordinator = tokenSelect();
+    coordinator.title = w.coordinator;
+    var open = element('button', BUTTON, w.open);
+    open.disabled = !roomTokens.length;
+    open.onclick = function () { if (goal.value.trim() && coordinator.value) roomDo({ type: 'room:open', goal: goal.value.trim(), coordinator: coordinator.value }); };
+    form.appendChild(goal);
+    form.appendChild(coordinator);
+    form.appendChild(open);
+    box.appendChild(form);
+    if (!roomList.length) box.appendChild(element('div', 'opacity:.75', w.empty));
+    roomList.forEach(function (room) {
+      var card = element('div', 'border-top:1px solid #333;padding:10px 0');
+      card.appendChild(element('div', 'font-weight:600;margin-bottom:6px;word-break:break-word', '#' + room.room + ' · ' + String(room.goal || '')));
+      (room.members || []).forEach(function (m) {
+        card.appendChild(element('div', 'opacity:.85', String(m.name) + ' · ' + String(m.role) + ' · ' + String(m.state)));
+      });
+      (room.tasks || []).forEach(function (t) {
+        var line = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px');
+        line.appendChild(element('div', 'flex:1', '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase)));
+        var read = element('button', BUTTON, w.report);
+        read.onclick = function () { roomDo({ type: 'room:report', room: room.room, id: t.id }); };
+        var accept = element('button', BUTTON, w.accept);
+        accept.disabled = t.phase !== 'reported';
+        accept.onclick = function () { roomDo({ type: 'room:accept', room: room.room, id: t.id }); };
+        line.appendChild(read);
+        line.appendChild(accept);
+        card.appendChild(line);
+      });
+      var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px');
+      var who = tokenSelect();
+      var role = element('input', FIELD + ';width:140px');
+      role.placeholder = w.role;
+      role.maxLength = 96;
+      var invite = element('button', BUTTON, w.invite);
+      invite.disabled = !roomTokens.length;
+      invite.onclick = function () { if (who.value && role.value.trim()) roomDo({ type: 'room:invite', room: room.room, token: who.value, role: role.value.trim() }); };
+      var shut = element('button', BUTTON, w.closeRoom);
+      shut.onclick = function () { roomDo({ type: 'room:close', room: room.room }); };
+      row.appendChild(who);
+      row.appendChild(role);
+      row.appendChild(invite);
+      row.appendChild(shut);
+      card.appendChild(row);
+      box.appendChild(card);
+    });
+    veil.appendChild(box);
+    document.body.appendChild(veil);
+  }
+  function roomAnswer(message) {
+    var frame = message.payload || {};
+    var then = roomWaiting[frame.request_id];
+    if (!then) return;
+    delete roomWaiting[frame.request_id];
+    then(frame);
+  }
+  tauri.event.listen('room:event', roomAnswer);
+  tauri.event.listen('token:event', roomAnswer);
+  tauri.event.listen('rooms:open', function () {
+    roomsOpen = true;
+    roomNote = '';
+    roomCode = '';
+    roomReport = null;
+    drawRooms();
+    roomRefresh();
   });
 
   // SPEC-017: connecting Cursor, opened from the tray. A token made here goes into Cursor's file and

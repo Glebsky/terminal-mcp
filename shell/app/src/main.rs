@@ -60,6 +60,8 @@ impl Sink for ToWindow {
     fn history(&self, frame: &Value) {
         let name = if frame["type"] == "token:result" {
             "token:event"
+        } else if frame["type"] == "room:result" {
+            "room:event"
         } else {
             "history:event"
         };

@@ -236,7 +236,8 @@ pub fn event(frame: &str) -> Option<Event> {
             })))
         }
         // SPEC-015: `token:result` goes the same way; its secret is never logged.
-        "history:result" | "token:result" => message
+        // SPEC-021: `room:result` too; an invitation code goes to the window only.
+        "history:result" | "token:result" | "room:result" => message
             .get("request_id")
             .is_some_and(Value::is_string)
             .then(|| Event::HistoryResult(serde_json::json!(message))),
