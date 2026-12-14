@@ -24,3 +24,6 @@ workspace/
 /shell/app/gen/
 /shell/stage/
 /shell/out/
+
+# SPEC-020: release scripts are code, unlike the release/ build folders
+!scripts/release/

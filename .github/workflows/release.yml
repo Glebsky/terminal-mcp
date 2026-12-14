@@ -1,0 +1,132 @@
+# SPEC-020, first slice: a draft release on a vX.Y.Z tag. Installer, portable ZIP, standalone server,
+# SHA256SUMS, SPDX SBOM and GitHub build-provenance attestations. Signing is a separate step that is
+# skipped (and the draft says UNSIGNED) until the owner adds the signing secrets. Never publishes.
+name: Release
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: The tag, the versions and the branch agree (FR-1, FR-2)
+        id: meta
+        shell: pwsh
+        run: |
+          git fetch --no-tags origin master spec-021-agent-swarm 2>&1 | Out-Null
+          node scripts/release/check-version.mjs $env:TAG
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "version=$($env:TAG.Substring(1))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Install the locked JS dependencies (no install hooks)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the interface the shell embeds
+        run: npm run build:electron
+      - name: Select the tested Windows toolchain
+        run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --no-self-update
+      - name: Build the delivery and check what is inside (FR-3)
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
+        run: node shell/scripts/package.mjs
+      - name: Put the installer beside the release files
+        shell: pwsh
+        run: |
+          $v = '${{ steps.meta.outputs.version }}'
+          New-Item -ItemType Directory -Force release-out | Out-Null
+          Copy-Item "shell/out/MCP-Terminal-Shell-$v-setup.exe" "release-out/MCP-Terminal-Shell-$v-setup.exe"
+      - name: Sign our executables, or say UNSIGNED (FR-4)
+        id: sign
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          $v = '${{ steps.meta.outputs.version }}'
+          ./scripts/release/sign-windows.ps1 -Files @(
+            "release-out/MCP-Terminal-Shell-$v-setup.exe",
+            'shell/out/MCP Terminal Shell/mcp-shell-app.exe',
+            'shell/out/MCP Terminal Shell/server/mcp-terminal-server.exe')
+      - name: Standalone server and the portable ZIP from the signed (or unsigned) files
+        shell: pwsh
+        run: |
+          $v = '${{ steps.meta.outputs.version }}'
+          Copy-Item 'shell/out/MCP Terminal Shell/server/mcp-terminal-server.exe' "release-out/mcp-terminal-server-$v-windows-x64.exe"
+          $zip = Join-Path (Resolve-Path release-out) "MCP-Terminal-Shell-$v-portable.zip"
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C shell/out 'MCP Terminal Shell'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: SBOM, SPDX 2.3 JSON
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: release-out/MCP-Terminal-${{ steps.meta.outputs.version }}-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: SHA256SUMS after signing (FR-5)
+        shell: pwsh
+        run: |
+          $lines = Get-ChildItem release-out -File | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path release-out) 'SHA256SUMS'), (($lines -join "`n") + "`n"))
+          Get-Content release-out/SHA256SUMS
+      - name: Build provenance for the program files (FR-5)
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            release-out/MCP-Terminal-Shell-${{ steps.meta.outputs.version }}-setup.exe
+            release-out/MCP-Terminal-Shell-${{ steps.meta.outputs.version }}-portable.zip
+            release-out/mcp-terminal-server-${{ steps.meta.outputs.version }}-windows-x64.exe
+      - name: Draft release, never published (FR-6, FR-7)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          $v = '${{ steps.meta.outputs.version }}'
+          $state = if ($env:SIGNED -eq 'true') { 'SIGNED' } else { 'UNSIGNED (no signing provider configured yet)' }
+          $notes = @(
+            "MCP Terminal $v, commit $env:GITHUB_SHA.",
+            '',
+            "Windows Authenticode: **$state**.",
+            '',
+            'Check what you downloaded:',
+            '',
+            '```powershell',
+            'Get-FileHash .\<file> -Algorithm SHA256   # compare with SHA256SUMS',
+            'Get-AuthenticodeSignature .\<file>.exe | Format-List Status,SignerCertificate',
+            "gh attestation verify <file> -R $env:GITHUB_REPOSITORY",
+            '```') -join "`n"
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'notes.md'), $notes)
+          $files = Get-ChildItem release-out -File | ForEach-Object FullName
+          $existing = gh release view $env:TAG --json isDraft 2>$null | ConvertFrom-Json
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            if (-not $existing.isDraft) { Write-Output "::error::$env:TAG is already published; it is not changed"; exit 1 }
+            gh release upload $env:TAG @files --clobber
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            gh release edit $env:TAG --notes-file (Join-Path $env:RUNNER_TEMP 'notes.md')
+          } else {
+            gh release create $env:TAG @files --draft --verify-tag --title "MCP Terminal $v" --notes-file (Join-Path $env:RUNNER_TEMP 'notes.md')
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "Release $env:TAG: draft, Authenticode $state" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
