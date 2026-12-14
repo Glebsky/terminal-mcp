@@ -108,6 +108,8 @@ MCP Terminal даёт ИИ-агенту (ChatGPT, Claude, Cursor, ClickUp и д�
 | [SPEC-017-setup-wizard.md](SPEC-017-setup-wizard.md) и её части: [выбор и смена подключения](SPEC-017-setup-wizard-2.md), [приложения A и B](SPEC-017-agent-install.md) | Мастер первого запуска, два пути установки, черновик `AGENT_INSTALL.md` | перед началом 017 |
 | [SPEC-017-clients.md](SPEC-017-clients.md) | Подключение Cursor, первый срез 017 | на шаге 3.2 |
 | [LOG-017.md](LOG-017.md) | Журнал шага 3.2 | чтобы продолжить шаг 3.2 |
+| [SPEC-020-releases.md](SPEC-020-releases.md) | Подписанные выпуски, первый срез: требования, критерии, ограничения | на шаге 3.3 |
+| [LOG-020.md](LOG-020.md) | Журнал шага 3.3 | чтобы продолжить шаг 3.3 |
 | [SPEC-018-public-launch.md](SPEC-018-public-launch.md) | Страница GitHub, сайт, видео, граница с выпусками: черновик требований | перед началом 018 и 019 |
 | [SPEC-021-agent-swarm.md](SPEC-021-agent-swarm.md) | Рой агентов: комнаты, роли, передача результата | перед началом 021 |
 
