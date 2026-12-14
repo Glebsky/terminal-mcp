@@ -159,13 +159,15 @@
   // SPEC-014: the history panel, opened from the tray. It asks the server through the shell and
   // shows paths, sizes and fingerprints only; text is set as text.
   var HWORDS = {
-    en: { title: 'History', close: 'Close', undo: 'Roll back', session: 'Roll back session', empty: 'Nothing recorded yet.', done: 'Rolled back.', none: 'none', back: 'rolled back', barrier: 'command: the session cannot be rolled back past it' },
-    ru: { title: 'История', close: 'Закрыть', undo: 'Откатить', session: 'Откатить сессию', empty: 'Пока ничего не записано.', done: 'Откачено.', none: 'нет', back: 'откачено', barrier: 'команда: сессию дальше не откатить' },
-    uk: { title: 'Історія', close: 'Закрити', undo: 'Відкотити', session: 'Відкотити сесію', empty: 'Поки нічого не записано.', done: 'Відкочено.', none: 'немає', back: 'відкочено', barrier: 'команда: сесію далі не відкотити' },
+    en: { title: 'History', close: 'Close', undo: 'Roll back', session: 'Roll back session', empty: 'Nothing recorded yet.', done: 'Rolled back.', none: 'none', back: 'rolled back', diff: 'Changes', running: 'command still running', nodiff: 'no line diff', more: 'more paths not shown', barrier: 'command: the session cannot be rolled back past it' },
+    ru: { title: 'История', close: 'Закрыть', undo: 'Откатить', session: 'Откатить сессию', empty: 'Пока ничего не записано.', done: 'Откачено.', none: 'нет', back: 'откачено', diff: 'Изменения', running: 'команда ещё идёт', nodiff: 'без построчного сравнения', more: 'остальные пути не показаны', barrier: 'команда: сессию дальше не откатить' },
+    uk: { title: 'Історія', close: 'Закрити', undo: 'Відкотити', session: 'Відкотити сесію', empty: 'Поки нічого не записано.', done: 'Відкочено.', none: 'немає', back: 'відкочено', diff: 'Зміни', running: 'команда ще триває', nodiff: 'без порядкового порівняння', more: 'інші шляхи не показані', barrier: 'команда: сесію далі не відкотити' },
   };
   var historyOpen = false;
   var historyItems = [];
   var historyNote = '';
+  // SPEC-014, second slice: the line diff of one operation, text only.
+  var historyDiff = null;
   var asked = 0;
   function hwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
@@ -196,6 +198,21 @@
     head.appendChild(close);
     box.appendChild(head);
     if (historyNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', historyNote));
+    if (historyDiff) {
+      var pane = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#15161a');
+      (historyDiff.diffs || []).forEach(function (d) {
+        var diff = d.diff || {};
+        pane.appendChild(element('div', 'font-weight:600;word-break:break-all;margin-top:4px', String(d.path)));
+        if (diff.unavailable) {
+          pane.appendChild(element('div', 'opacity:.7', w.nodiff + ' (' + String(diff.unavailable) + ')'));
+        } else {
+          pane.appendChild(element('div', 'opacity:.85', '+' + Number(diff.added || 0) + ' / -' + Number(diff.removed || 0)));
+          pane.appendChild(element('pre', 'white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto;margin:4px 0;font:12px ui-monospace,Consolas,monospace', String(diff.text || '') + (diff.truncated ? '\n...' : '')));
+        }
+      });
+      if (historyDiff.more) pane.appendChild(element('div', 'opacity:.7', w.more));
+      box.appendChild(pane);
+    }
     if (!historyItems.length) box.appendChild(element('div', 'opacity:.7', w.empty));
     var sessions = {};
     historyItems.forEach(function (item) {
@@ -208,8 +225,14 @@
         undo.onclick = function () { ask({ type: 'history:rollback', id: String(item.id) }); };
         top.appendChild(undo);
       }
+      if ((item.paths || []).length) {
+        var show = element('button', 'padding:4px 10px;border-radius:6px;border:1px solid #555;background:#2b2d33;color:#eee;cursor:pointer', w.diff);
+        show.onclick = function () { ask({ type: 'history:diff', id: String(item.id) }); };
+        top.appendChild(show);
+      }
       row.appendChild(top);
-      if (item.barrier) row.appendChild(element('div', 'opacity:.7', w.barrier));
+      if (item.pending) row.appendChild(element('div', 'opacity:.7', w.running));
+      else if (item.barrier) row.appendChild(element('div', 'opacity:.7', w.barrier + (item.reason ? ' (' + String(item.reason) + ')' : '')));
       (item.paths || []).forEach(function (p) {
         row.appendChild(element('div', 'opacity:.85;word-break:break-all;font-family:Consolas,monospace;font-size:12px', String(p.path) + '  ' + state(p.before, w) + ' → ' + state(p.after, w)));
       });
@@ -228,6 +251,7 @@
   tauri.event.listen('history:open', function () {
     historyOpen = true;
     historyNote = '';
+    historyDiff = null;
     drawHistory();
     ask({ type: 'history:list', limit: 50 });
   });
@@ -235,6 +259,8 @@
     var frame = message.payload || {};
     if (Array.isArray(frame.items)) {
       historyItems = frame.items;
+    } else if (Array.isArray(frame.diffs)) {
+      historyDiff = frame;
     } else if (frame.ok) {
       historyNote = hwords().done;
       ask({ type: 'history:list', limit: 50 });

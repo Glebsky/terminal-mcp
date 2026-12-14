@@ -332,6 +332,7 @@ impl Manager {
             "history:list",
             "history:rollback",
             "history:rollback_session",
+            "history:diff",
             "token:create",
             "token:list",
             "token:revoke",
@@ -363,6 +364,7 @@ impl Manager {
             "to",
             "brief",
             "excerpt",
+            "path",
         ] {
             if let Some(text) = frame[key].as_str() {
                 command[key] = json!(text);

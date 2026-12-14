@@ -226,10 +226,22 @@ impl NativeTools {
                 match tokio::task::spawn_blocking(move || files.terminal_cwd(&wanted, &here)).await
                 {
                     Ok(Ok(cwd)) => {
-                        // SPEC-014: what a command changes is not known; the session cannot go back past it.
-                        let history = self.files.history();
-                        crate::files::history::in_session(&self.session, || history.barrier());
-                        jobs.start(&owner, command, cmd, &cwd, timeout)
+                        // SPEC-014, second slice: a checkpoint until the job ends, else a barrier.
+                        let (files, root) = (self.files.clone(), cwd.clone());
+                        let session = self.session.clone();
+                        let checkpoint = tokio::task::spawn_blocking(move || {
+                            crate::files::history::in_session(&session, || {
+                                files.checkpoint(crate::jobs::JOB_START, &root)
+                            })
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        let files = self.files.clone();
+                        let ended = checkpoint.map(|checkpoint| -> crate::jobs::Ended {
+                            Box::new(move |ok| checkpoint.finish(&files, ok))
+                        });
+                        jobs.start(&owner, command, cmd, &cwd, timeout, ended)
                     }
                     Ok(Err(text)) => Err(text),
                     Err(_) => Err("The tool stopped unexpectedly".to_owned()),
@@ -430,6 +442,16 @@ impl NativeTools {
             .await
             .map_err(|_| refuse("The tool stopped unexpectedly".to_owned()))?;
         let actual = place.map_err(refuse)?;
+        // SPEC-014, second slice: a checkpoint of the folder; without one the command is a barrier.
+        let (files, root, session) = (self.files.clone(), actual.clone(), self.session.clone());
+        let checkpoint = tokio::task::spawn_blocking(move || {
+            crate::files::history::in_session(&session, || {
+                files.checkpoint(TERMINAL_EXECUTE, &root)
+            })
+        })
+        .await
+        .ok()
+        .flatten();
         let limit = timeout.unwrap_or(self.limits.timeout_ms);
         let run = terminal::run(&command, cmd, &actual, limit, self.limits, cancel)
             .await
@@ -439,6 +461,10 @@ impl NativeTools {
                     if cmd { "cmd.exe" } else { "powershell.exe" }
                 ))
             })?;
+        if let Some(checkpoint) = checkpoint {
+            let (files, ok) = (self.files.clone(), !run.timed_out && !run.aborted);
+            let _ = tokio::task::spawn_blocking(move || checkpoint.finish(&files, ok)).await;
+        }
         // A bare `cd <dir>` moves the working directory of the caller, once it succeeded.
         if run.exit_code == Some(0)
             && !run.timed_out
@@ -838,9 +864,6 @@ impl ServerHandler for NativeTools {
             Err(text) => return Ok(CallToolResult::error(block(text)).into()),
         };
         if tool == TERMINAL_EXECUTE {
-            // SPEC-014 FR-9: what a command changes is not known; its session cannot be put back past it.
-            let history = self.files.history();
-            crate::files::history::in_session(&self.session, || history.barrier());
             let outcome = self.terminal(args.arguments.as_ref(), &context.ct).await;
             return Ok(match outcome {
                 Ok(text) => CallToolResult::success(block(text)),

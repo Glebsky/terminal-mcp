@@ -286,6 +286,16 @@ impl Settings {
             }
             Some(_) => return Err("HISTORY must be on or off"),
         };
+        // SPEC-014, second slice: checkpoints of commands (`CHECKPOINTS=on`, only with `HISTORY=on`).
+        let checkpoints = match settings::var("CHECKPOINTS")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") if history.is_some() => true,
+            Some("on") => return Err("CHECKPOINTS=on needs HISTORY=on"),
+            Some(_) => return Err("CHECKPOINTS must be on or off"),
+        };
         // SPEC-016: file_copy, fingerprints and series of edits (`TOOLS_V2=on`).
         let tools_v2 = match settings::var("TOOLS_V2")
             .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
@@ -426,9 +436,9 @@ impl Settings {
         .with_full_access(full_access)
         .with_tools_v2(tools_v2)
         .with_history(match history {
-            Some(dir) => {
-                crate::files::History::open(dir).map_err(|_| "The history folder cannot be made")?
-            }
+            Some(dir) => crate::files::History::open(dir)
+                .map_err(|_| "The history folder cannot be made")?
+                .with_checkpoints(checkpoints),
             None => crate::files::History::off(),
         });
         Ok(Self {

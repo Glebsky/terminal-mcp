@@ -102,17 +102,19 @@ pub fn of(
             fingerprint,
         };
     };
-    if before.len() > INPUT_MOST || next.len() > INPUT_MOST {
-        return Preview {
-            diff: json!({ "unavailable": "too_large", "before_bytes": before.len(), "after_bytes": next.len() }),
-            fingerprint,
-        };
+    Preview {
+        diff: unified(before, &next, mask),
+        fingerprint,
     }
-    let (Some(old), Some(new)) = (text(before), text(&next)) else {
-        return Preview {
-            diff: json!({ "unavailable": "binary", "before_bytes": before.len(), "after_bytes": next.len() }),
-            fingerprint,
-        };
+}
+
+/// SPEC-013 and SPEC-014: the bounded, masked line diff of two versions of a file.
+pub fn unified(before: &[u8], next: &[u8], mask: impl Fn(&str) -> String) -> Value {
+    if before.len() > INPUT_MOST || next.len() > INPUT_MOST {
+        return json!({ "unavailable": "too_large", "before_bytes": before.len(), "after_bytes": next.len() });
+    }
+    let (Some(old), Some(new)) = (text(before), text(next)) else {
+        return json!({ "unavailable": "binary", "before_bytes": before.len(), "after_bytes": next.len() });
     };
     let diff = TextDiff::from_lines(old, new);
     let (mut added, mut removed) = (0u64, 0u64);
@@ -139,10 +141,7 @@ pub fn of(
         }
         shown.push_str(line);
     }
-    Preview {
-        diff: json!({ "added": added, "removed": removed, "text": shown, "truncated": truncated }),
-        fingerprint,
-    }
+    json!({ "added": added, "removed": removed, "text": shown, "truncated": truncated })
 }
 
 /// The preview from the files themselves: `target` is the file that changes, `source` the file a copy

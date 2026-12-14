@@ -6,14 +6,14 @@ use super::{Files, audit::Noted, error::Refusal};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const KEEP_MS: u64 = 30 * 86_400_000;
 /// FR-4: copies of one operation and of the whole history.
@@ -21,6 +21,16 @@ const OPERATION_MOST: u64 = 64 << 20;
 const STORE_MOST: u64 = 512 << 20;
 const REPARSE_POINT: u32 = 0x400;
 const META: &str = "meta.json";
+/// SPEC-014, second slice: a checkpoint of a command covers at most this many entries, read in 2 s
+/// before and 5 s after.
+const CHECK_ENTRIES: usize = 10_000;
+const CHECK_SCAN: Duration = Duration::from_secs(2);
+const CHECK_RESCAN: Duration = Duration::from_secs(5);
+/// What is kept of the files as they were after a change, for the line diff.
+const AFTER_FILE_MOST: u64 = 1 << 20;
+const AFTER_MOST: u64 = 8 << 20;
+/// Paths of one operation whose diff one `history:diff` answers.
+const DIFF_PATHS: usize = 8;
 
 thread_local! {
     static SESSION: RefCell<String> = const { RefCell::new(String::new()) };
@@ -189,6 +199,8 @@ fn clean(state: &Value) -> Value {
 
 pub struct History {
     dir: Option<PathBuf>,
+    /// SPEC-014, second slice: commands are checkpointed (`CHECKPOINTS=on`).
+    checkpoints: bool,
     used: AtomicU64,
     /// One rollback or one record of the store at a time.
     lock: Mutex<()>,
@@ -230,18 +242,24 @@ impl Record<'_> {
         let Some(op) = self.op.take() else {
             return;
         };
+        let mut after_bytes = 0u64;
         let paths: Vec<Value> = op
             .paths
             .iter()
-            .map(|(path, before)| {
-                let after =
+            .enumerate()
+            .map(|(n, (path, before))| {
+                let mut after =
                     look(Path::new(path), None).unwrap_or_else(|_| json!({ "kind": "unknown" }));
+                if let Some(tag) = keep_after(&op.tmp, n, path, &after, &mut after_bytes) {
+                    after["blob"] = json!(tag);
+                }
                 json!({ "path": path, "before": before, "after": after })
             })
             .collect();
+        let bytes = op.bytes + after_bytes;
         let meta = json!({
             "id": op.id, "session": op.session, "tool": op.tool, "time_ms": op.time,
-            "paths": paths, "rolled_back": false, "barrier": false, "bytes": op.bytes,
+            "paths": paths, "rolled_back": false, "barrier": false, "bytes": bytes,
         });
         let Some(dir) = &self.history.dir else {
             return;
@@ -249,7 +267,7 @@ impl Record<'_> {
         let kept = fs::write(op.tmp.join(META), meta.to_string())
             .and_then(|()| fs::rename(&op.tmp, dir.join(&op.id)));
         if kept.is_ok() {
-            self.history.used.fetch_add(op.bytes, Ordering::SeqCst);
+            self.history.used.fetch_add(bytes, Ordering::SeqCst);
             let noted = [("id", Noted::Text(&op.id)), ("tool", Noted::Text(op.tool))];
             files.audit("HISTORY_RECORD", &noted);
         } else {
@@ -262,6 +280,7 @@ impl History {
     pub fn off() -> Self {
         Self {
             dir: None,
+            checkpoints: false,
             used: AtomicU64::new(0),
             lock: Mutex::new(()),
         }
@@ -271,11 +290,26 @@ impl History {
         fs::create_dir_all(&dir)?;
         let history = Self {
             dir: Some(dir),
+            checkpoints: false,
             used: AtomicU64::new(0),
             lock: Mutex::new(()),
         };
         history.sweep();
+        // A checkpoint the last run did not finish stays a barrier.
+        if let Some(dir) = &history.dir {
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+                if let Some(mut meta) = read_meta(&entry.path())
+                    && meta["pending"] == true
+                {
+                    abandon(&entry.path(), &mut meta, "not_finished");
+                }
+            }
+        }
         Ok(history)
+    }
+    pub fn with_checkpoints(mut self, on: bool) -> Self {
+        self.checkpoints = on && self.dir.is_some();
+        self
     }
     pub fn on(&self) -> bool {
         self.dir.is_some()
@@ -367,14 +401,15 @@ impl History {
         Ok(record)
     }
     /// FR-9: a command ran in `session`; the session as a whole cannot be put back past it.
-    pub fn barrier(&self) {
+    /// A barrier of `tool`; `reason` tells why no checkpoint was made.
+    fn barrier_of(&self, tool: &str, reason: Option<&str>) {
         let Some(dir) = &self.dir else {
             return;
         };
         let id = fresh_id();
         let meta = json!({
-            "id": id, "session": session(), "tool": "terminal_execute", "time_ms": now_ms(),
-            "paths": [], "rolled_back": false, "barrier": true, "bytes": 0,
+            "id": id, "session": session(), "tool": tool, "time_ms": now_ms(),
+            "paths": [], "rolled_back": false, "barrier": true, "bytes": 0, "reason": reason,
         });
         let place = dir.join(&id);
         if fs::create_dir_all(&place).is_ok() {
@@ -407,6 +442,8 @@ impl History {
             "id": meta["id"], "session": meta["session"], "tool": meta["tool"],
             "time_ms": meta["time_ms"], "rolled_back": meta["rolled_back"],
             "barrier": meta["barrier"], "paths": paths,
+            "checkpoint": meta["checkpoint"] == true, "pending": meta["pending"] == true,
+            "reason": meta["reason"], "root": meta["root"],
         })
     }
 }
@@ -442,6 +479,10 @@ impl Files {
                 }
                 Some("history:rollback") => match frame["id"].as_str() {
                     Some(id) => self.roll_back(Some(id), None),
+                    None => json!({ "ok": false, "error": "INVALID", "message": "id is required" }),
+                },
+                Some("history:diff") => match frame["id"].as_str() {
+                    Some(id) => self.history_diff(id, frame["path"].as_str()),
                     None => json!({ "ok": false, "error": "INVALID", "message": "id is required" }),
                 },
                 Some("history:rollback_session") => match frame["session"].as_str() {
@@ -480,6 +521,9 @@ impl Files {
         };
         if id.is_some() && first["rolled_back"] == true {
             return json!({ "ok": false, "error": "ALREADY", "message": "This operation was already rolled back" });
+        }
+        if chosen.iter().any(|m| m["pending"] == true) {
+            return json!({ "ok": false, "error": "RUNNING", "message": "A command of this checkpoint is still running" });
         }
         if session.is_some() && chosen.iter().any(|m| m["barrier"] == true) {
             return json!({ "ok": false, "error": "BARRIER", "message": "terminal_execute ran in this session; roll back single operations instead" });
@@ -568,6 +612,10 @@ fn put_back(place: &Path, meta: &Value) -> io::Result<()> {
         match before["kind"].as_str() {
             Some("file") => {
                 let blob = before["blob"].as_str().unwrap_or_default();
+                // A file a command deleted with its folder comes back with the folder.
+                if let Some(up) = path.parent() {
+                    fs::create_dir_all(up)?;
+                }
                 fs::write(path, fs::read(place.join(blob))?)?;
             }
             Some("dir") => {
@@ -589,4 +637,350 @@ fn put_back(place: &Path, meta: &Value) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// SPEC-014, second slice: the file as it is after a change, kept for the line diff when it is small
+/// (1 MiB a file, 8 MiB an operation). The name of the copy, or `None`.
+fn keep_after(place: &Path, n: usize, path: &str, after: &Value, used: &mut u64) -> Option<String> {
+    let size = after["size"].as_u64()?;
+    if after["kind"] != "file" || size > AFTER_FILE_MOST || *used + size > AFTER_MOST {
+        return None;
+    }
+    let data = fs::read(path).ok()?;
+    if after["sha"] != sha(&data) {
+        return None;
+    }
+    let tag = format!("a{n}");
+    fs::write(place.join(&tag), &data).ok()?;
+    *used += size;
+    Some(tag)
+}
+
+/// One entry of a checkpointed folder.
+struct Seen {
+    rel: String,
+    dir: bool,
+    size: u64,
+    sha: String,
+    blob: Option<String>,
+}
+
+/// Every entry under `root` but `.git` and server configuration, copied with a copier. A link, a
+/// junction, more than 10 000 entries, too long or a file that cannot be read: no checkpoint.
+fn scan(
+    root: &Path,
+    files: &Files,
+    mut copier: Option<&mut Copier>,
+    deadline: Instant,
+) -> Result<Vec<Seen>, &'static str> {
+    let mut seen = Vec::new();
+    let mut waiting = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, rel)) = waiting.pop() {
+        let names: Vec<String> = fs::read_dir(&dir)
+            .map_err(|_| "unreadable")?
+            .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect::<io::Result<_>>()
+            .map_err(|_| "unreadable")?;
+        for name in names {
+            if Instant::now() > deadline {
+                return Err("too_slow");
+            }
+            if name.eq_ignore_ascii_case(".git") {
+                continue;
+            }
+            let full = dir.join(&name);
+            if files.blocked(&full.to_string_lossy(), None) {
+                continue;
+            }
+            let inner = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}\\{name}")
+            };
+            let meta = fs::symlink_metadata(&full).map_err(|_| "unreadable")?;
+            if meta.file_type().is_symlink() || meta.file_attributes() & REPARSE_POINT != 0 {
+                return Err("link");
+            }
+            if seen.len() >= CHECK_ENTRIES {
+                return Err("too_many");
+            }
+            if meta.is_dir() {
+                seen.push(Seen {
+                    rel: inner.clone(),
+                    dir: true,
+                    size: 0,
+                    sha: String::new(),
+                    blob: None,
+                });
+                waiting.push((full, inner));
+            } else {
+                let data = fs::read(&full).map_err(|_| "unreadable")?;
+                let blob = match copier.as_deref_mut() {
+                    Some(copier) => Some(copier.keep(&data).map_err(|e| {
+                        if e.to_string() == "too large" {
+                            "too_large"
+                        } else {
+                            "unrecorded"
+                        }
+                    })?),
+                    None => None,
+                };
+                seen.push(Seen {
+                    rel: inner,
+                    dir: false,
+                    size: data.len() as u64,
+                    sha: sha(&data),
+                    blob,
+                });
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// A checkpoint that cannot be finished: its copies go, the record stays as a barrier.
+fn abandon(place: &Path, meta: &mut Value, reason: &str) {
+    for entry in fs::read_dir(place).into_iter().flatten().flatten() {
+        if entry.file_name() != META {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    meta["pending"] = json!(false);
+    meta["barrier"] = json!(true);
+    meta["reason"] = json!(reason);
+    meta["bytes"] = json!(0);
+    let _ = fs::write(place.join(META), meta.to_string());
+}
+
+/// SPEC-014, second slice: the folder of a command as it was before it, until the command ends.
+/// While it waits, its record is a barrier that cannot be rolled back.
+pub struct Checkpoint {
+    place: PathBuf,
+    meta: Value,
+    root: String,
+    before: Vec<Seen>,
+    bytes: u64,
+    done: bool,
+}
+
+impl Drop for Checkpoint {
+    fn drop(&mut self) {
+        if !self.done {
+            abandon(&self.place, &mut self.meta, "not_finished");
+        }
+    }
+}
+
+impl Checkpoint {
+    /// The command ended; `ok` when it ended by itself (not by a timeout, a cancel or a stop of the
+    /// server). What changed is recorded as paths, as for the file tools; the rest of the copies go.
+    pub fn finish(mut self, files: &Files, ok: bool) {
+        self.done = true;
+        let history = files.history();
+        let release = |bytes: u64| {
+            let _ = history
+                .used
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |u| {
+                    Some(u.saturating_sub(bytes))
+                });
+        };
+        let after = if ok {
+            scan(
+                Path::new(&self.root),
+                files,
+                None,
+                Instant::now() + CHECK_RESCAN,
+            )
+        } else {
+            Err("not_finished")
+        };
+        let after = match after {
+            Ok(after) => after,
+            Err(reason) => {
+                release(self.bytes);
+                abandon(&self.place, &mut self.meta, reason);
+                return;
+            }
+        };
+        let was: HashMap<String, &Seen> = self
+            .before
+            .iter()
+            .map(|s| (s.rel.to_lowercase(), s))
+            .collect();
+        let now: HashMap<String, &Seen> = after.iter().map(|s| (s.rel.to_lowercase(), s)).collect();
+        let mut names: Vec<&String> = was.keys().chain(now.keys()).collect();
+        names.sort();
+        names.dedup();
+        let root = Path::new(&self.root);
+        let (mut paths, mut kept, mut after_bytes) = (Vec::new(), HashSet::new(), 0u64);
+        for name in names {
+            let (b, a) = (was.get(name).copied(), now.get(name).copied());
+            let changed = match (b, a) {
+                (Some(b), Some(a)) => b.dir != a.dir || (!b.dir && b.sha != a.sha),
+                (None, None) => false,
+                _ => true,
+            };
+            let Some(rel) = a.or(b).map(|s| s.rel.clone()).filter(|_| changed) else {
+                continue;
+            };
+            let full = root.join(&rel);
+            let path = full.to_string_lossy().into_owned();
+            let before = match b {
+                None => json!({ "kind": "none" }),
+                Some(b) if b.dir => json!({ "kind": "dir", "size": 0, "sha": null, "entries": [] }),
+                Some(b) => {
+                    if let Some(blob) = &b.blob {
+                        kept.insert(blob.clone());
+                    }
+                    json!({ "kind": "file", "size": b.size, "sha": b.sha, "blob": b.blob })
+                }
+            };
+            let mut after = match a {
+                None => json!({ "kind": "none" }),
+                Some(a) if a.dir => {
+                    look(&full, None).unwrap_or_else(|_| json!({ "kind": "unknown" }))
+                }
+                Some(a) => json!({ "kind": "file", "size": a.size, "sha": a.sha }),
+            };
+            if let Some(tag) = keep_after(&self.place, paths.len(), &path, &after, &mut after_bytes)
+            {
+                after["blob"] = json!(tag);
+            }
+            paths.push(json!({ "path": path, "before": before, "after": after }));
+        }
+        let mut bytes = after_bytes;
+        for seen in &self.before {
+            if let Some(blob) = &seen.blob {
+                if kept.contains(blob) {
+                    bytes += seen.size;
+                } else {
+                    let _ = fs::remove_file(self.place.join(blob));
+                }
+            }
+        }
+        self.meta["paths"] = json!(paths);
+        self.meta["pending"] = json!(false);
+        self.meta["barrier"] = json!(false);
+        self.meta["bytes"] = json!(bytes);
+        let _ = fs::write(self.place.join(META), self.meta.to_string());
+        release(self.bytes);
+        history.used.fetch_add(bytes, Ordering::SeqCst);
+        let id = self.meta["id"].as_str().unwrap_or_default();
+        let tool = self.meta["tool"].as_str().unwrap_or_default();
+        files.audit(
+            "HISTORY_RECORD",
+            &[("id", Noted::Text(id)), ("tool", Noted::Text(tool))],
+        );
+    }
+}
+
+impl Files {
+    /// SPEC-014, second slice: before a command of `tool` in `root`. `None` when there is no
+    /// checkpoint: then, while the history is on, the command is a barrier as in the first slice.
+    pub fn checkpoint(&self, tool: &'static str, root: &str) -> Option<Checkpoint> {
+        let history = &self.history;
+        let dir = history.dir.clone()?;
+        if !history.checkpoints {
+            history.barrier_of(tool, None);
+            return None;
+        }
+        let id = fresh_id();
+        let place = dir.join(&id);
+        let mut meta = json!({
+            "id": id, "session": session(), "tool": tool, "time_ms": now_ms(),
+            "paths": [], "rolled_back": false, "barrier": true, "pending": true,
+            "checkpoint": true, "root": root, "bytes": 0,
+        });
+        if fs::create_dir_all(&place)
+            .and_then(|()| fs::write(place.join(META), meta.to_string()))
+            .is_err()
+        {
+            let _ = fs::remove_dir_all(&place);
+            history.barrier_of(tool, Some("unrecorded"));
+            return None;
+        }
+        let mut copier = Copier {
+            dir: place.clone(),
+            count: 0,
+            bytes: 0,
+        };
+        let scanned = scan(
+            Path::new(root),
+            self,
+            Some(&mut copier),
+            Instant::now() + CHECK_SCAN,
+        );
+        let scanned = scanned.and_then(|seen| {
+            if history.used.load(Ordering::SeqCst) + copier.bytes > STORE_MOST {
+                Err("store_full")
+            } else {
+                Ok(seen)
+            }
+        });
+        match scanned {
+            Ok(before) => {
+                meta["bytes"] = json!(copier.bytes);
+                let _ = fs::write(place.join(META), meta.to_string());
+                history.used.fetch_add(copier.bytes, Ordering::SeqCst);
+                Some(Checkpoint {
+                    place,
+                    meta,
+                    root: root.to_owned(),
+                    before,
+                    bytes: copier.bytes,
+                    done: false,
+                })
+            }
+            Err(reason) => {
+                abandon(&place, &mut meta, reason);
+                None
+            }
+        }
+    }
+    /// SPEC-014, second slice: the line diff of the paths of one operation, from the copies of the
+    /// history. Masked, bounded, only for the shell and never in the audit.
+    fn history_diff(&self, id: &str, only: Option<&str>) -> Value {
+        let Some(dir) = self.history.dir.clone() else {
+            return json!({ "ok": false, "error": "OFF" });
+        };
+        let Some(meta) = self.history.records().into_iter().find(|m| m["id"] == id) else {
+            return json!({ "ok": false, "error": "MISSING", "message": "No such operation in the history" });
+        };
+        let place = dir.join(id);
+        let read = |state: &Value| -> Option<Vec<u8>> {
+            match state["kind"].as_str() {
+                Some("none") => Some(Vec::new()),
+                Some("file") => {
+                    let blob = state["blob"].as_str()?;
+                    if blob.contains(['\\', '/', '.']) {
+                        return None;
+                    }
+                    fs::read(place.join(blob)).ok()
+                }
+                _ => None,
+            }
+        };
+        let mask = |text: &str| self.workspace().mask(text);
+        let (mut items, mut more) = (Vec::new(), false);
+        for p in meta["paths"].as_array().into_iter().flatten() {
+            let path = p["path"].as_str().unwrap_or_default();
+            if only.is_some_and(|o| !o.eq_ignore_ascii_case(path)) {
+                continue;
+            }
+            if items.len() >= DIFF_PATHS {
+                more = true;
+                break;
+            }
+            let diff = match (read(&p["before"]), read(&p["after"])) {
+                (Some(old), Some(new)) => crate::preview::unified(&old, &new, mask),
+                _ => json!({
+                    "unavailable": "not_kept",
+                    "before_bytes": p["before"]["size"],
+                    "after_bytes": p["after"]["size"],
+                }),
+            };
+            items.push(json!({ "path": path, "diff": diff }));
+        }
+        json!({ "ok": true, "id": id, "diffs": items, "more": more })
+    }
 }

@@ -95,6 +95,9 @@ struct Entry {
     stop: Notify,
 }
 
+/// What is told when a job ends (SPEC-014, second slice: its checkpoint).
+pub type Ended = Box<dyn FnOnce(bool) + Send>;
+
 pub struct Jobs {
     all: Mutex<BTreeMap<String, Arc<Entry>>>,
     server: CancellationToken,
@@ -176,7 +179,8 @@ impl Jobs {
             .ok_or_else(missing)
     }
 
-    /// `job_start`: runs `command` in `cwd` in the background.
+    /// `job_start`: runs `command` in `cwd` in the background. `ended` is told when it ends,
+    /// `true` when it ended by itself or by `job_stop` (SPEC-014, second slice).
     pub fn start(
         &self,
         owner: &str,
@@ -184,6 +188,7 @@ impl Jobs {
         cmd: bool,
         cwd: &str,
         timeout_ms: u64,
+        ended: Option<Ended>,
     ) -> Result<Value, String> {
         let id = {
             let mut all = lock(&self.all);
@@ -249,17 +254,22 @@ impl Jobs {
                 () = entry.stop.notified() => (State::Stopped, None),
                 () = server.cancelled() => (State::ServerStopped, None),
             };
+            let finished = matches!(state, State::Exited | State::Stopped);
             // Whatever the shell left behind ends with the job (the job object kills on close too).
             let _ = tree.terminate(ENDED);
             if state != State::Exited {
                 let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
             }
-            let mut status = lock(&entry.status);
-            status.state = state;
-            status.exit_code = exit_code;
-            status.ended = Some(now_ms());
-            drop(status);
+            {
+                let mut status = lock(&entry.status);
+                status.state = state;
+                status.exit_code = exit_code;
+                status.ended = Some(now_ms());
+            }
             drop(tree);
+            if let Some(ended) = ended {
+                let _ = tokio::task::spawn_blocking(move || ended(finished)).await;
+            }
         });
         Ok(json!({ "job_id": id, "state": "running", "started_at": started }))
     }
