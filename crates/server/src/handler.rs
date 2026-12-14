@@ -39,6 +39,8 @@ pub struct NativeTools {
     /// SPEC-015: the tokens, and the token a legacy SSE session came in with.
     access: Arc<crate::access::Access>,
     principal: Option<crate::access::Principal>,
+    /// SPEC-021: the rooms of agents, with SWARM=on.
+    rooms: Option<Arc<crate::rooms::Rooms>>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
     limits: terminal::Limits,
     /// SPEC-013: the calls that wait for the owner; off unless the server turned them on.
@@ -117,6 +119,7 @@ impl NativeTools {
             session: session_id("p"),
             access: crate::access::Access::off(),
             principal: None,
+            rooms: None,
             scope,
         })
     }
@@ -135,6 +138,7 @@ impl NativeTools {
             session: session_id("s"),
             access: self.access.clone(),
             principal: None,
+            rooms: self.rooms.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
         }
@@ -143,6 +147,27 @@ impl NativeTools {
     pub fn with_access(mut self, access: Arc<crate::access::Access>) -> Self {
         self.access = access;
         self
+    }
+    /// SPEC-021: the rooms of agents; their five tools join the list (`SWARM=on`).
+    pub fn with_rooms(mut self, rooms: Arc<crate::rooms::Rooms>) -> Self {
+        let mut catalog = (*self.catalog).clone();
+        for descriptor in crate::rooms::Rooms::descriptors() {
+            if let Ok(tool) = serde_json::from_value(descriptor) {
+                catalog.push(tool);
+            }
+        }
+        self.catalog = Arc::new(catalog);
+        self.rooms = Some(rooms);
+        self
+    }
+    /// The token of this call: the request's, or the one its legacy SSE session came in with.
+    fn who(&self, context: &RequestContext<RoleServer>) -> Option<crate::access::Principal> {
+        context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<crate::access::Principal>())
+            .cloned()
+            .or_else(|| self.principal.clone())
     }
     /// SPEC-015: the token a legacy SSE session came in with.
     pub fn with_principal(mut self, principal: Option<crate::access::Principal>) -> Self {
@@ -162,12 +187,7 @@ impl NativeTools {
         args: Option<&Map<String, Value>>,
         context: &RequestContext<RoleServer>,
     ) -> Result<(), String> {
-        let who = context
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<crate::access::Principal>())
-            .cloned()
-            .or_else(|| self.principal.clone());
+        let who = self.who(context);
         if let Some(who) = who.as_ref().filter(|who| !who.legacy) {
             if !self.access.still(&who.id) {
                 return Err("Unauthorized: this token was revoked or has expired".to_owned());
@@ -563,6 +583,23 @@ impl ServerHandler for NativeTools {
         args: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // SPEC-021: the room tools touch no file, command or network: no approval card; the room
+        // checks the token itself (FR-2).
+        if let Some(rooms) = &self.rooms
+            && let Some(name) = crate::rooms::TOOLS
+                .iter()
+                .copied()
+                .find(|t| *t == args.name)
+        {
+            let who = self.who(&context);
+            let outcome = rooms.call(who.as_ref(), name, args.arguments.as_ref());
+            let block = |text: String| vec![ContentBlock::text(text)];
+            return Ok(match outcome {
+                Ok(text) => CallToolResult::success(block(text)),
+                Err(text) => CallToolResult::error(block(text)),
+            }
+            .into());
+        }
         if let Some(name) = crate::browser::TOOLS
             .iter()
             .copied()

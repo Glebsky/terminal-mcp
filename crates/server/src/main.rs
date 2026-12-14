@@ -9,6 +9,7 @@ mod handler;
 mod input;
 mod legacy;
 mod oauth;
+mod rooms;
 mod settings;
 mod terminal;
 mod tunnel;
@@ -166,6 +167,13 @@ async fn run() -> Result<(), Failure> {
     let files = tools.files_handle();
     let access = settings.gate.access.clone();
     access.attach(files.clone());
+    // SPEC-021: the rooms of agents, in memory; their tools only with SWARM=on.
+    let rooms = std::sync::Arc::new(rooms::Rooms::new(access.clone(), settings.gate.swarm));
+    let tools = if settings.gate.swarm {
+        tools.with_rooms(rooms.clone())
+    } else {
+        tools
+    };
     // SPEC-015, second slice: the server is its own authorization server.
     let oauth = if settings.gate.oauth {
         let dir = access::default_dir().ok_or_else(|| fail("OAUTH=on needs LOCALAPPDATA"))?;
@@ -232,8 +240,15 @@ async fn run() -> Result<(), Failure> {
             }
         });
     }
-    control::watch_parent(stop.clone(), monitor.clone(), approvals, files, access)
-        .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
+    control::watch_parent(
+        stop.clone(),
+        monitor.clone(),
+        approvals,
+        files,
+        access,
+        rooms,
+    )
+    .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     println!("MCP Terminal listening on http://{host}:{port}/mcp");
     println!("{mode_line}");
     control::emit(json!({"type":"server:ready"}))

@@ -106,6 +106,25 @@ impl Access {
     pub fn attach(&self, files: Arc<Files>) {
         let _ = self.files.set(files);
     }
+    /// SPEC-021: an audit record of the rooms, beside the tokens' own.
+    pub fn note(&self, action: &str, details: &[(&str, Noted<'_>)]) {
+        self.audit(action, details);
+    }
+    /// SPEC-021: a live named token by id: `(name, full right, OAuth)`.
+    pub fn named(&self, id: &str) -> Option<(String, bool, bool)> {
+        let now = now_ms();
+        let tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        tokens
+            .iter()
+            .find(|t| t["id"] == id && Self::live(t, now))
+            .map(|t| {
+                (
+                    t["name"].as_str().unwrap_or_default().to_owned(),
+                    t["scope"] == "full",
+                    t["kind"] == "oauth",
+                )
+            })
+    }
     fn audit(&self, action: &str, details: &[(&str, Noted<'_>)]) {
         if let Some(files) = self.files.get() {
             files.audit(action, details);

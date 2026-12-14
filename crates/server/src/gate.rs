@@ -157,6 +157,8 @@ pub struct Gate {
     pub access: Arc<crate::access::Access>,
     /// SPEC-015, second slice: OAuth 2.1 (`OAUTH=on`).
     pub oauth: bool,
+    /// SPEC-021, first slice: rooms of agents (`SWARM=on`).
+    pub swarm: bool,
 }
 impl Gate {
     pub fn with_streams(mut self, streams: crate::legacy::Legacy) -> Gate {
@@ -314,6 +316,16 @@ impl Settings {
             Some("on") => return Err("OAUTH=on needs ACCESS_TOKENS=on"),
             Some(_) => return Err("OAUTH must be on or off"),
         };
+        // SPEC-021 FR-1: rooms stand on the named tokens.
+        let swarm = match settings::var("SWARM")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") if access.is_some() => true,
+            Some("on") => return Err("SWARM=on needs ACCESS_TOKENS=on"),
+            Some(_) => return Err("SWARM must be on or off"),
+        };
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -437,6 +449,7 @@ impl Settings {
                     None => crate::access::Access::off(),
                 },
                 oauth,
+                swarm,
             },
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),
