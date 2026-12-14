@@ -16,6 +16,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod job;
+pub mod secret;
 
 use std::{
     ffi::{OsStr, OsString},

@@ -179,6 +179,8 @@ fn menu(app: &AppHandle, status: &Value) -> tauri::Result<Menu<Wry>> {
     // SPEC-014: the history panel over the window.
     items.push(Box::new(item("history", "История…", running)?));
     // SPEC-015: the tokens panel over the window.
+    // SPEC-015, third slice: the owner's explicit step to seal the secrets of .env.
+    items.push(Box::new(item("seal", "Зашифровать секреты .env", true)?));
     items.push(Box::new(item("tokens", "Токены…", running)?));
     // SPEC-017: the card that connects a client; it says itself what is missing.
     // SPEC-021: the rooms of agents.
@@ -245,6 +247,12 @@ fn chosen(app: &AppHandle, id: &str) {
                 manager.note(format!("Start with Windows was not changed: {error}"));
             }
             refresh(app, &status);
+        }
+        "seal" => {
+            std::thread::spawn(move || {
+                let text = manager.seal_secrets();
+                manager.note(text);
+            });
         }
         "history" => {
             show(app);

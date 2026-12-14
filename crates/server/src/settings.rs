@@ -38,7 +38,34 @@ fn file() -> &'static HashMap<String, String> {
 
 /// A setting: the environment first, then the environment file.
 pub fn var(name: &str) -> Option<String> {
+    let raw = raw(name)?;
+    // SPEC-015, third slice: a sealed secret opens only for this Windows user on this computer.
+    if mcp_terminal_handles::secret::is_sealed(&raw) {
+        mcp_terminal_handles::secret::open(&raw).ok()
+    } else {
+        Some(raw)
+    }
+}
+
+fn raw(name: &str) -> Option<String> {
     env::var(name).ok().or_else(|| file().get(name).cloned())
+}
+
+/// SPEC-015, third slice: the first setting that is sealed but does not open here; it stops the start.
+pub fn unopened() -> Option<String> {
+    let mut names: Vec<String> = file()
+        .keys()
+        .cloned()
+        .chain(env::vars_os().filter_map(|(name, _)| name.into_string().ok()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names.into_iter().find(|name| {
+        raw(name).is_some_and(|value| {
+            mcp_terminal_handles::secret::is_sealed(&value)
+                && mcp_terminal_handles::secret::open(&value).is_err()
+        })
+    })
 }
 
 /// The file's values that the environment does not already have, for the environment of a command.

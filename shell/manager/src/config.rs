@@ -2,6 +2,7 @@
 //! texts of desktop/src/main/server-manager.ts (SPEC-012 FR-6).
 
 use crate::{dotenv, ids, js, winpath};
+use mcp_terminal_handles::secret;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -42,6 +43,16 @@ const SAVED: [&str; 27] = [
     "MAX_OUTPUT_BYTES",
     "MAX_FILE_BYTES",
     "DISABLED_TOOLS",
+];
+
+/// SPEC-015, third slice: the settings that may be sealed with DPAPI.
+const SECRETS: [&str; 6] = [
+    "MCP_API_KEY",
+    "BASIC_AUTH_PASSWORD",
+    "TUNA_API_KEY",
+    "CLOUDFLARE_TUNNEL_TOKEN",
+    "NGROK_AUTHTOKEN",
+    "NGROK_TOKEN",
 ];
 
 /// What differs between the Electron application and the pilot of the shell: the default port.
@@ -140,6 +151,11 @@ fn defaults(folder: &str, profile: Profile) -> Config {
 
 /// The settings as the window shows them: the defaults, then what the file says.
 pub fn read(folder: &str, profile: Profile) -> Result<Config, String> {
+    read_with(folder, profile, true)
+}
+
+/// As `read`; with `open` the sealed secrets are opened (SPEC-015, third slice), a save keeps them.
+fn read_with(folder: &str, profile: Profile, open: bool) -> Result<Config, String> {
     ensure_env(folder, profile).map_err(|error| error.to_string())?;
     let mut config = defaults(folder, profile);
     let bytes = match fs::read(env_path(folder)) {
@@ -177,7 +193,59 @@ pub fn read(folder: &str, profile: Profile) -> Result<Config, String> {
     config.insert("TUNNEL_PROVIDER".to_owned(), provider);
     config.insert("NGROK_AUTHTOKEN".to_owned(), token);
     config.insert("CLOUDFLARE_MODE".to_owned(), mode);
+    // A secret sealed for another user or computer is a refusal, never a plain fallback.
+    for key in SECRETS.iter().filter(|_| open) {
+        if let Some(value) = config.get(*key).filter(|v| secret::is_sealed(v)) {
+            let plain = secret::open(value).map_err(|_| {
+                format!("{key} is sealed for another Windows user or computer (DPAPI). Enter it again in the settings.")
+            })?;
+            config.insert((*key).to_owned(), plain);
+        }
+    }
     Ok(config)
+}
+
+/// SPEC-015, third slice: the owner's explicit step. Every plain secret of the file is sealed with
+/// DPAPI for this Windows user; a copy of the old file is kept beside it first. How many were sealed.
+pub fn seal_secrets(folder: &str) -> Result<usize, String> {
+    let path = env_path(folder);
+    let existing = fs::read(&path).map_err(|error| error.to_string())?;
+    let text = String::from_utf8_lossy(&existing).into_owned();
+    let mut count = 0;
+    let mut out = Vec::new();
+    for piece in text.split('\n') {
+        let (line, cr) = match piece.strip_suffix('\r') {
+            Some(line) => (line, "\r"),
+            None => (piece, ""),
+        };
+        let plain = key_of(line)
+            .filter(|key| SECRETS.contains(key))
+            .and_then(|key| {
+                let value = dotenv::parse(line).get(key).cloned()?;
+                (!value.is_empty() && !secret::is_sealed(&value)).then(|| (key.to_owned(), value))
+            });
+        match plain {
+            Some((key, value)) => {
+                let sealed = secret::seal(&value)
+                    .map_err(|error| format!("{key} cannot be sealed: {error}"))?;
+                out.push(format!("{key}={sealed}{cr}"));
+                count += 1;
+            }
+            None => out.push(format!("{line}{cr}")),
+        }
+    }
+    if count == 0 {
+        return Ok(0);
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    fs::write(format!("{path}.bak-{stamp}"), &existing).map_err(|error| error.to_string())?;
+    let tmp = format!("{path}.tmp");
+    fs::write(&tmp, out.join("\n"))
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|error| error.to_string())?;
+    Ok(count)
 }
 
 fn digits(text: &str) -> bool {
@@ -217,7 +285,7 @@ fn fail<T>(message: &str) -> Result<T, String> {
 /// own, and comments, stay.
 pub fn save(folder: &str, profile: Profile, change: &Map<String, Value>) -> Result<(), String> {
     ensure_env(folder, profile).map_err(|error| error.to_string())?;
-    let current = read(folder, profile)?;
+    let current = read_with(folder, profile, false)?;
     let mut merged: BTreeMap<String, Value> = current
         .iter()
         .map(|(key, value)| (key.clone(), Value::String(value.clone())))
@@ -326,7 +394,16 @@ pub fn save(folder: &str, profile: Profile, change: &Map<String, Value>) -> Resu
     // A value is written in quotes, so that #, spaces and Windows paths survive the next read.
     let mut written = Vec::with_capacity(SAVED.len());
     for key in SAVED {
-        let value = get(&text, key);
+        let mut value = get(&text, key);
+        // A secret that was sealed stays sealed when it is changed (SPEC-015, third slice).
+        if SECRETS.contains(&key)
+            && !value.is_empty()
+            && !secret::is_sealed(&value)
+            && current.get(key).is_some_and(|v| secret::is_sealed(v))
+        {
+            value =
+                secret::seal(&value).map_err(|error| format!("{key} cannot be sealed: {error}"))?;
+        }
         let Some(quote) = ['\'', '`', '"']
             .into_iter()
             .find(|quote| !value.contains(*quote))

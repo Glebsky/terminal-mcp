@@ -277,6 +277,15 @@ impl Settings {
             Some("on") => true,
             Some(_) => return Err("APPROVALS must be on or off"),
         };
+        // SPEC-015, third slice: a sealed secret that does not open on this computer stops the start.
+        if let Some(name) = settings::unopened() {
+            return Err(Box::leak(
+                format!(
+                    "{name} is sealed for another Windows user or computer (DPAPI); set it again"
+                )
+                .into_boxed_str(),
+            ));
+        }
         // SPEC-014: the history of the tools that change files (`HISTORY=on`).
         let history = match settings::var("HISTORY")
             .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())

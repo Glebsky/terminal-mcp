@@ -11,6 +11,8 @@ description = "Starts, watches and stops the MCP server for the shell, by contra
 fancy-regex = "0.21"
 getrandom = "0.4"
 serde_json = "1"
+# SPEC-015, third slice: DPAPI for the secrets of .env, in the one crate of the project with unsafe.
+mcp-terminal-handles = { path = "../../crates/handles" }
 
 [[bin]]
 name = "manager-harness"

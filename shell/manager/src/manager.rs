@@ -264,6 +264,16 @@ impl Manager {
     }
 
     /// Puts a line of the shell itself into the window's log.
+    /// SPEC-015, third slice: the secrets of `.env` sealed with DPAPI, on the owner's request.
+    pub fn seal_secrets(&self) -> String {
+        match config::seal_secrets(&self.inner.folder) {
+            Ok(0) => "No plain secrets in .env to seal".to_owned(),
+            Ok(n) => format!(
+                "{n} secrets of .env sealed with DPAPI for this Windows user. The copy .env.bak-... keeps them in plain text: delete it once the server starts"
+            ),
+            Err(error) => format!("Secrets were not sealed: {error}"),
+        }
+    }
     pub fn note(&self, message: impl Into<String>) {
         self.inner.log(message, "info");
     }
