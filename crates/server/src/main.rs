@@ -2,6 +2,7 @@
 mod access;
 mod approval;
 mod browser;
+mod cimd;
 mod command_risk;
 mod control;
 mod files;
@@ -187,8 +188,14 @@ async fn run() -> Result<(), Failure> {
     let oauth = if settings.gate.oauth {
         let dir = access::default_dir().ok_or_else(|| fail("OAUTH=on needs LOCALAPPDATA"))?;
         Some(
-            oauth::OAuth::open(dir, access.clone(), approvals.clone(), files.clone())
-                .map_err(&fail)?,
+            oauth::OAuth::open(
+                dir,
+                access.clone(),
+                approvals.clone(),
+                files.clone(),
+                settings.gate.cimd,
+            )
+            .map_err(&fail)?,
         )
     } else {
         None

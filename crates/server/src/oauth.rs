@@ -187,6 +187,8 @@ pub struct OAuth {
     state: Mutex<Value>,
     codes: Mutex<HashMap<String, Code>>,
     registrations: Mutex<(u64, u64)>,
+    /// SPEC-015, third slice: client ID metadata documents (`CIMD=on`).
+    documents: Option<crate::cimd::Documents>,
 }
 
 impl OAuth {
@@ -195,6 +197,7 @@ impl OAuth {
         access: Arc<Access>,
         approvals: Approvals,
         files: Arc<Files>,
+        cimd: bool,
     ) -> Result<Arc<Self>, &'static str> {
         fs::create_dir_all(&dir).map_err(|_| "The access folder cannot be made")?;
         let state = match fs::read_to_string(dir.join(FILE)) {
@@ -215,6 +218,7 @@ impl OAuth {
             state: Mutex::new(state),
             codes: Mutex::new(HashMap::new()),
             registrations: Mutex::new((0, 0)),
+            documents: cimd.then(crate::cimd::Documents::default),
         }))
     }
     fn save(&self, state: &Value) -> bool {
@@ -289,9 +293,9 @@ async fn resource(headers: HeaderMap) -> Response {
     .into_response()
 }
 
-async fn server(headers: HeaderMap) -> Response {
+async fn server(State(o): State<Arc<OAuth>>, headers: HeaderMap) -> Response {
     let base = issuer(&headers);
-    Json(json!({
+    let mut metadata = json!({
         "issuer": base,
         "authorization_endpoint": format!("{base}/authorize"),
         "token_endpoint": format!("{base}/token"),
@@ -301,8 +305,11 @@ async fn server(headers: HeaderMap) -> Response {
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
         "scopes_supported": ["mcp:read", "mcp:full"],
-    }))
-    .into_response()
+    });
+    if o.documents.is_some() {
+        metadata["client_id_metadata_document_supported"] = json!(true);
+    }
+    Json(metadata).into_response()
 }
 
 /// FR-5: limited dynamic registration. It gives a `client_id` and nothing else.
@@ -441,7 +448,28 @@ fn back(redirect: &str, pairs: &[(&str, &str)]) -> Response {
 async fn authorize(State(o): State<Arc<OAuth>>, headers: HeaderMap, uri: Uri) -> Response {
     let q = form(uri.query().unwrap_or(""));
     let get = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
-    let Some(client) = o.client(get("client_id")) else {
+    // SPEC-015, third slice: an https client_id is a metadata document, never a registration.
+    let client = if crate::cimd::is_document(get("client_id")) {
+        match &o.documents {
+            Some(documents) => match documents.client(get("client_id")).await {
+                Ok(client) => Some(client),
+                Err(why) => {
+                    o.audit(
+                        "OAUTH_DOCUMENT_REFUSED",
+                        &[
+                            ("client_id", Noted::Text(get("client_id"))),
+                            ("reason", Noted::Text(why)),
+                        ],
+                    );
+                    return page(StatusCode::BAD_REQUEST, &format!("invalid_client: {why}"));
+                }
+            },
+            None => None,
+        }
+    } else {
+        o.client(get("client_id"))
+    };
+    let Some(client) = client else {
         return page(StatusCode::BAD_REQUEST, "Unknown client_id");
     };
     let redirect = get("redirect_uri").to_owned();
@@ -504,7 +532,29 @@ async fn authorize(State(o): State<Arc<OAuth>>, headers: HeaderMap, uri: Uri) ->
             "mcp:read (tools without risk)"
         }
     );
-    let allowed = o.approvals.consent(&o.files, &name, full, summary).await;
+    // The card names the domain of a document and warns when the code returns to this computer.
+    let mut summary = summary;
+    let mut label = name.clone();
+    if client["document"] == true {
+        let host = url::Url::parse(get("client_id"))
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        label = format!("{name} · {host}");
+        summary.push_str(&format!(
+            "
+Client: {host}
+Document: {}",
+            get("client_id")
+        ));
+    }
+    if url::Url::parse(&redirect).is_ok_and(|u| u.scheme() == "http") {
+        summary.push_str(
+            "
+Warning: the code returns to this computer (loopback); any program on it could receive it",
+        );
+    }
+    let allowed = o.approvals.consent(&o.files, &label, full, summary).await;
     let outcome = if allowed { "allow" } else { "deny" };
     o.audit(
         "OAUTH_CONSENT",

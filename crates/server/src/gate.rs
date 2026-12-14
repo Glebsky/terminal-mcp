@@ -157,6 +157,8 @@ pub struct Gate {
     pub access: Arc<crate::access::Access>,
     /// SPEC-015, second slice: OAuth 2.1 (`OAUTH=on`).
     pub oauth: bool,
+    /// SPEC-015, third slice: client ID metadata documents (`CIMD=on`).
+    pub cimd: bool,
     /// SPEC-021, first slice: rooms of agents (`SWARM=on`).
     pub swarm: bool,
 }
@@ -326,6 +328,16 @@ impl Settings {
             Some("on") => return Err("OAUTH=on needs ACCESS_TOKENS=on"),
             Some(_) => return Err("OAUTH must be on or off"),
         };
+        // SPEC-015, third slice: client ID metadata documents (`CIMD=on`, only with `OAUTH=on`).
+        let cimd = match settings::var("CIMD")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") if oauth => true,
+            Some("on") => return Err("CIMD=on needs OAUTH=on"),
+            Some(_) => return Err("CIMD must be on or off"),
+        };
         // SPEC-021 FR-1: rooms stand on the named tokens.
         let swarm = match settings::var("SWARM")
             .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
@@ -459,6 +471,7 @@ impl Settings {
                     None => crate::access::Access::off(),
                 },
                 oauth,
+                cimd,
                 swarm,
             },
             files,
