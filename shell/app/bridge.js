@@ -315,6 +315,8 @@
   });
   tauri.event.listen('token:event', function (message) {
     var frame = message.payload || {};
+    // The client card's own token (SPEC-017) is not shown here.
+    if (String(frame.request_id || '').indexOf('cl-') === 0) return;
     if (Array.isArray(frame.tokens)) {
       tokenList = frame.tokens;
     } else if (frame.ok) {
@@ -325,6 +327,131 @@
       tokenNote = String(frame.error || '') + ': ' + String(frame.message || '');
     }
     drawTokens();
+  });
+
+  // SPEC-017: connecting Cursor, opened from the tray. A token made here goes into Cursor's file and
+  // nowhere else: it is not shown, kept or logged.
+  var CWORDS = {
+    en: { title: 'Connect a client', close: 'Close', connect: 'Connect Cursor', undo: 'Undo the last write', read: 'read only', full: 'full', missing: 'Cursor was not found: no .cursor folder in the profile.', fresh: 'There is no mcp.json yet: it will be created.', add: 'The entry mcp-terminal will be added; nothing else changes.', same: 'Cursor is connected already.', taken: 'The file has another entry named mcp-terminal: nothing is changed.', invalid: 'The file is not strict JSON, nothing is changed: ', oauth: 'OAuth: only the address goes into the file; Cursor asks for consent on the first call.', token: 'A token named Cursor is created and written into the file.', off: 'Turn ACCESS_TOKENS or OAUTH on in the settings first.', stopped: 'The server is not running: start it first.', done: 'Done: restart Cursor or refresh its MCP list.', undone: 'The file is back as it was.', noserver: 'The server did not take the command.', claude: 'Claude Desktop: its file takes local commands only; a remote server is added in its settings as a connector (a later step).' },
+    ru: { title: 'Подключить клиент', close: 'Закрыть', connect: 'Подключить Cursor', undo: 'Отменить последнюю запись', read: 'только чтение', full: 'полный', missing: 'Cursor не найден: в профиле нет папки .cursor.', fresh: 'Файла mcp.json ещё нет: он будет создан.', add: 'Будет добавлена запись mcp-terminal, остальное не меняется.', same: 'Cursor уже подключён.', taken: 'В файле уже есть другая запись mcp-terminal: ничего не меняется.', invalid: 'Файл не строгий JSON, ничего не меняется: ', oauth: 'OAuth: в файл пишется только адрес; согласие Cursor спросит при первом вызове.', token: 'Будет создан токен «Cursor» и записан в файл.', off: 'Сначала включите ACCESS_TOKENS или OAUTH в настройках.', stopped: 'Сервер не запущен: сначала запустите его.', done: 'Готово: перезапустите Cursor или обновите список MCP.', undone: 'Файл возвращён как был.', noserver: 'Сервер не принял команду.', claude: 'Claude Desktop: его файл принимает только локальные команды; удалённый сервер добавляется в его настройках как коннектор (следующий шаг).' },
+  };
+  CWORDS.uk = CWORDS.ru;
+  var clientsOpen = false;
+  var clientInfo = null;
+  var clientNote = '';
+  var clientBusy = false;
+  var clientScope = 'read';
+  var clientWaiting = '';
+  function cwords() {
+    var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    return CWORDS[lang] || CWORDS.en;
+  }
+  function clientRefresh() {
+    invoke('client_check').then(function (info) { clientInfo = info; drawClients(); }, function (error) { clientNote = String(error); drawClients(); });
+  }
+  function clientDone(result, okText) {
+    var w = cwords();
+    clientBusy = false;
+    clientNote = result && result.ok ? (result.same ? w.same : okText || w.done) : String((result && result.message) || '');
+    clientRefresh();
+  }
+  function clientFailed(error) { clientDone({ ok: false, message: String(error) }); }
+  function clientConnect() {
+    var w = cwords();
+    if (!clientInfo || clientBusy) return;
+    clientBusy = true;
+    clientNote = '';
+    if (clientInfo.mode === 'token') {
+      asked += 1;
+      clientWaiting = 'cl-' + asked;
+      invoke('history_command', { frame: { type: 'token:create', request_id: clientWaiting, name: 'Cursor', scope: clientScope } }).then(function (sent) {
+        if (!sent) { clientWaiting = ''; clientDone({ ok: false, message: w.noserver }); }
+      }, function (error) { clientWaiting = ''; clientFailed(error); });
+    } else {
+      invoke('client_write', {}).then(function (result) { clientDone(result); }, clientFailed);
+    }
+    drawClients();
+  }
+  function clientUndo() {
+    var w = cwords();
+    if (clientBusy) return;
+    clientBusy = true;
+    invoke('client_undo').then(function (result) {
+      if (result && result.ok && result.token_id) tokenAsk({ type: 'token:revoke', id: String(result.token_id) });
+      clientDone(result, w.undone);
+    }, clientFailed);
+  }
+  function drawClients() {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', drawClients, { once: true }); return; }
+    var old = document.getElementById('mcp-clients');
+    if (old) old.remove();
+    if (!clientsOpen) return;
+    var w = cwords();
+    var info = clientInfo || {};
+    var veil = element('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px system-ui,sans-serif');
+    veil.id = 'mcp-clients';
+    var box = element('div', 'width:min(640px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
+    var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
+    head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
+    var close = element('button', BUTTON, w.close);
+    close.onclick = function () { clientsOpen = false; drawClients(); };
+    head.appendChild(close);
+    box.appendChild(head);
+    if (clientNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', clientNote));
+    box.appendChild(element('div', 'font-weight:600;margin-bottom:4px', 'Cursor'));
+    if (info.path) box.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;opacity:.8;margin-bottom:4px', String(info.path)));
+    if (info.url) box.appendChild(element('div', 'font-family:Consolas,monospace;opacity:.8;margin-bottom:8px', String(info.url)));
+    var state = { missing: w.missing, 'new': w.fresh, add: w.add, same: w.same, taken: w.taken, invalid: w.invalid + String(info.message || '') }[info.state];
+    if (state) box.appendChild(element('div', 'margin-bottom:6px', state));
+    var ready = info.state === 'new' || info.state === 'add';
+    if (!info.running) box.appendChild(element('div', 'margin-bottom:6px;color:#f5a524', w.stopped));
+    box.appendChild(element('div', 'margin-bottom:10px;' + (info.mode === 'off' ? 'color:#f5a524' : 'opacity:.85'), w[info.mode] || ''));
+    var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:12px');
+    if (info.mode === 'token') {
+      var scope = element('select', FIELD);
+      [['read', w.read], ['full', w.full]].forEach(function (o) { var opt = element('option', '', o[1]); opt.value = o[0]; if (o[0] === clientScope) opt.selected = true; scope.appendChild(opt); });
+      scope.onchange = function () { clientScope = scope.value === 'full' ? 'full' : 'read'; };
+      row.appendChild(scope);
+    }
+    var connect = element('button', BUTTON, w.connect);
+    connect.disabled = clientBusy || !ready || !info.running || info.mode === 'off';
+    if (connect.disabled) connect.style.opacity = '.5';
+    connect.onclick = clientConnect;
+    row.appendChild(connect);
+    if (info.undo) {
+      var undo = element('button', BUTTON, w.undo);
+      undo.disabled = clientBusy;
+      undo.onclick = clientUndo;
+      row.appendChild(undo);
+    }
+    box.appendChild(row);
+    box.appendChild(element('div', 'border-top:1px solid #333;padding-top:8px;opacity:.75', w.claude));
+    veil.appendChild(box);
+    document.body.appendChild(veil);
+  }
+  tauri.event.listen('clients:open', function () {
+    clientsOpen = true;
+    clientNote = '';
+    clientInfo = null;
+    drawClients();
+    clientRefresh();
+  });
+  tauri.event.listen('token:event', function (message) {
+    var frame = message.payload || {};
+    if (!clientWaiting || frame.request_id !== clientWaiting) return;
+    clientWaiting = '';
+    if (!(frame.ok && frame.secret)) {
+      clientDone({ ok: false, message: String(frame.error || '') + ': ' + String(frame.message || '') });
+      return;
+    }
+    var id = frame.token && frame.token.id ? String(frame.token.id) : null;
+    invoke('client_write', { secret: String(frame.secret), tokenId: id }).then(function (result) {
+      if (id && !(result && result.ok && !result.same)) tokenAsk({ type: 'token:revoke', id: id });
+      clientDone(result);
+    }, function (error) {
+      if (id) tokenAsk({ type: 'token:revoke', id: id });
+      clientFailed(error);
+    });
   });
 
   // WebView2 does not act on -webkit-app-region, so the title bar is dragged from here: a press of

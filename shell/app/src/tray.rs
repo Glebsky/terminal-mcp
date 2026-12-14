@@ -180,6 +180,8 @@ fn menu(app: &AppHandle, status: &Value) -> tauri::Result<Menu<Wry>> {
     items.push(Box::new(item("history", "История…", running)?));
     // SPEC-015: the tokens panel over the window.
     items.push(Box::new(item("tokens", "Токены…", running)?));
+    // SPEC-017: the card that connects a client; it says itself what is missing.
+    items.push(Box::new(item("clients", "Подключить клиент…", true)?));
     items.push(Box::new(item("restart", "Перезапустить сервер", running)?));
     items.push(Box::new(separator()?));
     items.push(Box::new(CheckMenuItem::with_id(
@@ -249,6 +251,10 @@ fn chosen(app: &AppHandle, id: &str) {
         "tokens" => {
             show(app);
             let _ = app.emit("tokens:open", ());
+        }
+        "clients" => {
+            show(app);
+            let _ = app.emit("clients:open", ());
         }
         "quit" => quit(app),
         _ => {}

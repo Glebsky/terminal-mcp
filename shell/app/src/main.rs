@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod clients;
 mod paths;
 mod tray;
 
@@ -163,6 +164,69 @@ fn history_command(shell: State<'_, Shell>, frame: Value) -> bool {
     shell.manager.history(&frame)
 }
 
+/// SPEC-017: what the shell knows for the client card: the server's state and port, and its `.env`.
+fn client_context(shell: &Shell) -> clients::Context {
+    let status = shell.manager.status();
+    let env = std::fs::read(shell.manager.env_path())
+        .map(|bytes| mcp_shell_manager::dotenv::parse(&String::from_utf8_lossy(&bytes)))
+        .unwrap_or_default();
+    clients::Context {
+        running: status["state"] == "running",
+        port: status["port"]
+            .as_f64()
+            .filter(|port| *port >= 1.0 && *port <= 65535.0)
+            .map_or(3000, |port| port as u64),
+        env,
+    }
+}
+
+/// SPEC-017: the card before the press; nothing is written.
+#[tauri::command(async)]
+fn client_check(shell: State<'_, Shell>) -> Value {
+    clients::check(&client_context(&shell))
+}
+
+/// SPEC-017: the press. `secret` is the token the window has just created, when tokens are the way in.
+#[tauri::command(async)]
+fn client_write(
+    shell: State<'_, Shell>,
+    secret: Option<String>,
+    token_id: Option<String>,
+) -> Value {
+    match clients::write(
+        &client_context(&shell),
+        secret.as_deref(),
+        token_id.as_deref(),
+    ) {
+        Ok(done) => {
+            if let Some(path) = done["path"].as_str() {
+                shell.manager.note(format!(
+                    "Cursor: the entry {} was written to {path}",
+                    clients::NAME
+                ));
+            }
+            done
+        }
+        Err(message) => serde_json::json!({ "ok": false, "message": message }),
+    }
+}
+
+/// SPEC-017: the undo of the last write.
+#[tauri::command(async)]
+fn client_undo(shell: State<'_, Shell>) -> Value {
+    match clients::undo() {
+        Ok(done) => {
+            if let Some(path) = done["path"].as_str() {
+                shell
+                    .manager
+                    .note(format!("Cursor: {path} is back as it was"));
+            }
+            done
+        }
+        Err(message) => serde_json::json!({ "ok": false, "message": message }),
+    }
+}
+
 #[tauri::command]
 fn window_minimize(window: WebviewWindow) {
     let _ = window.minimize();
@@ -241,6 +305,9 @@ fn main() {
             monitor_set,
             approval_answer,
             history_command,
+            client_check,
+            client_write,
+            client_undo,
             window_minimize,
             window_toggle_maximize,
             window_start_drag,
