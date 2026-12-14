@@ -225,7 +225,7 @@ pub fn event(frame: &str) -> Option<Event> {
             let tool = text("tool").filter(|t| !t.is_empty() && t.len() <= 64)?;
             let risk = text("risk").filter(|r| ["low", "high", "critical"].contains(r))?;
             let expires = message.get("expires_in_ms").and_then(Value::as_u64)?;
-            Some(Event::Approval(serde_json::json!({
+            let mut card = serde_json::json!({
                 "type": "approval:request",
                 "id": id,
                 "tool": tool,
@@ -233,7 +233,24 @@ pub fn event(frame: &str) -> Option<Event> {
                 "cwd": text("cwd").unwrap_or(""),
                 "summary": text("summary").unwrap_or(""),
                 "expires_in_ms": expires,
-            })))
+            });
+            // SPEC-013, second slice: the parsed commands and the diff, only in their own shape.
+            if let Some(commands) = message
+                .get("commands")
+                .and_then(Value::as_array)
+                .filter(|c| c.len() <= 512 && c.iter().all(Value::is_string))
+            {
+                card["commands"] = Value::Array(commands.clone());
+                card["commands_truncated"] =
+                    Value::Bool(message.get("commands_truncated") == Some(&Value::Bool(true)));
+            }
+            if let Some(reason) = text("reason").filter(|r| r.len() <= 64) {
+                card["reason"] = Value::String(reason.to_owned());
+            }
+            if let Some(diff) = message.get("diff").filter(|d| d.is_object()) {
+                card["diff"] = diff.clone();
+            }
+            Some(Event::Approval(card))
         }
         // SPEC-015: `token:result` goes the same way; its secret is never logged.
         // SPEC-021: `room:result` too; an invitation code goes to the window only.

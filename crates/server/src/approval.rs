@@ -194,6 +194,7 @@ impl Approvals {
     }
 
     /// Ask the owner about one call. `Ok` when it may run; `Err` with the refusal text otherwise.
+    #[cfg(test)]
     pub async fn ask(
         &self,
         files: &Files,
@@ -203,11 +204,27 @@ impl Approvals {
         cwd: &str,
         cancel: &CancellationToken,
     ) -> Result<(), String> {
+        self.ask_with(files, tool, risk, summary, Value::Null, cwd, cancel)
+            .await
+    }
+
+    /// SPEC-013, second slice: as `ask`, with `extra` keys (`commands`, `reason`, `diff`) on the card.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ask_with(
+        &self,
+        files: &Files,
+        tool: &str,
+        risk: Risk,
+        summary: String,
+        extra: Value,
+        cwd: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
         if !self.on || risk == Risk::None {
             return Ok(());
         }
         match self
-            .card(files, tool, risk, summary, cwd, cancel, self.wait)
+            .card(files, tool, risk, summary, extra, cwd, cancel, self.wait)
             .await
         {
             Outcome::Allow => Ok(()),
@@ -222,8 +239,17 @@ impl Approvals {
         let risk = if full { Risk::Critical } else { Risk::High };
         let summary: String = summary.chars().take(SUMMARY).collect();
         let none = CancellationToken::new();
-        self.card(files, &label, risk, summary, "", &none, consent_wait())
-            .await
+        self.card(
+            files,
+            &label,
+            risk,
+            summary,
+            Value::Null,
+            "",
+            &none,
+            consent_wait(),
+        )
+        .await
             == Outcome::Allow
     }
 
@@ -235,6 +261,7 @@ impl Approvals {
         tool: &str,
         risk: Risk,
         summary: String,
+        extra: Value,
         cwd: &str,
         cancel: &CancellationToken,
         wait: Duration,
@@ -257,7 +284,7 @@ impl Approvals {
         let outcome = if !shell {
             Outcome::Unavailable
         } else {
-            (self.emit)(json!({
+            let mut request = json!({
                 "type": "approval:request",
                 "id": id,
                 "tool": tool,
@@ -265,7 +292,16 @@ impl Approvals {
                 "cwd": cwd,
                 "summary": summary,
                 "expires_in_ms": wait.as_millis() as u64,
-            }));
+            });
+            // Only what the card shows; never in the audit (SPEC-013, second slice).
+            if let (Value::Object(extra), Some(request)) = (extra, request.as_object_mut()) {
+                for (key, value) in extra {
+                    if matches!(key.as_str(), "commands" | "reason" | "diff") {
+                        request.insert(key, value);
+                    }
+                }
+            }
+            (self.emit)(request);
             let outcome = tokio::select! {
                 answer = rx => match answer {
                     Ok(true) => Outcome::Allow,

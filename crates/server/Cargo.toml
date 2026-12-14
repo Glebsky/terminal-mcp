@@ -16,6 +16,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 subtle = "2.6"
 getrandom = "0.3"
 sha2 = "0.11"
+similar = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower-http = { version = "0.6", features = ["limit"] }

@@ -2,6 +2,7 @@
 mod access;
 mod approval;
 mod browser;
+mod command_risk;
 mod control;
 mod files;
 mod gate;
@@ -10,6 +11,7 @@ mod input;
 mod jobs;
 mod legacy;
 mod oauth;
+mod preview;
 mod rooms;
 mod settings;
 mod terminal;

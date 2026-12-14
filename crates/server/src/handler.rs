@@ -292,7 +292,7 @@ impl NativeTools {
         tool: &str,
         args: Option<&Map<String, Value>>,
         context: &RequestContext<RoleServer>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let who = self.who(context);
         if let Some(who) = who.as_ref().filter(|who| !who.legacy) {
             if !self.access.still(&who.id) {
@@ -310,9 +310,9 @@ impl NativeTools {
         tool: &str,
         args: Option<&Map<String, Value>>,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         if !self.approvals.enabled() {
-            return Ok(());
+            return Ok(None);
         }
         let cwd = held(&self.scope).clone();
         // A new file is a lower risk than one that is overwritten.
@@ -321,15 +321,92 @@ impl NativeTools {
             FILE_COPY => Some("destination"),
             _ => None,
         };
+        let target = |key: &str| {
+            args.and_then(|a| a.get(key))
+                .and_then(Value::as_str)
+                .and_then(|path| self.files.browser_target(path, &cwd, tool).ok())
+        };
         let exists = key
-            .and_then(|key| args.and_then(|a| a.get(key)).and_then(Value::as_str))
-            .and_then(|path| self.files.browser_target(path, &cwd, tool).ok())
+            .and_then(target)
             .map(|target| std::path::Path::new(&target).exists());
-        let risk = approval::risk(tool, args, exists);
-        let summary = approval::summary(args, |text| self.files.workspace().mask(text));
-        self.approvals
-            .ask(&self.files, tool, risk, summary, &cwd, cancel)
+        let mut risk = approval::risk(tool, args, exists);
+        let mask = |text: &str| self.files.workspace().mask(text);
+        let summary = approval::summary(args, mask);
+        let mut extra = Map::new();
+        let mut shown = None;
+        let text = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str);
+        if tool == TERMINAL_EXECUTE || tool == crate::jobs::JOB_START {
+            // SPEC-013, second slice: the risk from PowerShell's own parser; a job stays critical.
+            let verdict = crate::command_risk::classify(
+                text("command").unwrap_or_default(),
+                text("shell") == Some("cmd"),
+            )
+            .await;
+            if tool == TERMINAL_EXECUTE {
+                risk = verdict.risk;
+            }
+            let (mut commands, mut used, mut cut) = (Vec::new(), 0usize, false);
+            for command in &verdict.commands {
+                let command = mask(command);
+                let room = COMMANDS_MOST.saturating_sub(used);
+                if command.chars().count() > room {
+                    commands.push(Value::String(command.chars().take(room).collect()));
+                    cut = true;
+                    break;
+                }
+                used += command.chars().count();
+                commands.push(Value::String(command));
+            }
+            extra.insert("commands".to_owned(), Value::Array(commands));
+            if cut {
+                extra.insert("commands_truncated".to_owned(), Value::Bool(true));
+            }
+            if let Some(reason) = verdict.reason {
+                extra.insert("reason".to_owned(), Value::String(reason.to_owned()));
+            }
+        }
+        let changed = match tool {
+            FILE_WRITE => (exists == Some(true)).then(|| target("path")).flatten(),
+            FILE_REPLACE => target("path"),
+            FILE_COPY
+                if args
+                    .and_then(|a| a.get("overwrite"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    && exists == Some(true) =>
+            {
+                target("destination")
+            }
+            _ => None,
+        };
+        if let (Some(path), Some(args)) = (changed, args) {
+            let source = (tool == FILE_COPY).then(|| target("source")).flatten();
+            let (tool_name, args_owned, workspace) =
+                (tool.to_owned(), args.clone(), self.files.clone());
+            let preview = tokio::task::spawn_blocking(move || {
+                crate::preview::load(&tool_name, &args_owned, &path, source.as_deref(), |text| {
+                    workspace.workspace().mask(text)
+                })
+            })
             .await
+            .ok();
+            if let Some(preview) = preview {
+                extra.insert("diff".to_owned(), preview.diff);
+                shown = preview.fingerprint;
+            }
+        }
+        self.approvals
+            .ask_with(
+                &self.files,
+                tool,
+                risk,
+                summary,
+                Value::Object(extra),
+                &cwd,
+                cancel,
+            )
+            .await?;
+        Ok(shown)
     }
     /// One `terminal_execute` call: `Ok` is a result, `Err` an error result. `cancel` is the cancel
     /// of this request; the shared stop of the server is not one.
@@ -503,6 +580,9 @@ fn edits(arguments: Option<&Map<String, Value>>) -> Result<Vec<(String, String, 
     Ok(out)
 }
 
+/// SPEC-013, second slice: the parsed commands on the card, at most this many characters.
+const COMMANDS_MOST: usize = 2000;
+
 fn held(scope: &Mutex<String>) -> MutexGuard<'_, String> {
     scope.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -514,6 +594,7 @@ fn answer(
     shared: &Mutex<String>,
     tool: &str,
     arguments: Option<&Map<String, Value>>,
+    approved: Option<&str>,
 ) -> Result<String, String> {
     let mut input = Input::new(tool, arguments);
     let root = || Json::Str(files.workspace().root().to_owned());
@@ -580,14 +661,14 @@ fn answer(
                 .then(|| input.maybe("expected_fingerprint"))
                 .flatten();
             input.accept()?;
-            files.write(path, &here(), data, base64, append, expected)
+            files.write(path, &here(), data, base64, append, expected.or(approved))
         }
         FILE_REPLACE if files.v2() && arguments.is_some_and(|a| a.contains_key("edits")) => {
             let path = input.text("path");
             let expected = input.maybe("expected_fingerprint");
             input.accept()?;
             let edits = edits(arguments)?;
-            files.replace_many(path, &here(), &edits, expected)
+            files.replace_many(path, &here(), &edits, expected.or(approved))
         }
         FILE_COPY => {
             let source = input.text("source");
@@ -606,7 +687,7 @@ fn answer(
                 .then(|| input.maybe("expected_fingerprint"))
                 .flatten();
             input.accept()?;
-            files.replace(path, &here(), find, with, every, expected)
+            files.replace(path, &here(), find, with, every, expected.or(approved))
         }
         FILE_MKDIR => {
             let path = input.text("path");
@@ -751,9 +832,11 @@ impl ServerHandler for NativeTools {
         }
         .ok_or_else(|| ErrorData::invalid_params("Unknown or disabled tool", None))?;
         let block = |text: String| vec![ContentBlock::text(text)];
-        if let Err(text) = self.admit(tool, args.arguments.as_ref(), &context).await {
-            return Ok(CallToolResult::error(block(text)).into());
-        }
+        // SPEC-013, second slice: the fingerprint the owner saw; the write checks it again.
+        let approved = match self.admit(tool, args.arguments.as_ref(), &context).await {
+            Ok(approved) => approved,
+            Err(text) => return Ok(CallToolResult::error(block(text)).into()),
+        };
         if tool == TERMINAL_EXECUTE {
             // SPEC-014 FR-9: what a command changes is not known; its session cannot be put back past it.
             let history = self.files.history();
@@ -771,7 +854,14 @@ impl ServerHandler for NativeTools {
         let session = self.session.clone();
         let outcome = tokio::task::spawn_blocking(move || {
             crate::files::history::in_session(&session, || {
-                answer(&files, &scope, &shared, tool, arguments.as_ref())
+                answer(
+                    &files,
+                    &scope,
+                    &shared,
+                    tool,
+                    arguments.as_ref(),
+                    approved.as_deref(),
+                )
             })
         })
         .await

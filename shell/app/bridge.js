@@ -72,11 +72,11 @@
   var ticking = null;
   var WORDS = {
     en: { title: 'Allow this action?', allow: 'Allow once', deny: 'Deny', left: ' s left', more: ' more waiting',
-      folder: 'Folder: ', risk: { low: 'Low risk', high: 'High risk', critical: 'Critical: allowed for this call only' } },
+      folder: 'Folder: ', commands: 'Commands:', cut: '... (cut)', sizes: 'No diff, sizes: ', lines: ' lines', risk: { low: 'Low risk', high: 'High risk', critical: 'Critical: allowed for this call only' } },
     ru: { title: 'Разрешить действие?', allow: 'Разрешить один раз', deny: 'Отклонить', left: ' с осталось', more: ' ещё ждут',
-      folder: 'Папка: ', risk: { low: 'Низкий риск', high: 'Высокий риск', critical: 'Критично: только для этого вызова' } },
+      folder: 'Папка: ', commands: 'Команды:', cut: '... (обрезано)', sizes: 'Без diff, размеры: ', lines: ' строк', risk: { low: 'Низкий риск', high: 'Высокий риск', critical: 'Критично: только для этого вызова' } },
     uk: { title: 'Дозволити дію?', allow: 'Дозволити один раз', deny: 'Відхилити', left: ' с залишилося', more: ' ще чекають',
-      folder: 'Папка: ', risk: { low: 'Низький ризик', high: 'Високий ризик', critical: 'Критично: лише для цього виклику' } },
+      folder: 'Папка: ', commands: 'Команди:', cut: '... (обрізано)', sizes: 'Без diff, розміри: ', lines: ' рядків', risk: { low: 'Низький ризик', high: 'Високий ризик', critical: 'Критично: лише для цього виклику' } },
   };
   function words() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
@@ -109,6 +109,21 @@
     box.appendChild(element('div', 'opacity:.85;margin-bottom:10px', card.tool + ' · ' + (w.risk[card.risk] || card.risk)));
     if (card.cwd) box.appendChild(element('div', 'opacity:.7;margin-bottom:8px;word-break:break-all', w.folder + card.cwd));
     box.appendChild(element('pre', 'white-space:pre-wrap;word-break:break-all;background:#111216;padding:10px;border-radius:6px;max-height:40vh;overflow:auto;margin:0 0 12px', card.summary));
+    // SPEC-013, second slice: what the parser saw and what the write changes; text only, never HTML.
+    var pre = 'white-space:pre-wrap;word-break:break-all;background:#111216;padding:10px;border-radius:6px;max-height:30vh;overflow:auto;margin:0 0 12px;font:12px ui-monospace,Consolas,monospace';
+    if (card.commands && card.commands.length) {
+      box.appendChild(element('div', 'opacity:.85;margin-bottom:4px', w.commands + (card.reason ? ' (' + card.reason + ')' : '')));
+      box.appendChild(element('pre', pre, card.commands.join('\n') + (card.commandsCut ? '\n' + w.cut : '')));
+    }
+    if (card.diff) {
+      var d = card.diff;
+      if (d.unavailable) {
+        box.appendChild(element('div', 'opacity:.85;margin-bottom:12px', w.sizes + String(d.before_bytes || 0) + (d.after_bytes !== undefined ? ' -> ' + String(d.after_bytes) : '') + ' (' + String(d.unavailable) + ')'));
+      } else {
+        box.appendChild(element('div', 'opacity:.85;margin-bottom:4px', '+' + Number(d.added || 0) + ' / -' + Number(d.removed || 0) + w.lines));
+        box.appendChild(element('pre', pre, String(d.text || '') + (d.truncated ? '\n' + w.cut : '')));
+      }
+    }
     var foot = element('div', 'display:flex;align-items:center;gap:10px');
     var left = element('div', 'flex:1;opacity:.7', '');
     var deny = element('button', 'padding:8px 14px;border-radius:6px;border:1px solid #555;background:#2a2b31;color:#eee;cursor:pointer', w.deny);
@@ -132,7 +147,9 @@
     var frame = message.payload || {};
     if (frame.type === 'approval:request') {
       waiting.push({ id: frame.id, tool: String(frame.tool), risk: String(frame.risk), cwd: String(frame.cwd || ''),
-        summary: String(frame.summary || ''), until: Date.now() + Number(frame.expires_in_ms || 0) });
+        summary: String(frame.summary || ''), until: Date.now() + Number(frame.expires_in_ms || 0),
+        commands: Array.isArray(frame.commands) ? frame.commands.map(String) : null, commandsCut: frame.commands_truncated === true,
+        reason: frame.reason ? String(frame.reason) : '', diff: frame.diff && typeof frame.diff === 'object' ? frame.diff : null });
     } else if (frame.type === 'approval:closed') {
       waiting = waiting.filter(function (card) { return card.id !== frame.id; });
     }
