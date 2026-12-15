@@ -47,6 +47,9 @@ pub struct NativeTools {
     limits: terminal::Limits,
     /// SPEC-013: the calls that wait for the owner; off unless the server turned them on.
     approvals: approval::Approvals,
+    /// The calls in progress by who asked and the number of the request, so that a cancel that comes
+    /// in a request of its own (the server keeps no sessions) reaches its call.
+    calls: Arc<Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>>,
 }
 
 impl NativeTools {
@@ -113,6 +116,7 @@ impl NativeTools {
             output: positive(setting("MAX_OUTPUT_BYTES").as_deref(), 1_048_576),
         };
         Ok(Self {
+            calls: CALLS.clone(),
             approvals: approval::Approvals::off(),
             limits,
             files: Arc::new(files),
@@ -145,6 +149,7 @@ impl NativeTools {
             jobs: self.jobs.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
+            calls: self.calls.clone(),
         }
     }
     /// SPEC-015: the named tokens.
@@ -791,11 +796,41 @@ impl ServerHandler for NativeTools {
     ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(self.catalog.to_vec()))
     }
+    /// A cancel of a call in progress (`notifications/cancelled`): it comes in a request of its own.
+    async fn on_cancelled(
+        &self,
+        params: rmcp::model::CancelledNotificationParam,
+        context: rmcp::service::NotificationContext<RoleServer>,
+    ) {
+        let Some(id) = params.request_id else {
+            return;
+        };
+        let who = context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<crate::access::Principal>())
+            .cloned()
+            .or_else(|| self.principal.clone());
+        let found = lock_calls(&self.calls)
+            .get(&call_key(who.as_ref(), &id))
+            .cloned();
+        if let Some(call) = found {
+            call.cancel();
+        }
+    }
+
     async fn call_tool(
         &self,
         args: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // A cancel names the request; the server keeps no sessions, so it is found here.
+        let key = call_key(self.who(&context).as_ref(), &context.id);
+        lock_calls(&self.calls).insert(key.clone(), context.ct.clone());
+        let _registered = Registered {
+            calls: self.calls.clone(),
+            key,
+        };
         // SPEC-021: the room tools touch no file, command or network: no approval card; the room
         // checks the token itself (FR-2).
         if let Some(rooms) = &self.rooms
@@ -894,6 +929,94 @@ impl ServerHandler for NativeTools {
             Err(text) => CallToolResult::error(block(text)),
         }
         .into())
+    }
+}
+
+/// The key of a call for its cancel: the token that asked (or none) and the number of the request.
+/// Two clients with one token and the same request number in flight at once share a key.
+fn call_key(who: Option<&crate::access::Principal>, id: &impl std::fmt::Display) -> String {
+    format!(
+        "{}|{id}",
+        who.map_or("-", |principal| principal.id.as_str())
+    )
+}
+
+type Calls = Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>;
+
+/// Every call in progress of this server, by `call_key`.
+static CALLS: std::sync::LazyLock<Arc<Calls>> = std::sync::LazyLock::new(Arc::default);
+
+/// The most a cancel notification is read for: it is a few hundred bytes.
+const CANCEL_MOST: usize = 64 * 1024;
+
+/// SPEC-011 R4a AC10: rmcp serves `/mcp` without sessions and lets notifications go, so a cancel
+/// of a call in progress is read here, before rmcp, and reaches the call by who asked and the number
+/// of its request. Anything else, and every larger body, passes as it came.
+pub async fn read_cancels(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let small = request.method() == axum::http::Method::POST
+        && request
+            .headers()
+            .get(axum::http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .is_some_and(|length| length <= CANCEL_MOST);
+    if !small {
+        return next.run(request).await;
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, CANCEL_MOST).await else {
+        return axum::http::StatusCode::BAD_REQUEST.into_response();
+    };
+    if let Ok(message) = serde_json::from_slice::<Value>(&bytes) {
+        let who = parts.extensions.get::<crate::access::Principal>();
+        let all: Vec<&Value> = match &message {
+            Value::Array(list) => list.iter().collect(),
+            one => vec![one],
+        };
+        for one in all {
+            if one["method"] != "notifications/cancelled" {
+                continue;
+            }
+            let id = match &one["params"]["requestId"] {
+                Value::Number(number) => number.to_string(),
+                Value::String(text) => text.clone(),
+                _ => continue,
+            };
+            let found = lock_calls(&CALLS).get(&call_key(who, &id)).cloned();
+            if let Some(call) = found {
+                call.cancel();
+            }
+        }
+    }
+    next.run(axum::extract::Request::from_parts(
+        parts,
+        axum::body::Body::from(bytes),
+    ))
+    .await
+}
+
+fn lock_calls(
+    calls: &Calls,
+) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, tokio_util::sync::CancellationToken>>
+{
+    calls
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Takes a call off the list when it ends, however it ends.
+struct Registered {
+    calls: Arc<Calls>,
+    key: String,
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        lock_calls(&self.calls).remove(&self.key);
     }
 }
 

@@ -226,7 +226,13 @@ async fn run() -> Result<(), Failure> {
         .route("/sse", get(legacy::open))
         .route("/messages", post(legacy::accept))
         .with_state(legacy)
-        .nest_service("/mcp", svc);
+        // SPEC-011 R4a AC10: a cancel is read before rmcp, which serves /mcp without sessions.
+        .nest_service(
+            "/mcp",
+            Router::new()
+                .fallback_service(svc)
+                .layer(middleware::from_fn(handler::read_cancels)),
+        );
     if let Some(o) = oauth {
         app = app.merge(oauth::routes(o));
     }
