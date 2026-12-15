@@ -241,6 +241,20 @@ pub fn start(command: &str, cmd: bool, cwd: &str, tree: &Job) -> io::Result<toki
     Ok(child)
 }
 
+/// Ends the tree of a call whose future is dropped before it decided what became of the command.
+struct EndOnDrop<'a> {
+    tree: &'a Job,
+    armed: bool,
+}
+
+impl Drop for EndOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.tree.terminate(ENDED);
+        }
+    }
+}
+
 /// Runs `command` in `cwd` and says what became of it. `cancel` is the cancel of this call.
 pub async fn run(
     command: &str,
@@ -258,6 +272,11 @@ pub async fn run(
     }
     let tree = Job::new()?;
     let mut child = start(command, cmd, cwd, &tree)?;
+    // A cancelled call may be dropped rather than told (rmcp ends its task): the tree goes with it.
+    let mut guard = EndOnDrop {
+        tree: &tree,
+        armed: true,
+    };
 
     let (out, err) = (
         Arc::new(Mutex::new(Capped::default())),
@@ -305,6 +324,7 @@ pub async fn run(
             held = end(&tree, &mut child, &mut closed, &mut run).await;
         }
     }
+    guard.armed = false;
     run.background_left = held;
     if held {
         // The pipes are let go; the process that holds them goes on, as in the reference.

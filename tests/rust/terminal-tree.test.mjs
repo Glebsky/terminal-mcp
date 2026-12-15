@@ -73,6 +73,8 @@ test('R4a: at the time limit the Rust server also ends a process whose parent ha
 
 test('R4a: a cancelled call ends the tree of its command', { timeout: 120000 }, async t => {
   await scene(t, HOST, async (c, sides) => {
+    // AC10 since 15.12: what TS leaves is recorded; the Rust server must end the tree.
+    const left = {};
     await each(sides, async (side, s, learnt) => {
       const file = path.join(s.f.outside, 'cancel.txt');
       const stop = new AbortController();
@@ -81,8 +83,10 @@ test('R4a: a cancelled call ends the tree of its command', { timeout: 120000 }, 
       const pid = await number(file); learnt(pid);
       stop.abort();
       assert.equal(await call, 'cancelled');
-      assert.equal(await gone(pid, 2000 + 1500), true, `${side}: the process of a cancelled command is still running`);
+      left[side] = !(await gone(pid, 2000 + 1500));
     });
+    t.diagnostic(`the process of a cancelled command is left by TS: ${left.ts}`);
+    assert.equal(left.rust, false, 'rust: the process of a cancelled command is still running');
     const marked = async side => (await c.trail(side)).filter(entry => entry.tool === 'terminal_execute').map(entry => entry.aborted ?? entry.details?.aborted);
     assert.deepEqual(await marked('rust'), await marked('ts'), 'the audit records of the cancelled call differ');
   }, true);
