@@ -67,10 +67,21 @@ const hadWebviewData = existsSync(webviewData);
 
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-'));
 const [debugPort, serverPort] = [await freePort(), await freePort()];
-// WebView2 gives a new window to a browser process already running on the same profile, and that one
-// keeps the switches it was started with: a profile of this run makes sure the debugging port is opened.
+// A profile of this run, so that no browser process of an earlier run is reused.
 const environment = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`, WEBVIEW2_USER_DATA_FOLDER: path.join(temporary, 'webview2') };
 const webviewsBefore = powershell(WEBVIEW_QUERY);
+// Since runtime 150 an elevated host (a GitHub runner always runs elevated) drops the WEBVIEW2_* variables and
+// HKCU; only the HKLM policy survives (MicrosoftEdge/WebView2Feedback#5645). On a runner the smoke writes that
+// policy for the program's file name and puts back what was there; on a desktop the variables are enough.
+const policyKey = 'HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments';
+const policyName = 'mcp-shell-app.exe';
+let policyBefore;
+let policySet = false;
+if (process.env.GITHUB_ACTIONS === 'true') {
+  const was = spawnSync(path.join(process.env.SystemRoot, 'System32', 'reg.exe'), ['query', policyKey, '/v', policyName], { encoding: 'utf8', windowsHide: true });
+  policyBefore = was.status === 0 ? (was.stdout.match(/REG_SZ\s+(.*)/)?.[1]?.trim() ?? '') : null;
+  policySet = spawnSync(path.join(process.env.SystemRoot, 'System32', 'reg.exe'), ['add', policyKey, '/v', policyName, '/t', 'REG_SZ', '/d', `--remote-debugging-port=${debugPort}`, '/f'], { windowsHide: true }).status === 0;
+}
 delete environment.MCP_TERMINAL_ENV_PATH;
 let folder = temporary;
 let installed = null;
@@ -202,10 +213,16 @@ try {
   report.webviews = powershell(WEBVIEW_QUERY);
   report.webviewsBefore = webviewsBefore;
   report.webviewRuntime = powershell(RUNTIME_QUERY);
+  report.policy = process.env.GITHUB_ACTIONS === 'true' ? (policySet ? 'HKLM set' : 'HKLM not set') : 'not used';
   report.startTrace = await fs.readFile(tracePath, 'utf8').then((text) => text.trim().split(/\r?\n/).join(' > ')).catch(() => 'no trace');
   report.targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.map((entry) => `${entry.type}:${String(entry.url).slice(0, 80)}`)).catch((failure) => `no debugging port: ${failure.message}`);
 } finally {
   try { socket?.close(); } catch { /* already closed */ }
+  if (policySet) {
+    const regExe = path.join(process.env.SystemRoot, 'System32', 'reg.exe');
+    if (policyBefore === null) spawnSync(regExe, ['delete', policyKey, '/v', policyName, '/f'], { windowsHide: true });
+    else spawnSync(regExe, ['add', policyKey, '/v', policyName, '/t', 'REG_SZ', '/d', policyBefore, '/f'], { windowsHide: true });
+  }
   if (app.exitCode === null) { app.kill(); await Promise.race([exited, delay(5000)]); }
   await delay(500);
   if (installed) {
@@ -228,6 +245,6 @@ console.log(JSON.stringify(report, null, 1));
 if (process.env.GITHUB_ACTIONS) {
   const passed = Object.values(report.checks).filter((entry) => entry.pass).length;
   const about = `${report.delivery}, ${report.engine}: ${passed} of ${Object.keys(report.checks).length} checks`;
-  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; devtools ${report.devTools}; webviews ${report.webviews} (before ${report.webviewsBefore}, runtime ${report.webviewRuntime}); targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
+  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; devtools ${report.devTools}; webviews ${report.webviews} (before ${report.webviewsBefore}, runtime ${report.webviewRuntime}, policy ${report.policy}); targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
 }
 process.exit(report.pass ? 0 : 1);
