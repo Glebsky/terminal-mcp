@@ -56,9 +56,19 @@ pub(super) fn hold(path: &str, want: Want, follow: bool) -> io::Result<Held> {
         let _ = (want, follow);
         options.read(true);
     }
-    let file = options.open(verbatim(path))?;
-    let real = handles::location(&file).ok().and_then(plain);
-    Ok(Held { file, real })
+    // A file that another call is replacing at this moment (its old self is pending delete) has no
+    // final path. The name is opened again, twice at most, for the file that takes its place.
+    let mut tries = 0;
+    loop {
+        let file = options.open(verbatim(path))?;
+        let real = handles::location(&file).ok().and_then(plain);
+        if real.is_some() || tries == 2 {
+            return Ok(Held { file, real });
+        }
+        tries += 1;
+        drop(file);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// A directory opened for its entries. Something else under the name answers what `scandir` of the

@@ -193,6 +193,9 @@ impl Files {
 pub(super) fn real_target(target: &str, home: &str) -> Option<String> {
     let mut current = paths::resolve(&[target], home);
     let mut tail: Vec<String> = Vec::new();
+    // A file that another call is replacing at this moment (its old self is pending delete) cannot
+    // be opened for a moment: the same name is asked again, twice at most, before it counts.
+    let mut tries = 0;
     loop {
         match fs::canonicalize(verbatim(&current)) {
             Ok(real) => {
@@ -202,6 +205,11 @@ pub(super) fn real_target(target: &str, home: &str) -> Option<String> {
                         .rev()
                         .fold(real, |path, name| paths::join(&path, name)),
                 );
+            }
+            Err(error) if !absent(&error) && tries < 2 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
             }
             Err(error) if !absent(&error) => return None,
             Err(_) => {}
