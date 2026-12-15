@@ -36,3 +36,21 @@
 
 - `mcp-shell-app.exe` внутри установщика подписывается через `bundle.windows.signCommand` Tauri; он включается, когда выбран поставщик. До тех пор подписан только сам установщик.
 - Байтовая воспроизводимость не требуется. Обновления Tauri и их ключ — отдельный срез.
+
+<a id="s020-2"></a>
+## Второй срез: winget и MCP Registry
+
+Решение: [DECISIONS, 15.12.2026](DECISIONS.md#d-2026-12-15).
+
+- **FR-9. Запуск.** `.github/workflows/publish.yml` — только на `release.published` или вручную с тегом; выпуск не черновик и не prerelease, тег `vX.Y.Z`, репозиторий `Glebsky/terminal-mcp`. Сборка FR-1…FR-8 по-прежнему ничего не публикует.
+- **FR-10. Подпись.** Публикуется только выпуск с `Authenticode: **SIGNED**` в тексте; `UNSIGNED` — только ручным запуском с `allow_unsigned`, с предупреждением в журнале. Обе публикующие задачи ждут одобрения окружения `publish`.
+- **FR-11. Сверки.** Тег = `package.json` = оба `Cargo.toml` = `server.json` (`check-version.mjs`); SHA-256 скачанного установщика равен строке `SHA256SUMS` выпуска. Расхождение — остановка до любой публикации.
+- **FR-12. winget.** Пакет `Glebsky.MCPTerminal`, манифест 1.10.0 из трёх файлов (`packaging/winget/`, `nullsoft`, `Scope: user`). Первая версия — вручную: `scripts/release/render-winget.mjs` делает манифесты с хэшем из `SHA256SUMS`, владелец проверяет установку и удаление в Windows Sandbox и отправляет PR (`komac new`). Дальше при `vars.WINGET_ENABLED=true` — `winget-releaser` с classic PAT `WINGET_TOKEN` (только `public_repo`) из форка владельца.
+- **FR-13. MCP Registry.** `server.json` (схема 2025-12-11): `io.github.Glebsky/terminal-mcp`, репозиторий и README, без `packages` и `remotes`. Публикация `mcp-publisher` 1.8.9 (архив сверяется по SHA-256) через GitHub OIDC; `id-token: write` только у этой задачи. `.mcpb` и npm — позже.
+- **FR-14. Цепочка поставки.** Действия `release.yml` и `publish.yml` закреплены по коммиту; права задач минимальны (`contents: read`), PAT только в шаге winget.
+- **FR-15. Повтор.** Повтор не создаёт дубликатов PR; отказ Registry или winget не меняет выпуск. Исправление уже опубликованного — только новой patch-версией.
+- **AC10.** Черновик, prerelease, тег не `vX.Y.Z` и `UNSIGNED` без `allow_unsigned` не доходят до задач winget и Registry.
+- **AC11.** Подменённый установщик или `SHA256SUMS`, другая версия в `server.json` — остановка в `check`.
+- **AC12.** `render-winget.mjs` даёт три файла с хэшем из `SHA256SUMS`; `winget validate` их принимает; в Sandbox установка и удаление тихие.
+- **AC13.** Первая публикация в Registry видна в `registry.modelcontextprotocol.io`; повтор той же версии — отказ без изменений.
+- **AC14.** В журналах нет PAT и токена OIDC; у задачи winget нет `id-token`.
