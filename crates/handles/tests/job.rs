@@ -82,8 +82,9 @@ fn ending_the_job_ends_the_whole_live_tree() {
 #[test]
 fn dropping_the_job_leaves_its_processes_running() {
     let job = Job::new().expect("a job");
-    // A short ping: it ends by itself a few seconds later, holds nothing and writes nothing.
-    let mut parent = tree(&job, true, 8);
+    // A ping long enough to outlive a cold PowerShell on a runner (an 8 s one had ended before the query
+    // ran); the test ends it itself afterwards. It holds nothing and writes nothing.
+    let mut parent = tree(&job, true, 60);
     let cmd = parent.id();
     parent.wait().expect("cmd exits");
     until("the background ping is in the job", 5000, || {
@@ -93,15 +94,28 @@ fn dropping_the_job_leaves_its_processes_running() {
     thread::sleep(Duration::from_millis(500));
     // Other tests run pings at the same time: this one is found by the number of the cmd that started it.
     let query = format!(
-        "@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={cmd}' | Where-Object Name -eq 'PING.EXE').Count"
+        "@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={cmd}' | Where-Object Name -eq 'PING.EXE' | ForEach-Object ProcessId) -join ','"
     );
     let found = Command::new(system(r"WindowsPowerShell\v1.0\powershell.exe"))
         .args(["-NoProfile", "-NonInteractive", "-Command", &query])
         .output()
         .expect("powershell");
-    let count = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+    let pids: Vec<String> = String::from_utf8_lossy(&found.stdout)
+        .trim()
+        .split(',')
+        .filter(|pid| !pid.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for pid in &pids {
+        let _ = Command::new(system("taskkill.exe"))
+            .args(["/PID", pid, "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     assert_eq!(
-        count, "1",
+        pids.len(),
+        1,
         "the background ping ended when the job was dropped"
     );
 }
