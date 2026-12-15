@@ -98,7 +98,8 @@ let socket;
 let inPage;
 try {
   const pages = () => fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.filter((entry) => entry.type === 'page'));
-  const page = await until('the page of the window', async () => (await pages()).find((entry) => /tauri\.localhost|^tauri:/.test(entry.url)));
+  // A fresh runner starts WebView2 for the first time; 30 s was not always enough there.
+  const page = await until('the page of the window', async () => (await pages()).find((entry) => /tauri\.localhost|^tauri:/.test(entry.url)), 90000);
   check('window address', page.url, /tauri/.test(page.url));
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('the debugging socket did not open')); });
