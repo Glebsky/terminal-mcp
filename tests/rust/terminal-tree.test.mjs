@@ -9,6 +9,8 @@ import { ask } from './_pair.mjs';
 import { scene, deep, delay } from './_write.mjs';
 import { HOST, needTerminal } from './_terminal.mjs';
 
+// A cold PowerShell on a hosted runner takes seconds to start, and the child is a second one: 3 s ended the tree before it wrote its number.
+const LIMIT = 10000;
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 async function number(file, ms = 20000) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(50)) {
@@ -18,13 +20,13 @@ async function number(file, ms = 20000) {
   throw new Error(`no process number in ${path.basename(file)}`);
 }
 // When no number comes, what the call answered says why (on a runner the log of a run needs a sign-in).
-async function numberOf(file, call) {
+async function numberOf(file, call, side) {
   try {
     return await number(file);
   } catch (error) {
     const got = await Promise.race([call, delay(70000).then(() => 'no answer within 70 s')]);
     const log = await fs.readFile(`${file}.log`, 'utf8').catch(() => 'no log');
-    throw new Error(`${error.message}; the child: ${log.trim()}; the call answered: ${JSON.stringify(got).slice(0, 700)}`);
+    throw new Error(`${side}: ${error.message}; the child: ${log.trim()}; the call answered: ${JSON.stringify(got).slice(0, 700)}`);
   }
 }
 async function gone(pid, ms) {
@@ -33,7 +35,7 @@ async function gone(pid, ms) {
 }
 // PowerShell that starts a hidden PowerShell writing its number to `file` and waiting a minute.
 // What became of the child (it writes nothing to the answer, which both servers must give alike) goes to `<file>.log`.
-const child = file => `$c = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',"Set-Content -LiteralPath '${file}' -Value \`$PID; Start-Sleep 60"; Start-Sleep 3; "started $($c.Id), exited $($c.HasExited), code $($c.ExitCode)" | Set-Content -LiteralPath '${file}.log'`;
+const child = file => `"outer $PID" | Set-Content -LiteralPath '${file}.log'; $c = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',"Set-Content -LiteralPath '${file}' -Value \`$PID; Start-Sleep 60"; "started $($c.Id)" | Add-Content -LiteralPath '${file}.log'; Start-Sleep 2; "exited $($c.HasExited), code $($c.ExitCode)" | Add-Content -LiteralPath '${file}.log'`;
 const answer = entry => JSON.parse(entry.result.content[0].text);
 
 async function each(sides, run) {
@@ -52,11 +54,11 @@ test('R4a: at the time limit the whole tree of the command ends and the answer c
     await each(sides, async (side, s, learnt) => {
       const file = path.join(s.f.outside, 'child.txt');
       const started = Date.now();
-      const call = ask(s.client, 'terminal_execute', { command: `${child(file)}; Start-Sleep 60`, timeout_ms: 3000 });
-      const pid = await numberOf(file, call); learnt(pid);
+      const call = ask(s.client, 'terminal_execute', { command: `${child(file)}; Start-Sleep 60`, timeout_ms: LIMIT });
+      const pid = await numberOf(file, call, side); learnt(pid);
       const got = await call;
       const took = Date.now() - started;
-      assert.ok(took < 3000 + 2000 + 1500, `${side}: the answer came ${took} ms after the call`);
+      assert.ok(took < LIMIT + 2000 + 1500, `${side}: the answer came ${took} ms after the call`);
       assert.equal(await gone(pid, 2000), true, `${side}: the process the command started is still running`);
       answers[side] = deep(got, text => text.split(s.f.outside).join('<OUTSIDE>'));
     });
@@ -72,8 +74,8 @@ test('R4a: at the time limit the Rust server also ends a process whose parent ha
       const file = path.join(s.f.outside, 'orphan.txt');
       // cmd starts the process in the background and exits at once: the process has no parent any more.
       const orphan = `cmd /d /c 'start "" /b powershell -NoProfile -Command "Set-Content -LiteralPath ''${file}'' -Value $PID; Start-Sleep 60"'; Start-Sleep 60`;
-      const call = ask(s.client, 'terminal_execute', { command: orphan, timeout_ms: 3000 });
-      const pid = await numberOf(file, call); learnt(pid);
+      const call = ask(s.client, 'terminal_execute', { command: orphan, timeout_ms: LIMIT });
+      const pid = await numberOf(file, call, side); learnt(pid);
       await call;
       left[side] = !(await gone(pid, 2000));
     });
