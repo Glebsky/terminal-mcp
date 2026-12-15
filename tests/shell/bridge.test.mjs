@@ -85,7 +85,9 @@ test('subscriptions deliver events, give log entries an id and a time, and stop 
   const offStatus = api.onStatusChange((status) => states.push(status));
   const offMonitor = api.onMonitoring((snapshot) => snapshots.push(snapshot));
   await settle();
-  assert.deepEqual([...listeners.keys()].sort(), ['log:entry', 'monitor:snapshot', 'server:status-change']);
+  // The bridge's own panels (SPEC-013, 014, 015, 017, 021) listen from the start; the interface adds its three.
+  const own = ['approval:event', 'clients:open', 'history:event', 'history:open', 'room:event', 'rooms:open', 'token:event', 'tokens:open'];
+  assert.deepEqual([...listeners.keys()].sort(), [...own, 'log:entry', 'monitor:snapshot', 'server:status-change'].sort());
   listeners.get('log:entry')({ payload: { type: 'info', message: 'hello' } });
   listeners.get('server:status-change')({ payload: { state: 'running' } });
   listeners.get('monitor:snapshot')({ payload: { sampledAt: 1 } });
