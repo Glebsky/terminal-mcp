@@ -32,7 +32,10 @@ const portOpen = (port) => new Promise((resolve) => {
   const socket = net.connect(port, '127.0.0.1').once('connect', () => { socket.destroy(); resolve(true); }).once('error', () => resolve(false));
 });
 // The debugging switch of each running WebView2 process, or that it has none.
-const WEBVIEW_QUERY = String.raw`Get-CimInstance Win32_Process | Where-Object Name -eq 'msedgewebview2.exe' | ForEach-Object { if ($_.CommandLine -match 'remote-debugging-port=\d+') { $Matches[0] } else { 'no-debug-switch' } } | Select-Object -First 4`;
+// The debugging switch and the profile folder of each WebView2 browser process (the children carry --type=).
+const WEBVIEW_QUERY = String.raw`Get-CimInstance Win32_Process | Where-Object Name -eq 'msedgewebview2.exe' | Where-Object CommandLine -notmatch '--type=' | ForEach-Object { $p = if ($_.CommandLine -match 'remote-debugging-port=\d+') { $Matches[0] } else { 'no-debug-switch' }; $d = if ($_.CommandLine -match 'user-data-dir="?([^"]+)') { Split-Path $Matches[1] -Leaf } else { 'no-dir' }; "$p@$d" } | Select-Object -First 4`;
+const RUNTIME_QUERY = String.raw`(Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv`;
+const powershell = (command) => spawnSync('powershell', ['-NoProfile', '-Command', command], { encoding: 'utf8' }).stdout?.trim().split(/\r?\n/).join(',') || 'none';
 // DevToolsActivePort files under `roots` (a few levels deep), with the port they name.
 async function findDevTools(roots) {
   const found = [];
@@ -64,7 +67,10 @@ const hadWebviewData = existsSync(webviewData);
 
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-'));
 const [debugPort, serverPort] = [await freePort(), await freePort()];
-const environment = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}` };
+// WebView2 gives a new window to a browser process already running on the same profile, and that one
+// keeps the switches it was started with: a profile of this run makes sure the debugging port is opened.
+const environment = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`, WEBVIEW2_USER_DATA_FOLDER: path.join(temporary, 'webview2') };
+const webviewsBefore = powershell(WEBVIEW_QUERY);
 delete environment.MCP_TERMINAL_ENV_PATH;
 let folder = temporary;
 let installed = null;
@@ -193,7 +199,9 @@ try {
   // Whether WebView2 opened a debugging port at all: Chromium writes DevToolsActivePort into its
   // profile, and its processes carry the switch they were given.
   report.devTools = await findDevTools([folder, webviewData, temporary].filter(Boolean));
-  report.webviews = spawnSync('powershell', ['-NoProfile', '-Command', WEBVIEW_QUERY], { encoding: 'utf8' }).stdout?.trim().split(/\r?\n/).join(',') || 'none';
+  report.webviews = powershell(WEBVIEW_QUERY);
+  report.webviewsBefore = webviewsBefore;
+  report.webviewRuntime = powershell(RUNTIME_QUERY);
   report.startTrace = await fs.readFile(tracePath, 'utf8').then((text) => text.trim().split(/\r?\n/).join(' > ')).catch(() => 'no trace');
   report.targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.map((entry) => `${entry.type}:${String(entry.url).slice(0, 80)}`)).catch((failure) => `no debugging port: ${failure.message}`);
 } finally {
@@ -220,6 +228,6 @@ console.log(JSON.stringify(report, null, 1));
 if (process.env.GITHUB_ACTIONS) {
   const passed = Object.values(report.checks).filter((entry) => entry.pass).length;
   const about = `${report.delivery}, ${report.engine}: ${passed} of ${Object.keys(report.checks).length} checks`;
-  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; devtools ${report.devTools}; webviews ${report.webviews}; targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
+  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; devtools ${report.devTools}; webviews ${report.webviews} (before ${report.webviewsBefore}, runtime ${report.webviewRuntime}); targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
 }
 process.exit(report.pass ? 0 : 1);
