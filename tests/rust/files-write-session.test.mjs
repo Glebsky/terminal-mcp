@@ -62,7 +62,7 @@ test('R3b: a tool that changes files and was switched off by the owner is neithe
     s = await start(t, { root: f.root, port: await clearPort(), env: { DISABLED_TOOLS: 'file_write, FILE_DELETE;file_move_extra' } });
     client = await connect(s);
     const off = ['file_write', 'file_delete'];
-    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), TOOLS.filter(name => !off.includes(name)));
+    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).filter(name => TOOLS.includes(name)), TOOLS.filter(name => !off.includes(name)));
     const before = await shot(f);
     for (const [name, args] of [['file_write', { path: 'a.txt', data: 'x' }], ['file_delete', { path: 'a.txt' }]]) {
       const reply = await ask(client, name, args);

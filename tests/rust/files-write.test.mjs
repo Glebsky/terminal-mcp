@@ -15,9 +15,11 @@ test('R3b: the catalog is the eleven implemented tools, described as the TS serv
     const described = (await toolContract(ts.client)).filter(tool => TOOLS.includes(tool.name));
     assert.deepEqual(described, [...locked].sort((l, r) => (l.name < r.name ? -1 : 1)), 'the locked contract no longer matches the TS server');
     assert.deepEqual((await ts.client.listTools()).tools.map(tool => tool.name).filter(name => TOOLS.includes(name)), TOOLS);
+    // Since R4 the Rust server has the whole catalog; R3b checks its file tools, in the TS order.
     const offered = (await rust.client.listTools()).tools.map(tool => tool.name);
-    assert.deepEqual(offered, TOOLS, `the Rust binary offers ${offered.length} tools, not the eleven of R3b`);
-    assert.deepEqual(await toolContract(rust.client), described, 'the Rust server describes a tool differently from the TS server');
+    assert.deepEqual(offered, (await ts.client.listTools()).tools.map(tool => tool.name), 'the Rust server lists other tools than the TS server');
+    assert.deepEqual(offered.filter(name => TOOLS.includes(name)), TOOLS);
+    assert.deepEqual((await toolContract(rust.client)).filter(tool => TOOLS.includes(tool.name)), described, 'the Rust server describes a tool differently from the TS server');
   });
 });
 
