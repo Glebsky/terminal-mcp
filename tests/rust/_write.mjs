@@ -158,8 +158,8 @@ export async function pairing(sides) {
     // The named reason of a failure before R3b is implemented (AC1): the binary has no such tools.
     const absent = [...new Set(log.filter(e => e.rust.thrown?.includes('Unknown or disabled tool')).map(e => e.name))];
     assert.deepEqual(absent, [], 'the Rust binary has no handler for these tools: R3b is not implemented in it');
-    assert.deepEqual(answers, [], `Rust answers differently from TS in ${answers.length} of ${log.length} calls`);
-    assert.deepEqual(states, [], `the trees of TS and Rust differ after ${states.length} of ${log.length} calls`);
+    assert.deepEqual(answers, [], `Rust answers differently from TS in ${answers.length} of ${log.length} calls: ${JSON.stringify(answers.slice(0, 3)).slice(0, 1500)}`);
+    assert.deepEqual(states, [], `the trees of TS and Rust differ after ${states.length} of ${log.length} calls: ${JSON.stringify(states.slice(0, 3)).slice(0, 1500)}`);
     assert.deepEqual(touched.rust, [], 'a call the Rust server refused changed its tree');
     assert.deepEqual(await trail('rust'), await trail('ts'), 'the audit files of the two servers differ');
   }
