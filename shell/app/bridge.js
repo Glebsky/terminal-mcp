@@ -376,8 +376,8 @@
   // SPEC-021: the rooms of agents, opened from the tray. The owner opens, invites, reads, accepts and
   // closes; an invitation code is shown once here and kept nowhere.
   var RWORDS = {
-    en: { title: 'Agent rooms', close: 'Close', open: 'Open a room', goal: 'Goal of the room', coordinator: 'Coordinator', invite: 'Invite', role: 'Role', report: 'Report', accept: 'Accept', closeRoom: 'Close the room', code: 'Invitation code: shown once, valid 10 minutes. Give it to the agent.', hide: 'Hide', copy: 'Copy', empty: 'No rooms.', notokens: 'No live named tokens with the full right: create them in Tokens.', noserver: 'The server did not take the command.', off: 'Rooms are off: SWARM=on in the settings (ACCESS_TOKENS=on as well).', noreport: 'No report yet.' },
-    ru: { title: 'Комнаты агентов', close: 'Закрыть', open: 'Открыть комнату', goal: 'Цель комнаты', coordinator: 'Координатор', invite: 'Пригласить', role: 'Роль', report: 'Отчёт', accept: 'Принять', closeRoom: 'Закрыть комнату', code: 'Код приглашения: показывается один раз, действует 10 минут. Передайте его агенту.', hide: 'Скрыть', copy: 'Копировать', empty: 'Комнат нет.', notokens: 'Нет живых именных токенов с полным правом: создайте их в «Токенах…».', noserver: 'Сервер не принял команду.', off: 'Комнаты выключены: SWARM=on в настройках (нужен и ACCESS_TOKENS=on).', noreport: 'Отчёта ещё нет.' },
+    en: { title: 'Agent rooms', close: 'Close', open: 'Open a room', goal: 'Goal of the room', coordinator: 'Coordinator', invite: 'Invite', role: 'Role', report: 'Report', accept: 'Accept', closeRoom: 'Close the room', code: 'Invitation code: shown once, valid 10 minutes. Give it to the agent.', hide: 'Hide', copy: 'Copy', empty: 'No rooms.', notokens: 'No live named tokens with the full right: create them in Tokens.', noserver: 'The server did not take the command.', off: 'Rooms are off: SWARM=on in the settings (ACCESS_TOKENS=on as well).', noreport: 'No report yet.', revoke: 'Revoke', cancel: 'Cancel', handoff: 'Hand off', from: 'From task', to: 'To', next: 'Next task no.', brief: 'Brief', excerpt: 'Excerpt of the report', review: 'show me first' },
+    ru: { title: 'Комнаты агентов', close: 'Закрыть', open: 'Открыть комнату', goal: 'Цель комнаты', coordinator: 'Координатор', invite: 'Пригласить', role: 'Роль', report: 'Отчёт', accept: 'Принять', closeRoom: 'Закрыть комнату', code: 'Код приглашения: показывается один раз, действует 10 минут. Передайте его агенту.', hide: 'Скрыть', copy: 'Копировать', empty: 'Комнат нет.', notokens: 'Нет живых именных токенов с полным правом: создайте их в «Токенах…».', noserver: 'Сервер не принял команду.', off: 'Комнаты выключены: SWARM=on в настройках (нужен и ACCESS_TOKENS=on).', noreport: 'Отчёта ещё нет.', revoke: 'Отозвать', cancel: 'Отменить', handoff: 'Передать', from: 'Из задачи', to: 'Кому', next: 'Номер следующей', brief: 'Задание', excerpt: 'Выдержка отчёта', review: 'сначала показать мне' },
   };
   RWORDS.uk = RWORDS.ru;
   var roomsOpen = false;
@@ -485,8 +485,26 @@
     roomList.forEach(function (room) {
       var card = element('div', 'border-top:1px solid #333;padding:10px 0');
       card.appendChild(element('div', 'font-weight:600;margin-bottom:6px;word-break:break-word', '#' + room.room + ' · ' + String(room.goal || '')));
+      // SPEC-021: a member's seat is revoked; a pending handoff is cancelled; a task is handed off.
       (room.members || []).forEach(function (m) {
-        card.appendChild(element('div', 'opacity:.85', String(m.name) + ' · ' + String(m.role) + ' · ' + String(m.state)));
+        var seat = element('div', 'display:flex;gap:6px;align-items:center;opacity:.9');
+        seat.appendChild(element('div', 'flex:1', String(m.name) + ' · ' + String(m.role) + ' · ' + String(m.state)));
+        if (m.token && m.state !== 'revoked' && !room.closed) {
+          var revoke = element('button', BUTTON, w.revoke);
+          revoke.onclick = function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); };
+          seat.appendChild(revoke);
+        }
+        card.appendChild(seat);
+      });
+      (room.handoffs || []).forEach(function (h) {
+        var pass = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px;opacity:.9');
+        pass.appendChild(element('div', 'flex:1', '#' + h.source + ' ↪ #' + h.next + ' → ' + String(h.to) + ' · ' + String(h.state)));
+        if (h.state === 'pending') {
+          var cancel = element('button', BUTTON, w.cancel);
+          cancel.onclick = function () { roomDo({ type: 'room:cancel', room: room.room, next: Number(h.next) }); };
+          pass.appendChild(cancel);
+        }
+        card.appendChild(pass);
       });
       (room.tasks || []).forEach(function (t) {
         var line = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px');
@@ -500,6 +518,43 @@
         line.appendChild(accept);
         card.appendChild(line);
       });
+      var seats = (room.members || []).filter(function (m) { return m.token && m.state === 'joined'; });
+      if ((room.tasks || []).length && seats.length && !room.closed) {
+        var hand = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px');
+        var source = element('select', FIELD);
+        source.title = w.from;
+        room.tasks.forEach(function (t) { var o = element('option', '', '#' + t.id); o.value = String(t.id); source.appendChild(o); });
+        var target = element('select', FIELD);
+        target.title = w.to;
+        seats.forEach(function (m) { var o = element('option', '', String(m.name) + ' · ' + String(m.role)); o.value = String(m.token); target.appendChild(o); });
+        var top = 0;
+        (room.tasks || []).forEach(function (t) { top = Math.max(top, Number(t.id) || 0); });
+        (room.handoffs || []).forEach(function (h) { top = Math.max(top, Number(h.next) || 0); });
+        var next = element('input', FIELD + ';width:70px');
+        next.type = 'number';
+        next.min = '1';
+        next.title = w.next;
+        next.value = String(top + 1);
+        var brief = element('input', FIELD + ';flex:1;min-width:160px');
+        brief.placeholder = w.brief;
+        brief.maxLength = 4096;
+        var excerpt = element('input', FIELD + ';flex:1;min-width:160px');
+        excerpt.placeholder = w.excerpt;
+        excerpt.maxLength = 4096;
+        var review = element('input', '');
+        review.type = 'checkbox';
+        var reviewLabel = element('label', 'display:flex;gap:4px;align-items:center', '');
+        reviewLabel.appendChild(review);
+        reviewLabel.appendChild(document.createTextNode(w.review));
+        var send = element('button', BUTTON, w.handoff);
+        send.onclick = function () {
+          var n = parseInt(next.value, 10);
+          if (!(n > 0) || !target.value || !brief.value.trim()) return;
+          roomDo({ type: 'room:handoff', room: room.room, source: Number(source.value), next: n, to: target.value, brief: brief.value.trim(), excerpt: excerpt.value.trim(), review: review.checked });
+        };
+        [source, target, next, brief, excerpt, reviewLabel, send].forEach(function (x) { hand.appendChild(x); });
+        card.appendChild(hand);
+      }
       var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px');
       var who = tokenSelect();
       var role = element('input', FIELD + ';width:140px');
