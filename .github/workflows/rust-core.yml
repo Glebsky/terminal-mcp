@@ -55,7 +55,13 @@ jobs:
       - name: Build the native process
         run: cargo +1.100.1 build --workspace --locked
       - name: Test the domain, the argument checks and the parent control pipe
-        run: cargo +1.100.1 test --workspace --locked
+        shell: pwsh
+        run: |
+          cargo +1.100.1 test --workspace --locked 2>&1 | Tee-Object -Variable report
+          $failed = $LASTEXITCODE
+          # The log of a run needs a sign-in. Failed tests, panics and their assertions are also said on the page of the run.
+          $report | ForEach-Object { "$_" } | Where-Object { $_ -match ' FAILED$|panicked at|^error(\[|:)|^\s*(left|right):|assertion' } | Select-Object -First 20 | ForEach-Object { '::error::' + (($_ -replace '\x1b\[[0-9;]*m', '').Trim()) }
+          exit $failed
       - name: Exercise both protocol revisions and the project's TS SDK against the native binary
         shell: pwsh
         run: |
