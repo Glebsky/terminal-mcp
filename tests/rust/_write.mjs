@@ -3,6 +3,7 @@
 // and after every call the answers and the state of the two trees must be equal (tests/rust/_tree.mjs).
 // In answers and audit records the root of a tree is written as <ROOT>; nothing else is made equal.
 // This is the stand of the files-write*.test.mjs files: the planted trees, the two servers and the comparison.
+import { realpathSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -72,8 +73,11 @@ export async function shot(f) {
 // plainly, with doubled backslashes inside JSON text, or with slashes when the caller did.
 export function marker(f) {
   const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g, BS + '$&');
-  const pairs = [['<OUTSIDE>', f.outside], ['<ROOT>', f.root]].flatMap(([mark, dir]) =>
-    [dir.split(BS).join(BS + BS), dir, dir.split(BS).join('/')].map(spelt => [new RegExp(literal(spelt), 'gi'), mark]));
+  // A folder is also written as Windows spells it in full: a temporary folder named with an 8.3 short
+  // name (C:\Users\RUNNER~1 on a runner) comes back from a shell as C:\Users\runneradmin.
+  const long = dir => { try { return realpathSync.native(dir); } catch { return dir; } };
+  const pairs = [['<OUTSIDE>', f.outside], ['<ROOT>', f.root]].flatMap(([mark, dir]) => [...new Set([dir, long(dir)])].flatMap(form =>
+    [form.split(BS).join(BS + BS), form, form.split(BS).join('/')].map(spelt => [new RegExp(literal(spelt), 'gi'), mark])));
   return text => pairs.reduce((out, [spelt, mark]) => out.replace(spelt, mark), text);
 }
 export const deep = (value, change) => typeof value === 'string' ? change(value)

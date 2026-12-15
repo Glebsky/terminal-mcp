@@ -17,6 +17,15 @@ async function number(file, ms = 20000) {
   }
   throw new Error(`no process number in ${path.basename(file)}`);
 }
+// When no number comes, what the call answered says why (on a runner the log of a run needs a sign-in).
+async function numberOf(file, call) {
+  try {
+    return await number(file);
+  } catch (error) {
+    const got = await Promise.race([call, delay(70000).then(() => 'no answer within 70 s')]);
+    throw new Error(`${error.message}; the call answered: ${JSON.stringify(got).slice(0, 700)}`);
+  }
+}
 async function gone(pid, ms) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(50)) if (!alive(pid)) return true;
   return !alive(pid);
@@ -42,7 +51,7 @@ test('R4a: at the time limit the whole tree of the command ends and the answer c
       const file = path.join(s.f.outside, 'child.txt');
       const started = Date.now();
       const call = ask(s.client, 'terminal_execute', { command: `${child(file)}; Start-Sleep 60`, timeout_ms: 3000 });
-      const pid = await number(file); learnt(pid);
+      const pid = await numberOf(file, call); learnt(pid);
       const got = await call;
       const took = Date.now() - started;
       assert.ok(took < 3000 + 2000 + 1500, `${side}: the answer came ${took} ms after the call`);
@@ -62,7 +71,7 @@ test('R4a: at the time limit the Rust server also ends a process whose parent ha
       // cmd starts the process in the background and exits at once: the process has no parent any more.
       const orphan = `cmd /d /c 'start "" /b powershell -NoProfile -Command "Set-Content -LiteralPath ''${file}'' -Value $PID; Start-Sleep 60"'; Start-Sleep 60`;
       const call = ask(s.client, 'terminal_execute', { command: orphan, timeout_ms: 3000 });
-      const pid = await number(file); learnt(pid);
+      const pid = await numberOf(file, call); learnt(pid);
       await call;
       left[side] = !(await gone(pid, 2000));
     });
