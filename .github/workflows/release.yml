@@ -24,11 +24,11 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - name: The tag, the versions and the branch agree (FR-1, FR-2)
@@ -76,7 +76,7 @@ jobs:
           & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C shell/out 'MCP Terminal Shell'
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: SBOM, SPDX 2.3 JSON
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           path: .
           format: spdx-json
@@ -91,7 +91,7 @@ jobs:
           [IO.File]::WriteAllText((Join-Path (Resolve-Path release-out) 'SHA256SUMS'), (($lines -join "`n") + "`n"))
           Get-Content release-out/SHA256SUMS
       - name: Build provenance for the program files (FR-5)
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: |
             release-out/MCP-Terminal-Shell-${{ steps.meta.outputs.version }}-setup.exe

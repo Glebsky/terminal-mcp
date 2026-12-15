@@ -25,6 +25,12 @@ for (const file of ['Cargo.toml', 'shell/Cargo.toml']) {
   if (found[1] !== version) fail(`${file} has ${found[1]}, the tag ${tag}`);
 }
 
+// SPEC-020, second slice: the description for the MCP Registry says the same version.
+if (fs.existsSync('server.json')) {
+  const listed = JSON.parse(fs.readFileSync('server.json', 'utf8')).version;
+  if (listed !== version) fail(`server.json has ${listed}, the tag ${tag}`);
+}
+
 const tauri = JSON.parse(fs.readFileSync('shell/app/tauri.conf.json', 'utf8')).version;
 if (tauri !== '../../package.json' && tauri !== version) fail(`shell/app/tauri.conf.json has ${tauri}, the tag ${tag}`);
 

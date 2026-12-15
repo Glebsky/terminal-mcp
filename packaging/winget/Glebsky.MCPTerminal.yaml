@@ -1,0 +1,6 @@
+# SPEC-020, second slice: winget manifest (version). {{VERSION}} is filled by scripts/release/render-winget.mjs.
+PackageIdentifier: Glebsky.MCPTerminal
+PackageVersion: {{VERSION}}
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.10.0

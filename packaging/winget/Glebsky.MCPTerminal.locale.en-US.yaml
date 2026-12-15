@@ -1,0 +1,18 @@
+# SPEC-020, second slice: winget manifest (default locale).
+PackageIdentifier: Glebsky.MCPTerminal
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: Glebsky
+PublisherUrl: https://github.com/Glebsky
+PackageName: MCP Terminal
+PackageUrl: https://github.com/Glebsky/terminal-mcp
+License: MIT
+LicenseUrl: https://github.com/Glebsky/terminal-mcp/blob/master/LICENSE
+ShortDescription: Windows MCP server with terminal and file tools, approvals, history and OAuth, in a desktop shell.
+ReleaseNotesUrl: https://github.com/Glebsky/terminal-mcp/releases/tag/v{{VERSION}}
+Tags:
+- mcp
+- terminal
+- ai
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

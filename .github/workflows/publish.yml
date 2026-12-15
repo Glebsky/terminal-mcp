@@ -1,0 +1,109 @@
+# SPEC-020, second slice: after the owner publishes a release, its installer goes to winget and its
+# description to the MCP Registry. Only a published, non-prerelease vX.Y.Z release that says SIGNED;
+# an UNSIGNED one only by a manual run with allow_unsigned. Both publishing jobs wait for the
+# approval of the protected environment "publish". Actions are pinned by commit.
+name: Publish
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: vX.Y.Z of a published release
+        required: true
+      allow_unsigned:
+        description: Publish a release that says UNSIGNED (the publish environment still asks)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: The release is published, the versions agree, the installer is the one in SHA256SUMS
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          ALLOW_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_unsigned }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
+          [ "$GITHUB_REPOSITORY" = "Glebsky/terminal-mcp" ] || { echo "::error::not the project repository"; exit 1; }
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,body > release.json
+          jq -e '.isDraft == false and .isPrerelease == false' release.json > /dev/null \
+            || { echo "::error::$TAG is a draft or a prerelease"; exit 1; }
+          if ! jq -e '.body | contains("Authenticode: **SIGNED**")' release.json > /dev/null; then
+            [ "$ALLOW_UNSIGNED" = "true" ] || { echo "::error::$TAG is UNSIGNED; run manually with allow_unsigned to publish it anyway"; exit 1; }
+            echo "::warning::$TAG is UNSIGNED and is published by the owner's manual choice"
+          fi
+          v="${TAG#v}"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "MCP-Terminal-Shell-$v-setup.exe" -p SHA256SUMS -D dl
+          sum="$(sha256sum "dl/MCP-Terminal-Shell-$v-setup.exe" | cut -d' ' -f1)"
+          grep -qx "$sum  MCP-Terminal-Shell-$v-setup.exe" dl/SHA256SUMS \
+            || { echo "::error::the installer is not the one SHA256SUMS names"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "$TAG: published, installer $sum" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.check.outputs.tag }}
+          persist-credentials: false
+      - name: The tag, package.json, the Cargo workspaces and server.json say the same version
+        run: node scripts/release/check-version.mjs "${{ steps.check.outputs.tag }}" --no-branch
+
+  winget:
+    needs: check
+    # The first version goes in by hand (komac new); then the owner sets the variable WINGET_ENABLED.
+    if: vars.WINGET_ENABLED == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: publish
+    steps:
+      - name: A pull request to microsoft/winget-pkgs from the owner's fork
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: Glebsky.MCPTerminal
+          version: ${{ needs.check.outputs.version }}
+          release-tag: ${{ needs.check.outputs.tag }}
+          installers-regex: '^MCP-Terminal-Shell-[0-9]+\.[0-9]+\.[0-9]+-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  registry:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.check.outputs.tag }}
+          persist-credentials: false
+      - name: mcp-publisher 1.8.9, checked by its SHA-256
+        run: |
+          set -euo pipefail
+          curl -fsSL -o mcp-publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.9/mcp-publisher_linux_amd64.tar.gz
+          echo "4d527ca8f1ced0394c962dc925c2a4a4addef441cbefd62501c875e9481823a8  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+      - name: The name is the owner's namespace, the version is the release
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          jq -e --arg v "$VERSION" '.name == "io.github.Glebsky/terminal-mcp" and .version == $v and .repository.url == "https://github.com/Glebsky/terminal-mcp" and (has("packages") | not) and (has("remotes") | not)' server.json
+      - name: Publish the description (versions in the Registry cannot be changed)
+        run: |
+          set -euo pipefail
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
