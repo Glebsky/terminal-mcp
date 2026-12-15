@@ -20,14 +20,26 @@ async function number(file, ms = 20000) {
   throw new Error(`no process number in ${path.basename(file)}`);
 }
 // When no number comes, what the call answered says why (on a runner the log of a run needs a sign-in).
-async function numberOf(file, call, side) {
+async function numberOf(file, call, side, client) {
   try {
     return await number(file);
   } catch (error) {
     const got = await Promise.race([call, delay(70000).then(() => 'no answer within 70 s')]);
     const log = await fs.readFile(`${file}.log`, 'utf8').catch(() => 'no log');
-    throw new Error(`${side}: ${error.message}; the child: ${log.trim()}; the call answered: ${JSON.stringify(got).slice(0, 700)}`);
+    const probes = client ? await probe(client, file) : '';
+    throw new Error(`${side}: ${error.message}; the child: ${log.trim()}; the call answered: ${JSON.stringify(got).slice(0, 300)}; probes: ${probes}`);
   }
+}
+// What the server does with a plain command, a write beside `file` and a Start-Process, and in how many ms.
+async function probe(client, file) {
+  const tries = { plain: 'Write-Output ok', write: `'x' | Set-Content -LiteralPath '${file}.probe'; Get-Content -LiteralPath '${file}.probe'`, start: "(Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','exit 0').Id" };
+  const out = [];
+  for (const [name, command] of Object.entries(tries)) {
+    const at = Date.now();
+    const got = await ask(client, 'terminal_execute', { command, timeout_ms: 30000 }).then(entry => { const a = answer(entry); return `${a.exitCode}/${a.timedOut ? 'timeout' : 'in time'}/${JSON.stringify((a.stdout + a.stderr).trim().slice(0, 120))}`; }, error => `error ${error.message.slice(0, 120)}`);
+    out.push(`${name} ${Date.now() - at} ms ${got}`);
+  }
+  return out.join(', ');
 }
 async function gone(pid, ms) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(50)) if (!alive(pid)) return true;
@@ -55,7 +67,7 @@ test('R4a: at the time limit the whole tree of the command ends and the answer c
       const file = path.join(s.f.outside, 'child.txt');
       const started = Date.now();
       const call = ask(s.client, 'terminal_execute', { command: `${child(file)}; Start-Sleep 60`, timeout_ms: LIMIT });
-      const pid = await numberOf(file, call, side); learnt(pid);
+      const pid = await numberOf(file, call, side, s.client); learnt(pid);
       const got = await call;
       const took = Date.now() - started;
       assert.ok(took < LIMIT + 2000 + 1500, `${side}: the answer came ${took} ms after the call`);
@@ -75,7 +87,7 @@ test('R4a: at the time limit the Rust server also ends a process whose parent ha
       // cmd starts the process in the background and exits at once: the process has no parent any more.
       const orphan = `cmd /d /c 'start "" /b powershell -NoProfile -Command "Set-Content -LiteralPath ''${file}'' -Value $PID; Start-Sleep 60"'; Start-Sleep 60`;
       const call = ask(s.client, 'terminal_execute', { command: orphan, timeout_ms: LIMIT });
-      const pid = await numberOf(file, call, side); learnt(pid);
+      const pid = await numberOf(file, call, side, s.client); learnt(pid);
       await call;
       left[side] = !(await gone(pid, 2000));
     });
@@ -93,7 +105,7 @@ test('R4a: a cancelled call ends the tree of its command', { timeout: 120000 }, 
       const stop = new AbortController();
       const call = s.client.callTool({ name: 'terminal_execute', arguments: { command: `${child(file)}; Start-Sleep 60` } }, undefined, { signal: stop.signal })
         .then(() => 'answered', () => 'cancelled');
-      const pid = await number(file); learnt(pid);
+      const pid = await numberOf(file, call, side, s.client); learnt(pid);
       stop.abort();
       assert.equal(await call, 'cancelled');
       left[side] = !(await gone(pid, 2000 + 1500));
