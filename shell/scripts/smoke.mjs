@@ -31,6 +31,23 @@ const freePort = () => new Promise((resolve, reject) => {
 const portOpen = (port) => new Promise((resolve) => {
   const socket = net.connect(port, '127.0.0.1').once('connect', () => { socket.destroy(); resolve(true); }).once('error', () => resolve(false));
 });
+// The debugging switch of each running WebView2 process, or that it has none.
+const WEBVIEW_QUERY = String.raw`Get-CimInstance Win32_Process | Where-Object Name -eq 'msedgewebview2.exe' | ForEach-Object { if ($_.CommandLine -match 'remote-debugging-port=\d+') { $Matches[0] } else { 'no-debug-switch' } } | Select-Object -First 4`;
+// DevToolsActivePort files under `roots` (a few levels deep), with the port they name.
+async function findDevTools(roots) {
+  const found = [];
+  async function walk(dir, depth) {
+    if (depth > 4 || found.length > 3) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const at = path.join(dir, entry.name);
+      if (entry.isFile() && entry.name === 'DevToolsActivePort') found.push(`${at}=${(await fs.readFile(at, 'utf8').catch(() => '?')).split(/\r?\n/)[0]}`);
+      else if (entry.isDirectory()) await walk(at, depth + 1);
+    }
+  }
+  for (const root of roots) await walk(root, 0);
+  return found.length ? found.join(' | ') : 'none';
+}
 async function until(what, check, ms = 30000) {
   const end = Date.now() + ms;
   for (;;) {
@@ -173,6 +190,10 @@ try {
   report.lastLog = await Promise.race([inPage?.(`(window.__seen?.logs ?? []).slice(-12).map((line) => String(line).slice(0, 240))`), delay(3000, null)]).catch(() => null) ?? null;
   // When no page came: did the program end, and what did WebView2's debugging port offer.
   report.appExit = app.exitCode ?? app.signalCode ?? 'running';
+  // Whether WebView2 opened a debugging port at all: Chromium writes DevToolsActivePort into its
+  // profile, and its processes carry the switch they were given.
+  report.devTools = await findDevTools([folder, webviewData, temporary].filter(Boolean));
+  report.webviews = spawnSync('powershell', ['-NoProfile', '-Command', WEBVIEW_QUERY], { encoding: 'utf8' }).stdout?.trim().split(/\r?\n/).join(',') || 'none';
   report.startTrace = await fs.readFile(tracePath, 'utf8').then((text) => text.trim().split(/\r?\n/).join(' > ')).catch(() => 'no trace');
   report.targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.map((entry) => `${entry.type}:${String(entry.url).slice(0, 80)}`)).catch((failure) => `no debugging port: ${failure.message}`);
 } finally {
@@ -199,6 +220,6 @@ console.log(JSON.stringify(report, null, 1));
 if (process.env.GITHUB_ACTIONS) {
   const passed = Object.values(report.checks).filter((entry) => entry.pass).length;
   const about = `${report.delivery}, ${report.engine}: ${passed} of ${Object.keys(report.checks).length} checks`;
-  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
+  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; devtools ${report.devTools}; webviews ${report.webviews}; targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
 }
 process.exit(report.pass ? 0 : 1);

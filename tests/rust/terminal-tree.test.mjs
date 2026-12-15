@@ -23,7 +23,8 @@ async function numberOf(file, call) {
     return await number(file);
   } catch (error) {
     const got = await Promise.race([call, delay(70000).then(() => 'no answer within 70 s')]);
-    throw new Error(`${error.message}; the call answered: ${JSON.stringify(got).slice(0, 700)}`);
+    const log = await fs.readFile(`${file}.log`, 'utf8').catch(() => 'no log');
+    throw new Error(`${error.message}; the child: ${log.trim()}; the call answered: ${JSON.stringify(got).slice(0, 700)}`);
   }
 }
 async function gone(pid, ms) {
@@ -31,7 +32,8 @@ async function gone(pid, ms) {
   return !alive(pid);
 }
 // PowerShell that starts a hidden PowerShell writing its number to `file` and waiting a minute.
-const child = file => `Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',"Set-Content -LiteralPath '${file}' -Value \`$PID; Start-Sleep 60"`;
+// What became of the child (it writes nothing to the answer, which both servers must give alike) goes to `<file>.log`.
+const child = file => `$c = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',"Set-Content -LiteralPath '${file}' -Value \`$PID; Start-Sleep 60"; Start-Sleep 3; "started $($c.Id), exited $($c.HasExited), code $($c.ExitCode)" | Set-Content -LiteralPath '${file}.log'`;
 const answer = entry => JSON.parse(entry.result.content[0].text);
 
 async function each(sides, run) {
