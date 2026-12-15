@@ -139,7 +139,7 @@ export async function pairing(sides) {
     }
     log.push(entry);
     if (kind(entry.ts) !== expect) oracle.push(`${id}: ${kind(entry.ts)}, not ${expect}: ${said(entry.ts)}`);
-    if (!isDeepStrictEqual(entry.rust, entry.ts)) answers.push(id);
+    if (!isDeepStrictEqual(entry.rust, entry.ts)) { const [a, b] = [JSON.stringify(entry.ts), JSON.stringify(entry.rust)]; let k = 0; while (k < a.length && a[k] === b[k]) k++; answers.push(`${id}: apart at ${k}: TS ...${a.slice(Math.max(0, k - 40), k + 160)} | Rust ...${b.slice(Math.max(0, k - 40), k + 160)}`); }
     const apart = diffTrees(now.ts, now.rust)[0];
     if (apart) states.push(`${id}: ${apart.path}: ${apart.field} TS=${apart.left} Rust=${apart.right}`);
     last = now;
