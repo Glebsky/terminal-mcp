@@ -88,6 +88,9 @@ if (zip) {
 } else {
   environment.MCP_SHELL_CONFIG_DIR = folder;
 }
+// How far the program's start got (MCP_SHELL_TRACE), told when its window never comes.
+const tracePath = path.join(temporary, 'start-trace.txt');
+environment.MCP_SHELL_TRACE = tracePath;
 const start = (extra = []) => spawn(program, [...(rust ? ['--engine=rust'] : []), ...extra], { env: environment, stdio: 'ignore', windowsHide: false });
 
 const report = { program, delivery: zip ? 'portable ZIP' : installer ? 'installer' : 'build', engine: rust ? 'rust' : 'ts', serverPort, checks: {} };
@@ -170,6 +173,7 @@ try {
   report.lastLog = await Promise.race([inPage?.(`(window.__seen?.logs ?? []).slice(-12).map((line) => String(line).slice(0, 240))`), delay(3000, null)]).catch(() => null) ?? null;
   // When no page came: did the program end, and what did WebView2's debugging port offer.
   report.appExit = app.exitCode ?? app.signalCode ?? 'running';
+  report.startTrace = await fs.readFile(tracePath, 'utf8').then((text) => text.trim().split(/\r?\n/).join(' > ')).catch(() => 'no trace');
   report.targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then((reply) => reply.json()).then((list) => list.map((entry) => `${entry.type}:${String(entry.url).slice(0, 80)}`)).catch((failure) => `no debugging port: ${failure.message}`);
 } finally {
   try { socket?.close(); } catch { /* already closed */ }
@@ -195,6 +199,6 @@ console.log(JSON.stringify(report, null, 1));
 if (process.env.GITHUB_ACTIONS) {
   const passed = Object.values(report.checks).filter((entry) => entry.pass).length;
   const about = `${report.delivery}, ${report.engine}: ${passed} of ${Object.keys(report.checks).length} checks`;
-  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
+  console.log(report.pass ? `::notice title=shell smoke::${about}` : `::error title=shell smoke::${about}; ${report.error}; program ${report.appExit}; start ${report.startTrace}; targets ${JSON.stringify(report.targets ?? null).slice(0, 300)}; ${(report.lastLog ?? []).join(' | ').replace(/\s+/g, ' ').slice(0, 600)}`);
 }
 process.exit(report.pass ? 0 : 1);

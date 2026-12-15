@@ -313,13 +313,30 @@ fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Finished {
+                trace("page");
                 let _ = window.show();
             }
         })
         .build()
 }
 
+/// With `MCP_SHELL_TRACE` set (the smoke run sets it), the start says how far it got, one line a
+/// step, so that a start that never shows its window can be told apart from one that crashed.
+fn trace(step: &str) {
+    if let Some(file) = std::env::var_os("MCP_SHELL_TRACE") {
+        use std::io::Write as _;
+        if let Ok(mut out) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+        {
+            let _ = writeln!(out, "{step}");
+        }
+    }
+}
+
 fn main() {
+    trace("main");
     let built = tauri::Builder::default()
         // The first plugin: a second start shows the window of the first and ends.
         .plugin(tauri_plugin_single_instance::init(
@@ -354,8 +371,10 @@ fn main() {
         .setup(|app| {
             use tauri::Manager as _;
             let handle = app.handle().clone();
+            trace("setup");
             let (engine, engine_line) = paths::engine(&handle);
-            tray::build(&handle)?;
+            tray::build(&handle).inspect_err(|error| trace(&format!("tray failed: {error}")))?;
+            trace("tray");
             let manager = Manager::new(
                 engine,
                 paths::config_folder(&handle),
@@ -369,7 +388,9 @@ fn main() {
                 engine_line,
                 quitting: AtomicBool::new(false),
             });
-            window(&handle)?;
+            trace("manager");
+            window(&handle).inspect_err(|error| trace(&format!("window failed: {error}")))?;
+            trace("window");
             Ok(())
         })
         .on_window_event(|window, event| {
