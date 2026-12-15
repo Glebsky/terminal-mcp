@@ -179,6 +179,7 @@ fn client_context(shell: &Shell) -> clients::Context {
             .filter(|port| *port >= 1.0 && *port <= 65535.0)
             .map_or(3000, |port| port as u64),
         env,
+        tunnel: status["tunnelUrl"].as_str().map(str::to_owned),
     }
 }
 
@@ -216,6 +217,26 @@ fn client_write(
             }
             done
         }
+        Err(message) => serde_json::json!({ "ok": false, "message": message }),
+    }
+}
+
+/// SPEC-017, third slice: the card of Claude Desktop through a tunnel; nothing is written.
+#[tauri::command(async)]
+fn client_desktop(shell: State<'_, Shell>) -> Value {
+    clients::desktop(&client_context(&shell))
+}
+
+/// SPEC-017, third slice: the connector address to the clipboard, remembered for the card.
+#[tauri::command(async)]
+fn client_desktop_copy(shell: State<'_, Shell>) -> Value {
+    let card = clients::desktop(&client_context(&shell));
+    let Some(url) = card["url"].as_str().filter(|_| card["ready"] == true) else {
+        return serde_json::json!({ "ok": false, "message": "Claude Desktop is not ready to connect" });
+    };
+    copy(url);
+    match clients::desktop_seen(url) {
+        Ok(()) => serde_json::json!({ "ok": true }),
         Err(message) => serde_json::json!({ "ok": false, "message": message }),
     }
 }
@@ -320,6 +341,8 @@ fn main() {
             client_check,
             client_write,
             client_undo,
+            client_desktop,
+            client_desktop_copy,
             window_minimize,
             window_toggle_maximize,
             window_start_drag,

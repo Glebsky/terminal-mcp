@@ -29,6 +29,20 @@ const ACCESS_MS: u64 = 3_600_000;
 const REFRESH_MS: u64 = 30 * 86_400_000;
 const MOST_CLIENTS: usize = 100;
 const REGISTRATIONS_PER_MIN: u64 = 10;
+/// SPEC-017, third slice: the endpoints that a public tunnel exposes are limited too.
+const AUTHORIZE_PER_MIN: u64 = 30;
+const TOKEN_PER_MIN: u64 = 30;
+
+/// One more request in a window of a minute; `true` when it is over `most`.
+fn over(window: &Mutex<(u64, u64)>, most: u64) -> bool {
+    let now = now_ms();
+    let mut window = window.lock().unwrap_or_else(|e| e.into_inner());
+    if now.saturating_sub(window.0) >= 60_000 {
+        *window = (now, 0);
+    }
+    window.1 += 1;
+    window.1 > most
+}
 /// The paths that need no key: clients find and use them before they have a token.
 pub const OPEN: [&str; 6] = [
     "/.well-known/oauth-protected-resource",
@@ -187,6 +201,8 @@ pub struct OAuth {
     state: Mutex<Value>,
     codes: Mutex<HashMap<String, Code>>,
     registrations: Mutex<(u64, u64)>,
+    authorizations: Mutex<(u64, u64)>,
+    tokens: Mutex<(u64, u64)>,
     /// SPEC-015, third slice: client ID metadata documents (`CIMD=on`).
     documents: Option<crate::cimd::Documents>,
 }
@@ -218,6 +234,8 @@ impl OAuth {
             state: Mutex::new(state),
             codes: Mutex::new(HashMap::new()),
             registrations: Mutex::new((0, 0)),
+            authorizations: Mutex::new((0, 0)),
+            tokens: Mutex::new((0, 0)),
             documents: cimd.then(crate::cimd::Documents::default),
         }))
     }
@@ -446,6 +464,12 @@ fn back(redirect: &str, pairs: &[(&str, &str)]) -> Response {
 
 /// FR-6, FR-7: the code flow. The page waits for the owner's answer on the shell's card.
 async fn authorize(State(o): State<Arc<OAuth>>, headers: HeaderMap, uri: Uri) -> Response {
+    if over(&o.authorizations, AUTHORIZE_PER_MIN) {
+        return page(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many authorization requests; try again in a minute",
+        );
+    }
     let q = form(uri.query().unwrap_or(""));
     let get = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
     // SPEC-015, third slice: an https client_id is a metadata document, never a registration.
@@ -595,6 +619,13 @@ Warning: the code returns to this computer (loopback); any program on it could r
 
 /// FR-8, FR-9: a code or a refresh token for a pair of tokens.
 async fn token(State(o): State<Arc<OAuth>>, headers: HeaderMap, body: Bytes) -> Response {
+    if over(&o.tokens, TOKEN_PER_MIN) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "invalid_request",
+            "Too many token requests; try again in a minute",
+        );
+    }
     let f = form(&String::from_utf8_lossy(&body));
     let get = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
     if !ours(f.get("resource"), &issuer(&headers)) {

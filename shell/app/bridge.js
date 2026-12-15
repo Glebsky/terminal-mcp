@@ -541,8 +541,8 @@
   // SPEC-017: connecting MCP clients, opened from the tray. A token made here goes into the client's
   // file and nowhere else: it is not shown, kept or logged.
   var CWORDS = {
-    en: { title: 'Connect a client', close: 'Close', connect: 'Connect', undo: 'Undo the last write', read: 'read only', full: 'full', right: 'Right of a new token:', missing: 'Not found on this PC.', fresh: 'The file is not there yet: it will be created.', add: 'The entry mcp-terminal will be added; nothing else changes.', same: 'Connected already.', taken: 'The file has another entry named mcp-terminal: nothing is changed.', invalid: 'The file cannot be read safely, nothing is changed: ', oauth: 'OAuth: only the address goes into the files; each client asks for consent on its first call.', token: 'A token named after the client is created and written into its file.', off: 'Turn ACCESS_TOKENS or OAUTH on in the settings first.', stopped: 'The server is not running: start it first.', done: 'Done: restart the client or refresh its MCP list.', undone: 'The file is back as it was.', noserver: 'The server did not take the command.', claudeCode: 'Close Claude Code before connecting: it rewrites this file while it runs.', claude: 'Claude Desktop: its file takes local commands only; a remote server is added in its settings as a connector (a later step).' },
-    ru: { title: 'Подключить клиент', close: 'Закрыть', connect: 'Подключить', undo: 'Отменить последнюю запись', read: 'только чтение', full: 'полный', right: 'Право нового токена:', missing: 'Не найден на этом ПК.', fresh: 'Файла ещё нет: он будет создан.', add: 'Будет добавлена запись mcp-terminal, остальное не меняется.', same: 'Уже подключён.', taken: 'В файле уже есть другая запись mcp-terminal: ничего не меняется.', invalid: 'Файл нельзя безопасно прочитать, ничего не меняется: ', oauth: 'OAuth: в файлы пишется только адрес; согласие клиент спросит при первом вызове.', token: 'Будет создан токен с именем клиента и записан в его файл.', off: 'Сначала включите ACCESS_TOKENS или OAUTH в настройках.', stopped: 'Сервер не запущен: сначала запустите его.', done: 'Готово: перезапустите клиент или обновите список MCP.', undone: 'Файл возвращён как был.', noserver: 'Сервер не принял команду.', claudeCode: 'Закройте Claude Code перед подключением: он переписывает этот файл, пока работает.', claude: 'Claude Desktop: его файл принимает только локальные команды; удалённый сервер добавляется в его настройках как коннектор (следующий шаг).' },
+    en: { title: 'Connect a client', close: 'Close', connect: 'Connect', undo: 'Undo the last write', read: 'read only', full: 'full', right: 'Right of a new token:', missing: 'Not found on this PC.', fresh: 'The file is not there yet: it will be created.', add: 'The entry mcp-terminal will be added; nothing else changes.', same: 'Connected already.', taken: 'The file has another entry named mcp-terminal: nothing is changed.', invalid: 'The file cannot be read safely, nothing is changed: ', oauth: 'OAuth: only the address goes into the files; each client asks for consent on its first call.', token: 'A token named after the client is created and written into its file.', off: 'Turn ACCESS_TOKENS or OAUTH on in the settings first.', stopped: 'The server is not running: start it first.', done: 'Done: restart the client or refresh its MCP list.', undone: 'The file is back as it was.', noserver: 'The server did not take the command.', claudeCode: 'Close Claude Code before connecting: it rewrites this file while it runs.', claude: 'Claude Desktop: its file takes local commands only; a remote server is added in its settings as a connector (a later step).', desktop: 'Claude Desktop (through the tunnel)', need_server: 'Start the server.', need_tunnel: 'Start a tunnel with an https address.', need_oauth: 'Turn ACCESS_TOKENS and OAUTH on.', need_approvals: 'Turn APPROVALS on: the server is reachable from the internet.', unstable: 'The tunnel address changes on each start: the connector then has to be added again. A fixed domain avoids it.', changed: 'The tunnel address changed since the last copy; add the connector again. Before: ', steps: '1. Copy the address.\n2. Claude Desktop: Settings > Connectors > Add custom connector.\n3. Paste the address, choose OAuth.\n4. Allow on the consent card here (read only unless you choose full).', dcr: 'OAuth client: automatic registration (DCR).', cimd: "OAuth client: Claude's published identity (CIMD) or automatic registration.", copyUrl: 'Copy the address', copied: 'Copied.', openClaude: 'Open connectors', check: 'Check in the browser', bridge: 'For the experienced: a local bridge npx mcp-remote <address> in claude_desktop_config.json; the card does not write it, and no secret goes into its arguments.' },
+    ru: { title: 'Подключить клиент', close: 'Закрыть', connect: 'Подключить', undo: 'Отменить последнюю запись', read: 'только чтение', full: 'полный', right: 'Право нового токена:', missing: 'Не найден на этом ПК.', fresh: 'Файла ещё нет: он будет создан.', add: 'Будет добавлена запись mcp-terminal, остальное не меняется.', same: 'Уже подключён.', taken: 'В файле уже есть другая запись mcp-terminal: ничего не меняется.', invalid: 'Файл нельзя безопасно прочитать, ничего не меняется: ', oauth: 'OAuth: в файлы пишется только адрес; согласие клиент спросит при первом вызове.', token: 'Будет создан токен с именем клиента и записан в его файл.', off: 'Сначала включите ACCESS_TOKENS или OAUTH в настройках.', stopped: 'Сервер не запущен: сначала запустите его.', done: 'Готово: перезапустите клиент или обновите список MCP.', undone: 'Файл возвращён как был.', noserver: 'Сервер не принял команду.', claudeCode: 'Закройте Claude Code перед подключением: он переписывает этот файл, пока работает.', claude: 'Claude Desktop: его файл принимает только локальные команды; удалённый сервер добавляется в его настройках как коннектор (следующий шаг).', desktop: 'Claude Desktop (через туннель)', need_server: 'Запустите сервер.', need_tunnel: 'Запустите туннель с адресом https.', need_oauth: 'Включите ACCESS_TOKENS и OAUTH.', need_approvals: 'Включите APPROVALS: сервер доступен из интернета.', unstable: 'Адрес туннеля меняется при каждом запуске: коннектор придётся добавить заново. Постоянный домен это убирает.', changed: 'Адрес туннеля изменился с прошлого копирования; добавьте коннектор заново. Был: ', steps: '1. Скопируйте адрес.\n2. Claude Desktop: Settings > Connectors > Add custom connector.\n3. Вставьте адрес, выберите OAuth.\n4. Разрешите на карточке согласия здесь (только чтение, если не выбран полный доступ).', dcr: 'OAuth-клиент: автоматическая регистрация (DCR).', cimd: "OAuth-клиент: Claude's published identity (CIMD) или автоматическая регистрация.", copyUrl: 'Скопировать адрес', copied: 'Скопировано.', openClaude: 'Открыть коннекторы', check: 'Проверить в браузере', bridge: 'Для опытных: локальный мост npx mcp-remote <адрес> в claude_desktop_config.json; карточка его не пишет, и секрет в его аргументы не идёт.' },
   };
   CWORDS.uk = CWORDS.ru;
   var clientsOpen = false;
@@ -551,12 +551,15 @@
   var clientBusy = '';
   var clientScope = 'read';
   var clientWaiting = null;
+  // SPEC-017, third slice: Claude Desktop through a tunnel.
+  var clientDesktop = null;
   function cwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return CWORDS[lang] || CWORDS.en;
   }
   function clientRefresh() {
     invoke('client_check').then(function (info) { clientInfo = info; drawClients(); }, function (error) { clientNote = String(error); drawClients(); });
+    invoke('client_desktop').then(function (info) { clientDesktop = info; drawClients(); }, function () {});
   }
   function clientDone(result, okText) {
     var w = cwords();
@@ -642,7 +645,38 @@
       card.appendChild(row);
       box.appendChild(card);
     });
-    box.appendChild(element('div', 'border-top:1px solid #333;padding-top:8px;opacity:.75', w.claude));
+    var d = clientDesktop;
+    var desk = element('div', 'border-top:1px solid #333;padding-top:8px');
+    desk.appendChild(element('div', 'font-weight:600;margin-bottom:4px', w.desktop));
+    if (d) {
+      if (d.url) desk.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;opacity:.85;margin-bottom:4px', String(d.url)));
+      (d.missing || []).forEach(function (m) { desk.appendChild(element('div', 'color:#f5a524;margin-bottom:2px', w['need_' + m] || String(m))); });
+      if (d.url && !d.stable) desk.appendChild(element('div', 'color:#f5a524;margin-bottom:4px', w.unstable));
+      if (d.changed) desk.appendChild(element('div', 'color:#f5a524;margin-bottom:4px;word-break:break-all', w.changed + String(d.previous || '')));
+      if (d.ready) {
+        desk.appendChild(element('div', 'white-space:pre-wrap;margin:4px 0', w.steps));
+        desk.appendChild(element('div', 'opacity:.85;margin-bottom:6px', d.cimd ? w.cimd : w.dcr));
+      }
+      var drow = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px');
+      var copyIt = element('button', BUTTON, w.copyUrl);
+      copyIt.disabled = !d.ready;
+      if (copyIt.disabled) copyIt.style.opacity = '.5';
+      copyIt.onclick = function () {
+        invoke('client_desktop_copy').then(function (r) { clientNote = r && r.ok ? w.copied : String((r && r.message) || ''); clientRefresh(); }, clientFailed);
+      };
+      drow.appendChild(copyIt);
+      var openIt = element('button', BUTTON, w.openClaude);
+      openIt.onclick = function () { invoke('open_external', { url: 'https://claude.ai/settings/connectors' }); };
+      drow.appendChild(openIt);
+      if (d.check) {
+        var checkIt = element('button', BUTTON, w.check);
+        checkIt.onclick = function () { invoke('open_external', { url: String(d.check) }); };
+        drow.appendChild(checkIt);
+      }
+      desk.appendChild(drow);
+    }
+    desk.appendChild(element('div', 'opacity:.7', w.bridge));
+    box.appendChild(desk);
     veil.appendChild(box);
     document.body.appendChild(veil);
   }

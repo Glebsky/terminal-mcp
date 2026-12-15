@@ -358,6 +358,8 @@ pub struct Context {
     pub running: bool,
     pub port: u64,
     pub env: BTreeMap<String, String>,
+    /// The public address of the running tunnel, if there is one (third slice).
+    pub tunnel: Option<String>,
 }
 
 impl Context {
@@ -410,6 +412,89 @@ pub fn check(context: &Context) -> Value {
         "mode": mode.word(),
         "clients": CLIENTS.iter().map(|client| state(*client, context, mode)).collect::<Vec<_>>(),
     })
+}
+
+/// Third slice: the last address the card gave for Claude Desktop, to tell when the tunnel changed it.
+fn desktop_last() -> Option<PathBuf> {
+    copies_folder().map(|folder| folder.join("last-claude-desktop-url.txt"))
+}
+
+/// Third slice (owner's decision 15.12): Claude Desktop through a tunnel, as a custom connector of
+/// its own settings. Its file is never written. What is missing, the address and the steps.
+pub fn desktop(context: &Context) -> Value {
+    let on = |key: &str| {
+        context
+            .env
+            .get(key)
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("on"))
+    };
+    let given = |key: &str| {
+        context
+            .env
+            .get(key)
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let base = context
+        .tunnel
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| url.starts_with("https://") && !url.contains(['"', ' ']))
+        .map(|url| url.trim_end_matches('/').to_owned());
+    let mut missing = Vec::new();
+    if !context.running {
+        missing.push("server");
+    }
+    if base.is_none() {
+        missing.push("tunnel");
+    }
+    if !(on("OAUTH") && on("ACCESS_TOKENS")) {
+        missing.push("oauth");
+    }
+    if !on("APPROVALS") {
+        missing.push("approvals");
+    }
+    // A quick tunnel gets a new address on every start; a connector then has to be added again.
+    let stable = match given("TUNNEL_PROVIDER").to_ascii_lowercase().as_str() {
+        "ngrok" => !given("NGROK_DOMAIN").is_empty(),
+        "cloudflare" => {
+            given("CLOUDFLARE_MODE") == "named" && !given("CLOUDFLARE_PUBLIC_URL").is_empty()
+        }
+        "tuna" => !given("TUNA_SUBDOMAIN").is_empty(),
+        "localtunnel" => !given("LOCALTUNNEL_SUBDOMAIN").is_empty(),
+        _ => false,
+    };
+    let url = base.as_ref().map(|base| format!("{base}/mcp"));
+    let previous = desktop_last()
+        .and_then(|file| fs::read_to_string(file).ok())
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    let changed = matches!((&previous, &url), (Some(before), Some(now)) if before != now);
+    json!({
+        "ready": missing.is_empty(),
+        "missing": missing,
+        "url": url,
+        "check": base.map(|base| format!("{base}/.well-known/oauth-authorization-server")),
+        "stable": stable,
+        "changed": changed,
+        "previous": previous,
+        "cimd": on("CIMD"),
+    })
+}
+
+/// Third slice: the address the owner copied for Claude Desktop is remembered.
+pub fn desktop_seen(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://")
+        || url.len() > 2048
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Not an https address".to_owned());
+    }
+    let file = desktop_last().ok_or("No folder for the shell's copies")?;
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    fs::write(file, url).map_err(|error| error.to_string())
 }
 
 /// Writes through a temporary file next to the target and a rename over it (FR-6). With `expected`,
