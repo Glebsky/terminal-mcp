@@ -378,10 +378,21 @@ impl Room {
         })
     }
     /// SPEC-021-rooms-2 FR-15: the coordinator's view of every task, who holds it and in which
-    /// phase, never its text. Red stub: it shows nothing yet.
+    /// phase, never its text, report or offer. Nobody else sees it.
     pub fn progress(&self, actor: Subject) -> Result<Vec<TaskSummary>, Error> {
-        let _ = actor;
-        Ok(Vec::new())
+        self.member(actor)?;
+        if actor != self.coordinator {
+            return Err(Error::Denied);
+        }
+        Ok(self
+            .work
+            .iter()
+            .map(|(&id, w)| TaskSummary {
+                id,
+                recipient: w.recipient,
+                phase: w.item.phase,
+            })
+            .collect())
     }
     fn owner(&self, actor: Subject) -> Result<(), Error> {
         if actor == self.owner {

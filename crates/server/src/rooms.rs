@@ -231,6 +231,8 @@ fn grant_of(word: &str) -> Option<GrantState> {
 struct Member {
     token: String,
     name: String,
+    /// Stable number of the member in its room, shown as `m<id>` (SPEC-021-rooms-2 FR-15).
+    id: u64,
 }
 
 struct Entry {
@@ -248,9 +250,41 @@ struct Entry {
     seen_seq: BTreeMap<Subject, u64>,
     /// Consecutive empty `room_wait` timeouts per member (in memory only).
     empty_waits: BTreeMap<Subject, u32>,
+    /// The number the next member of this room gets; numbers are never reused.
+    next_member: u64,
 }
 
 impl Entry {
+    fn take_member_id(&mut self) -> u64 {
+        let id = self.next_member;
+        self.next_member += 1;
+        id
+    }
+    /// SPEC-021-rooms-2 FR-15: who `to` names. A member id (`m3`) always wins; otherwise a name
+    /// names the one live member that bears it, and two live bearers are `CONFLICT`.
+    fn resolve_member(&self, to: &str) -> Result<Subject, Error> {
+        if let Some(number) = to.strip_prefix('m').and_then(|n| n.parse::<u64>().ok())
+            && let Some((subject, _)) = self.members.iter().find(|(_, m)| m.id == number)
+        {
+            return Ok(*subject);
+        }
+        let live = |s: &Subject| {
+            self.room
+                .seat_state(*s)
+                .is_some_and(|state| state != SeatState::Revoked)
+        };
+        let named: Vec<Subject> = self
+            .members
+            .iter()
+            .filter(|(s, m)| m.name == to && live(s))
+            .map(|(s, _)| *s)
+            .collect();
+        match named.as_slice() {
+            [one] => Ok(*one),
+            [] => Err(Error::Denied),
+            _ => Err(Error::Conflict),
+        }
+    }
     fn bump_event(&mut self, target: Subject) -> u64 {
         if target == UNBOUND_COORDINATOR {
             return self.seq;
@@ -389,7 +423,9 @@ fn kept(number: u64, entry: &Entry) -> Value {
     let members: Vec<Value> = entry
         .members
         .iter()
-        .map(|(subject, m)| json!({ "subject": subject.0, "token": m.token, "name": m.name }))
+        .map(|(subject, m)| {
+            json!({ "subject": subject.0, "token": m.token, "name": m.name, "member_id": m.id })
+        })
         .collect();
     let events: Vec<Value> = entry
         .members
@@ -535,16 +571,24 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
     let listed = v["members"].as_array()?;
     let members = listed
         .iter()
-        .map(|x| {
+        .enumerate()
+        .map(|(index, x)| {
             Some((
                 subject(&x["subject"])?,
                 Member {
                     token: text(&x["token"])?,
                     name: text(&x["name"])?,
+                    // A room kept before member ids existed gets them in the order of its list.
+                    id: x["member_id"].as_u64().unwrap_or(index as u64 + 1),
                 },
             ))
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
+    let ids: BTreeSet<u64> = members.values().map(|m| m.id).collect();
+    if ids.len() != members.len() || ids.contains(&0) {
+        return None;
+    }
+    let next_member = ids.iter().next_back().map_or(1, |last| last + 1);
     // Every bound seat is a member's and every member has a seat, once; an unclaimed coordinator
     // placeholder seat may stand alone only while it is still `Invited`.
     let model = room.snapshot();
@@ -596,6 +640,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             member_events,
             seen_seq,
             empty_waits: BTreeMap::new(),
+            next_member,
         },
     ))
 }
@@ -860,8 +905,8 @@ impl Rooms {
                     &[],
                 )
             }),
-            json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also the names and roles of the members.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
-            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member's name from room_board.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "to", "brief"]) }),
+            json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
+            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
             json!({
@@ -1036,11 +1081,13 @@ impl Rooms {
                     let res = entry.room.bind_coordinator(OWNER, actor);
                     if res.is_ok() {
                         entry.coordinator = actor;
+                        let id = entry.take_member_id();
                         entry.members.insert(
                             actor,
                             Member {
                                 token: who.id.clone(),
                                 name: who.name.clone(),
+                                id,
                             },
                         );
                     }
@@ -1055,11 +1102,13 @@ impl Rooms {
                         entry.room.bind_role(OWNER, actor, &role)
                     };
                     if res.is_ok() {
+                        let id = entry.take_member_id();
                         entry.members.insert(
                             actor,
                             Member {
                                 token: who.id.clone(),
                                 name: who.name.clone(),
+                                id,
                             },
                         );
                     }
@@ -1147,24 +1196,33 @@ impl Rooms {
                 let tasks = entry.tasks_json(actor)?;
                 let mut board = json!({ "room": number, "goal": goal, "tasks": tasks });
                 if entry.coordinator == actor {
+                    let progress = entry.room.progress(actor)?;
                     board["members"] = entry
                         .members
                         .iter()
                         .filter(|(s, _)| **s != actor)
-                        .map(|(_, m)| json!({ "name": m.name }))
+                        .map(|(s, m)| {
+                            let tasks: Vec<Value> = progress
+                                .iter()
+                                .filter(|t| t.recipient == *s)
+                                .map(|t| json!({ "id": t.id.0, "phase": phase(t.phase) }))
+                                .collect();
+                            json!({
+                                "member_id": format!("m{}", m.id),
+                                "name": m.name,
+                                "role": entry.room.seat_role(*s).unwrap_or_default(),
+                                "seat": entry.room.seat_state(*s).map_or("invited", seat),
+                                "tasks": tasks,
+                            })
+                        })
                         .collect();
                 }
                 Ok(board)
             }),
             "room_assign" => {
-                let to = text("to");
-                let target = entry
-                    .members
-                    .iter()
-                    .find(|(_, m)| m.name == to)
-                    .map(|(s, _)| *s);
+                let target = entry.resolve_member(text("to"));
                 match (number_of(args, "id"), target) {
-                    (Some(id), Some(target)) => {
+                    (Some(id), Ok(target)) => {
                         let res = entry
                             .room
                             .assign(actor, WorkId(id), target, text("brief"))
@@ -1177,7 +1235,7 @@ impl Rooms {
                         res
                     }
                     (None, _) => Err(Error::Invalid),
-                    (_, None) => Err(Error::Denied),
+                    (_, Err(error)) => Err(error),
                 }
             }
             "room_ack" => match number_of(args, "id") {
@@ -1503,6 +1561,7 @@ impl Rooms {
                                             Member {
                                                 token: token.clone(),
                                                 name,
+                                                id: 1,
                                             },
                                         )]),
                                         InviteTarget::Bound(token),
@@ -1547,6 +1606,7 @@ impl Rooms {
                                                 room: built,
                                                 goal: text("goal").trim().to_owned(),
                                                 coordinator: coord_subject,
+                                                next_member: members.len() as u64 + 1,
                                                 members,
                                                 touched: now,
                                                 seq: 0,
@@ -1631,11 +1691,13 @@ impl Rooms {
                                     .room
                                     .invite(OWNER, subject, &role)
                                     .map(|()| {
+                                        let id = entry.take_member_id();
                                         entry.members.insert(
                                             subject,
                                             Member {
                                                 token: token.clone(),
                                                 name,
+                                                id,
                                             },
                                         );
                                         subject
