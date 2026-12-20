@@ -1,11 +1,12 @@
 //! SPEC-021-rooms-2, AC2 (FR-3, FR-4): the state of the rooms lives on disk and survives a restart
 //! of the server, the codes of invitations do not, and a closed, erased or abandoned room leaves the
-//! disk. A real server process on a throwaway profile: its own root, which is also its working
-//! folder, `LOCALAPPDATA` inside that root (so that only the protection of the server's own folder,
-//! not the sandbox of the root, keeps the state from the file tools), its own audit file and port,
-//! and a missing environment file in a folder of its own outside the root (the server reserves the
-//! whole folder of `DOTENV_PATH`). The owner speaks on the control pipe, the agents over `/mcp`
-//! with their named tokens.
+//! disk without touching its neighbours. A real server process on a throwaway profile: its own root,
+//! which is also its working folder, `LOCALAPPDATA` inside that root (so that only the protection of
+//! the server's own folder, not the sandbox of the root, keeps the state from the file tools), its
+//! own audit file and port, a missing environment file in a folder of its own outside the root (the
+//! server reserves the whole folder of `DOTENV_PATH`) and a clock file outside the root that moves
+//! the debug clock of the rooms while the server runs (`MCP_ROOMS_NOW_FILE`). The owner speaks on
+//! the control pipe, the agents over `/mcp` with their named tokens.
 //!
 //! Run: `cargo test --locked -p mcp-terminal-server --test swarm_persist`.
 use serde_json::{Value, json};
@@ -19,14 +20,17 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-/// The debug clock of the rooms (`MCP_ROOMS_NOW_MS`): a fixed moment, so that no invitation ends
-/// while a test runs.
+/// The debug clock of the rooms starts at a fixed moment, so that no invitation ends by itself.
 const T0: u64 = 1_800_000_000_000;
 const MINUTE: u64 = 60_000;
-const WEEK: u64 = 7 * 24 * 60 * MINUTE;
+const DAY: u64 = 24 * 60 * MINUTE;
+const WEEK: u64 = 7 * DAY;
 /// The texts of the tests, each with a marker in plain ASCII, whatever a file does with the rest.
 const GOAL: &str = "Проверить инструкцию goal-5d1c";
 const GOAL_MARK: &str = "goal-5d1c";
+const NEIGHBOUR: &str = "Соседняя комната neighbour-7e21";
+const NEIGHBOUR_MARK: &str = "neighbour-7e21";
+const THIRD: &str = "Третья комната third-c4a9";
 const BRIEF: &str = "Проверь шаг 3 brief-2b9e";
 const BRIEF_MARK: &str = "brief-2b9e";
 const BODY: &str = "В шаге 3 нет ссылки body-81c0";
@@ -78,6 +82,7 @@ struct Profile {
     base: PathBuf,
     root: PathBuf,
     appdata: PathBuf,
+    clock: PathBuf,
     key: String,
 }
 
@@ -93,6 +98,7 @@ impl Profile {
         std::fs::create_dir_all(&appdata).expect("a temporary profile");
         std::fs::create_dir_all(base.join("config")).expect("a temporary profile");
         Self {
+            clock: base.join("clock.txt"),
             base,
             root,
             appdata,
@@ -103,6 +109,13 @@ impl Profile {
     /// Where the server keeps the rooms, beside its tokens and its history (FR-3).
     fn rooms(&self) -> PathBuf {
         self.appdata.join("MCP Terminal Data").join("rooms")
+    }
+
+    /// Moves the debug clock of the rooms, also of a server that runs.
+    fn set_clock(&self, now_ms: u64) {
+        let next = self.base.join("clock.next");
+        std::fs::write(&next, now_ms.to_string()).expect("the clock file");
+        std::fs::rename(&next, &self.clock).expect("the clock file");
     }
 
     /// Every file under the folder of the rooms, with its text.
@@ -155,6 +168,12 @@ impl Profile {
 
     /// A server on this profile, with the clock of the rooms at `now_ms`, once it is ready.
     async fn start(&self, now_ms: u64) -> Server {
+        self.launch(now_ms, &[]).await
+    }
+
+    /// The same, with `settings` added to the environment of the server.
+    async fn launch(&self, now_ms: u64, settings: &[(&str, &str)]) -> Server {
+        self.set_clock(now_ms);
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("a free port")
@@ -189,7 +208,8 @@ impl Profile {
             .env("MCP_API_KEY", &self.key)
             .env("ACCESS_TOKENS", "on")
             .env("SWARM", "on")
-            .env("MCP_ROOMS_NOW_MS", now_ms.to_string())
+            .env("MCP_ROOMS_NOW_FILE", &self.clock)
+            .envs(settings.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -321,10 +341,10 @@ impl Server {
         }
     }
 
-    /// A room with `GOAL` and `coordinator`: its number and the coordinator's code.
-    async fn open(&mut self, coordinator: &Agent) -> (u64, String) {
+    /// A room with `goal` and `coordinator`: its number and the coordinator's code.
+    async fn open(&mut self, coordinator: &Agent, goal: &str) -> (u64, String) {
         let opened = self
-            .control(json!({ "type": "room:open", "coordinator": coordinator.id, "goal": GOAL }))
+            .control(json!({ "type": "room:open", "coordinator": coordinator.id, "goal": goal }))
             .await;
         assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
         (
@@ -415,7 +435,7 @@ impl Server {
 
 /// AC2, FR-3: what was answered is on disk, survives a crash of the server and comes back as it was;
 /// the codes of invitations do not; the file tools see the root but never the state; a closed room
-/// leaves the disk and does not come back.
+/// leaves the disk, its neighbour stays, and the next room after a restart takes the next number.
 #[tokio::test]
 async fn a_room_with_a_task_and_a_report_survives_a_restart() {
     let profile = Profile::new("persist");
@@ -426,9 +446,10 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
     let a = s.token("persist-a").await;
     let b = s.token("persist-b").await;
     let c = s.token("persist-c").await;
-    let (room, code_a) = s.open(&a).await;
+    let (room, code_a) = s.open(&a, GOAL).await;
     let code_b = s.invite(room, &b, "QA").await;
     let code_c = s.invite(room, &c, "Docs").await;
+    let (neighbour, code_n) = s.open(&c, NEIGHBOUR).await;
     s.call(&a, "room_join", json!({ "code": code_a }))
         .await
         .expect("the coordinator joins");
@@ -457,6 +478,7 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
         .await;
     assert_eq!(report["body"], BODY, "room:report: {report}");
     let rooms = s.list().await;
+    assert_eq!(goals(&rooms), [GOAL, NEIGHBOUR], "room:list: {rooms}");
     let board_a = s
         .call(&a, "room_board", json!({ "room": room }))
         .await
@@ -470,9 +492,11 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
         ("the coordinator's code", code_a.clone()),
         ("B's code", code_b.clone()),
         ("C's code", code_c.clone()),
+        ("the neighbour's code", code_n.clone()),
         ("the hash of the coordinator's code", sha256(&code_a)),
         ("the hash of B's code", sha256(&code_b)),
         ("the hash of C's code", sha256(&code_c)),
+        ("the hash of the neighbour's code", sha256(&code_n)),
         ("A's secret", a.secret.clone()),
         ("B's secret", b.secret.clone()),
         ("C's secret", c.secret.clone()),
@@ -583,24 +607,40 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
         profile.holding(GOAL_MARK).is_empty(),
         "a closed room is still on disk"
     );
+    assert!(
+        !profile.holding(NEIGHBOUR_MARK).is_empty(),
+        "closing a room took its neighbour off the disk"
+    );
     s.stop().await;
 
     let mut s = profile.start(T0).await;
-    assert!(
-        goals(&s.list().await).is_empty(),
-        "a closed room came back after a restart"
+    let rooms = s.list().await;
+    assert_eq!(
+        goals(&rooms),
+        [NEIGHBOUR],
+        "after a restart the closed room came back or its neighbour left"
+    );
+    assert_eq!(
+        rooms[0]["room"], neighbour,
+        "the neighbour changed its number"
+    );
+    let (next, _) = s.open(&a, THIRD).await;
+    assert_eq!(
+        next,
+        neighbour + 1,
+        "the next room after a restart does not take the next number"
     );
     s.stop().await;
 }
 
-/// FR-4: a room nobody touched for seven days is erased from memory and from disk, and the audit
-/// tells it; a minute before that it is still there.
+/// FR-4: a room nobody touched for seven days is erased from memory and from disk when the server
+/// starts, and the audit tells it; a minute before that it is still there.
 #[tokio::test]
 async fn a_room_without_events_for_seven_days_is_erased() {
     let profile = Profile::new("expire");
     let mut s = profile.start(T0).await;
     let a = s.token("expire-a").await;
-    s.open(&a).await;
+    s.open(&a, GOAL).await;
     let room_files = profile.holding(GOAL_MARK);
     s.stop().await;
 
@@ -640,22 +680,189 @@ async fn a_room_without_events_for_seven_days_is_erased() {
     );
 }
 
-/// FR-4: the owner erases a room before closing it: it leaves memory and disk at once and does not
-/// come back after a restart.
+/// FR-4, "erased by itself": a server that runs and gets no request at all erases a room left for
+/// seven days (its sweep runs every 200 ms here), while a neighbour with a later event stays.
+#[tokio::test]
+async fn an_idle_server_erases_an_abandoned_room_by_itself() {
+    let profile = Profile::new("idle");
+    let mut s = profile.launch(T0, &[("MCP_ROOMS_SWEEP_MS", "200")]).await;
+    let a = s.token("idle-a").await;
+    let b = s.token("idle-b").await;
+    s.open(&a, GOAL).await;
+    let (neighbour, _) = s.open(&b, NEIGHBOUR).await;
+    let room_files = profile.holding(GOAL_MARK);
+    assert!(
+        !room_files.is_empty(),
+        "the room was not on disk in {}",
+        profile.rooms().display()
+    );
+    profile.set_clock(T0 + 6 * DAY);
+    // An event in the neighbour on the sixth day.
+    s.invite(neighbour, &a, "QA").await;
+    profile.set_clock(T0 + WEEK + MINUTE);
+    // No request at all until the file is gone.
+    let gone = timeout(Duration::from_secs(10), async {
+        while room_files.iter().any(|file| file.exists()) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(
+        gone.is_ok(),
+        "an idle server did not erase a room left for seven days"
+    );
+    assert!(
+        !profile.holding(NEIGHBOUR_MARK).is_empty(),
+        "the neighbour left the disk"
+    );
+    assert!(
+        profile.audited("ROOM_EXPIRED"),
+        "the audit does not tell ROOM_EXPIRED"
+    );
+    assert_eq!(goals(&s.list().await), [NEIGHBOUR], "the rooms in memory");
+    s.stop().await;
+}
+
+/// FR-4 at the moment of a call: with the sweep of the server far away, the first request after
+/// seven days already finds the abandoned room gone, while a neighbour with a later event stays,
+/// on disk too, and still works.
+#[tokio::test]
+async fn a_call_after_seven_days_finds_the_abandoned_room_gone() {
+    let profile = Profile::new("live");
+    let mut s = profile
+        .launch(T0, &[("MCP_ROOMS_SWEEP_MS", "3600000")])
+        .await;
+    let a = s.token("live-a").await;
+    let b = s.token("live-b").await;
+    s.open(&a, GOAL).await;
+    let (neighbour, _) = s.open(&b, NEIGHBOUR).await;
+    let room_files = profile.holding(GOAL_MARK);
+    profile.set_clock(T0 + 6 * DAY);
+    // An event in the neighbour on the sixth day.
+    s.invite(neighbour, &a, "QA").await;
+    profile.set_clock(T0 + WEEK + MINUTE);
+    let rooms = s.list().await;
+    assert_eq!(
+        goals(&rooms),
+        [NEIGHBOUR],
+        "a running server kept a room left for seven days, or dropped its neighbour"
+    );
+    assert!(
+        !room_files.is_empty(),
+        "the room was not on disk in {}",
+        profile.rooms().display()
+    );
+    for file in &room_files {
+        assert!(
+            !file.exists(),
+            "the file of an expired room is still there: {}",
+            file.display()
+        );
+    }
+    assert!(
+        !profile.holding(NEIGHBOUR_MARK).is_empty(),
+        "the neighbour left the disk"
+    );
+    assert!(
+        profile.audited("ROOM_EXPIRED"),
+        "the audit does not tell ROOM_EXPIRED"
+    );
+    let invited = s.invite(neighbour, &b, "Docs").await;
+    assert!(!invited.is_empty(), "the neighbour does not work any more");
+    s.stop().await;
+}
+
+/// FR-3, FR-4: when the file of a room cannot be erased, `room:close` does not answer success and
+/// the room stays as it is on disk; once the file can go, the room closes.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_room_whose_file_cannot_be_erased_is_not_closed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let profile = Profile::new("stuck");
+    let mut s = profile.start(T0).await;
+    let a = s.token("stuck-a").await;
+    let (room, _) = s.open(&a, GOAL).await;
+    let room_files = profile.holding(GOAL_MARK);
+    assert!(
+        !room_files.is_empty(),
+        "the room was not on disk in {}",
+        profile.rooms().display()
+    );
+    // Held open without leave to delete (FILE_SHARE_READ only): the server cannot erase them.
+    let held: Vec<std::fs::File> = room_files
+        .iter()
+        .map(|file| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(file)
+                .expect("the file of the room opens")
+        })
+        .collect();
+    let closed = s
+        .control(json!({ "type": "room:close", "room": room }))
+        .await;
+    assert_ne!(
+        closed["ok"],
+        true,
+        "room:close answered success while the file of the room stays: {}",
+        shown(&closed)
+    );
+    assert!(
+        closed.to_string().contains("UNSAVED"),
+        "room:close does not say UNSAVED: {}",
+        shown(&closed)
+    );
+    let rooms = s.list().await;
+    assert_eq!(
+        goals(&rooms),
+        [GOAL],
+        "the room left memory while its file stays"
+    );
+    assert_eq!(
+        rooms[0]["closed"], false,
+        "memory and disk tell different rooms"
+    );
+    assert!(
+        profile.audited("ROOM_SAVE_FAILED"),
+        "the audit does not tell ROOM_SAVE_FAILED"
+    );
+    drop(held);
+    let closed = s
+        .control(json!({ "type": "room:close", "room": room }))
+        .await;
+    assert_eq!(
+        closed["ok"],
+        true,
+        "room:close once the file can go: {}",
+        shown(&closed)
+    );
+    assert!(
+        room_files.iter().all(|file| !file.exists()),
+        "the file of a closed room is still there"
+    );
+    s.stop().await;
+}
+
+/// FR-4: the owner erases a room before closing it: it leaves memory and disk at once, its
+/// neighbour stays, and after a restart neither it nor its number comes back.
 #[tokio::test]
 async fn the_owner_erases_an_open_room_at_once() {
     let profile = Profile::new("erase");
     let mut s = profile.start(T0).await;
     let a = s.token("erase-a").await;
-    let (room, _) = s.open(&a).await;
+    let (neighbour, _) = s.open(&a, NEIGHBOUR).await;
+    // The room with the latest number: its number must not be given again.
+    let (room, _) = s.open(&a, GOAL).await;
     let room_files = profile.holding(GOAL_MARK);
     let erased = s
         .control(json!({ "type": "room:erase", "room": room }))
         .await;
     assert_eq!(erased["ok"], true, "room:erase: {}", shown(&erased));
-    assert!(
-        goals(&s.list().await).is_empty(),
-        "an erased room is still listed"
+    assert_eq!(
+        goals(&s.list().await),
+        [NEIGHBOUR],
+        "an erased room is still listed, or its neighbour is not"
     );
     assert!(
         !room_files.is_empty(),
@@ -673,12 +880,28 @@ async fn the_owner_erases_an_open_room_at_once() {
         profile.holding(GOAL_MARK).is_empty(),
         "an erased room is still on disk"
     );
+    assert!(
+        !profile.holding(NEIGHBOUR_MARK).is_empty(),
+        "erasing a room took its neighbour off the disk"
+    );
     s.stop().await;
 
     let mut s = profile.start(T0).await;
-    assert!(
-        goals(&s.list().await).is_empty(),
-        "an erased room came back after a restart"
+    let rooms = s.list().await;
+    assert_eq!(
+        goals(&rooms),
+        [NEIGHBOUR],
+        "after a restart the erased room came back or its neighbour left"
+    );
+    assert_eq!(
+        rooms[0]["room"], neighbour,
+        "the neighbour changed its number"
+    );
+    let (next, _) = s.open(&a, THIRD).await;
+    assert_eq!(
+        next,
+        room + 1,
+        "the number of an erased room was given again"
     );
     s.stop().await;
 }
