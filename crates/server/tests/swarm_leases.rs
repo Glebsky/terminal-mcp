@@ -77,6 +77,7 @@ async fn a_booked_path_is_refused_to_every_other_writer_before_any_change() {
     write_file(&profile, "solo.txt", "original");
     write_file(&profile, "work-b/a.txt", "original");
     write_file(&profile, "free0.txt", "free");
+    write_file(&profile, "deep/inner.txt", "original");
     let mut s = profile.launch(T0, V2, false).await;
     let coord = s.token("ls-coord").await;
     let b = s.token("ls-b").await;
@@ -87,7 +88,7 @@ async fn a_booked_path_is_refused_to_every_other_writer_before_any_change() {
     s.call(
         &coord,
         "room_assign",
-        json!({ "room": room, "id": 1, "to": b.name, "brief": BRIEF, "paths": ["work-b", "solo.txt"] }),
+        json!({ "room": room, "id": 1, "to": b.name, "brief": BRIEF, "paths": ["work-b", "solo.txt", "deep/inner.txt"] }),
     )
     .await
     .expect("assign with paths");
@@ -181,8 +182,33 @@ async fn a_booked_path_is_refused_to_every_other_writer_before_any_change() {
         &marks,
     );
 
-    // Nothing changed.
-    assert_eq!(read_file(&profile, "solo.txt").as_deref(), Some("original"));
+    // A folder around a booked file is booked as far as it goes: it cannot be deleted or moved.
+    assert_leased(
+        s.call(
+            &c,
+            "file_delete",
+            json!({ "path": "deep", "recursive": true }),
+        )
+        .await,
+        "file_delete of a folder around a booked file",
+        &marks,
+    );
+    assert_leased(
+        s.call(
+            &c,
+            "file_move",
+            json!({ "source": "deep", "destination": "deep-away" }),
+        )
+        .await,
+        "file_move of a folder around a booked file",
+        &marks,
+    );
+    assert_eq!(
+        read_file(&profile, "deep/inner.txt").as_deref(),
+        Some("original")
+    );
+
+    // Nothing changed.    assert_eq!(read_file(&profile, "solo.txt").as_deref(), Some("original"));
     assert_eq!(
         read_file(&profile, "work-b/a.txt").as_deref(),
         Some("original")
@@ -447,5 +473,53 @@ async fn a_booked_path_a_wrong_path_and_too_many_paths_are_refused_when_the_task
             result.unwrap_or_else(|e| panic!("task {id} within the limit: {e}"));
         }
     }
+    s.stop().await;
+}
+
+/// AC6 (FR-9): every call of the holder, of a file tool and of a room tool, keeps its bookings for
+/// five more minutes; five minutes after the last call they end.
+#[tokio::test]
+async fn a_call_of_the_holder_keeps_the_booking_for_five_more_minutes() {
+    let profile = Profile::new("lease-keep");
+    let mut s = profile.launch(T0, V2, false).await;
+    let coord = s.token("lk-coord").await;
+    let b = s.token("lk-b").await;
+    let c = s.token("lk-c").await;
+    let (room, code_coord, roles) = s.open_phrases(GOAL, 1).await;
+    join_all(&mut s, room, code_coord, &coord, &[(&b, &roles[0])]).await;
+    s.call(
+        &coord,
+        "room_assign",
+        json!({ "room": room, "id": 1, "to": b.name, "brief": BRIEF, "paths": ["pb.txt"] }),
+    )
+    .await
+    .expect("assign with a path");
+
+    // A file tool call of the holder at 200 s, a room tool call at 400 s.
+    profile.set_clock(T0 + 200_000);
+    put(&mut s, &b, "b-own.txt")
+        .await
+        .expect("the holder writes a free file");
+    profile.set_clock(T0 + 400_000);
+    assert_leased(
+        put(&mut s, &c, "pb.txt").await,
+        "pb.txt 200 s after a file call",
+        &[],
+    );
+    s.call(&b, "room_board", json!({ "room": room }))
+        .await
+        .expect("the holder calls a room tool");
+    profile.set_clock(T0 + 650_000);
+    assert_leased(
+        put(&mut s, &c, "pb.txt").await,
+        "pb.txt 250 s after a room call",
+        &[],
+    );
+
+    // 301 s after the last call the booking has ended.
+    profile.set_clock(T0 + 701_000);
+    put(&mut s, &c, "pb.txt")
+        .await
+        .expect("the booking ended 301 s after the last call");
     s.stop().await;
 }
