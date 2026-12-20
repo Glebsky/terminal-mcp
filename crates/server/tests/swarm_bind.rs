@@ -1427,3 +1427,163 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
         &stderr,
     );
 }
+
+/// AC5 (FR-7): a member that already holds a role in a live room calls `room_join` with the room
+/// number and without a code after losing its chat context (and after a server restart) and gets
+/// back its exact role card — goal, role, own tasks, own reports and leases — without exposing
+/// another member's tasks or reports; any other token (stranger, `read`, `MCP_API_KEY`, revoked,
+/// or probing an unknown room) without a code gets the same `INVITE_INVALID`.
+#[tokio::test]
+async fn a_seated_member_rejoins_by_room_number_without_a_code_and_strangers_cannot() {
+    let profile = Profile::new("rejoin");
+    let mut s = profile.start(T0).await;
+    let coord = s.token("rj-coord").await;
+    let w1 = s.token("rj-w1").await;
+    let w2 = s.token("rj-w2").await;
+    let stranger = s.token("rj-stranger").await;
+    let reader = s.token_with_scope("rj-reader", "read").await;
+
+    let (room, coord_phrase, roles) = s.open_phrases(GOAL, 2).await;
+    s.call(&coord, "room_join", json!({ "code": coord_phrase.code }))
+        .await
+        .expect("coordinator joins");
+    s.call(&w1, "room_join", json!({ "code": roles[0].code }))
+        .await
+        .expect("w1 joins");
+    s.call(&w2, "room_join", json!({ "code": roles[1].code }))
+        .await
+        .expect("w2 joins");
+
+    s.call(
+        &coord,
+        "room_assign",
+        json!({ "room": room, "id": 1, "to": w1.name, "brief": BRIEF }),
+    )
+    .await
+    .expect("assign 1 to w1");
+    s.call(
+        &coord,
+        "room_assign",
+        json!({ "room": room, "id": 2, "to": w2.name, "brief": "Чужое задание foreign-77e1" }),
+    )
+    .await
+    .expect("assign 2 to w2");
+    s.call(&w1, "room_ack", json!({ "room": room, "id": 1 }))
+        .await
+        .expect("w1 acks 1");
+    s.call(
+        &w1,
+        "room_report",
+        json!({ "room": room, "id": 1, "body": BODY }),
+    )
+    .await
+    .expect("w1 reports 1");
+    s.call(
+        &w2,
+        "room_report",
+        json!({ "room": room, "id": 2, "body": "Чужой отчёт foreign-rep-99b4" }),
+    )
+    .await
+    .expect("w2 reports 2");
+
+    // Non-members calling room_join without code get identical INVITE_INVALID on real and unknown rooms.
+    let stranger_real = s
+        .call(&stranger, "room_join", json!({ "room": room }))
+        .await;
+    let stranger_fake = s
+        .call(&stranger, "room_join", json!({ "room": 9999 }))
+        .await;
+    assert!(
+        stranger_real
+            .as_ref()
+            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
+        "stranger without code must get INVITE_INVALID: {stranger_real:?}"
+    );
+    assert_eq!(
+        stranger_real, stranger_fake,
+        "INVITE_INVALID without code must not reveal whether a room exists"
+    );
+    let reader_try = s.call(&reader, "room_join", json!({ "room": room })).await;
+    assert!(
+        reader_try
+            .as_ref()
+            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
+        "read token without code must get INVITE_INVALID: {reader_try:?}"
+    );
+
+    // w1 recovers its seat and role card in the same process and after a hard server restart.
+    let raw_before = s
+        .call(&w1, "room_join", json!({ "room": room }))
+        .await
+        .expect("seated member rejoins by room number without code");
+    assert!(
+        !raw_before.contains("foreign-77e1") && !raw_before.contains("foreign-rep-99b4"),
+        "role card leaked another member's task or report"
+    );
+    let card_before = tool_json(&raw_before);
+    assert_eq!(card_before["room"], room);
+    assert_eq!(card_before["goal"], GOAL);
+    assert_eq!(card_before["coordinator"], false);
+    assert_eq!(card_before["role"], "role-1");
+    assert_eq!(card_before["tasks"][0]["id"], 1);
+    assert_eq!(card_before["tasks"][0]["brief"], BRIEF);
+    assert_eq!(card_before["reports"][0]["id"], 1);
+    assert_eq!(card_before["reports"][0]["body"], BODY);
+    assert!(card_before["leases"].is_array());
+
+    let mut stderr = s.errors();
+    s.kill().await;
+    let mut s = profile.start(T0).await;
+    let raw_after = s
+        .call(&w1, "room_join", json!({ "room": room }))
+        .await
+        .expect("seated member rejoins by room number after restart");
+    let card_after = tool_json(&raw_after);
+    assert_eq!(card_after, card_before, "role card after restart");
+
+    let coord_card = tool_json(
+        &s.call(&coord, "room_join", json!({ "room": room }))
+            .await
+            .expect("coordinator rejoins by room number without code"),
+    );
+    assert_eq!(coord_card["coordinator"], true);
+    assert_eq!(coord_card["role"], "coordinator");
+
+    // Revoking w1 removes its seat: rejoining without a code is refused too.
+    let _ = s
+        .control(json!({ "type": "room:revoke", "room": room, "token": w1.id }))
+        .await;
+    let revoked_rejoin = s.call(&w1, "room_join", json!({ "room": room })).await;
+    assert!(
+        revoked_rejoin
+            .as_ref()
+            .is_err_and(|e| e.starts_with("INVITE_INVALID") || e.starts_with("DENIED")),
+        "revoked member must not recover seat: {revoked_rejoin:?}"
+    );
+
+    stderr.push_str(&s.errors());
+    s.stop().await;
+    let secrets = vec![
+        ("coord code", coord_phrase.code.clone()),
+        ("coord hash", sha256(&coord_phrase.code)),
+        ("r0 code", roles[0].code.clone()),
+        ("r0 hash", sha256(&roles[0].code)),
+        ("r1 code", roles[1].code.clone()),
+        ("r1 hash", sha256(&roles[1].code)),
+        ("coord secret", coord.secret),
+        ("w1 secret", w1.secret),
+        ("w2 secret", w2.secret),
+        ("stranger secret", stranger.secret),
+        ("reader secret", reader.secret),
+        ("MCP_API_KEY", profile.key.clone()),
+    ];
+    profile.assert_no_leaks(
+        &secrets,
+        &[
+            ("goal", GOAL_MARK),
+            ("brief", BRIEF_MARK),
+            ("body", BODY_MARK),
+        ],
+        &stderr,
+    );
+}
