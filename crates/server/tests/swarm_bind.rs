@@ -497,7 +497,11 @@ impl Server {
             let role_phrase = item["phrase"].as_str().expect("a role phrase").to_owned();
             assert_code_shape(&role_code, "role code");
             assert_phrase(&role_phrase, &role_code, "role phrase");
-            assert_ne!(role_code, code, "role #{i} shares the coordinator's code");
+            assert!(role_code != code, "role #{i} shares the coordinator's code");
+            assert!(
+                parsed.iter().all(|p: &RolePhrase| p.code != role_code),
+                "role #{i} duplicates an earlier role's code"
+            );
             parsed.push(RolePhrase { code: role_code });
         }
         (room, RolePhrase { code }, parsed)
@@ -694,8 +698,8 @@ impl Server {
 
 fn decode_tool_answer(tool: &str, text: &str) -> Result<String, String> {
     let frame: Value =
-        serde_json::from_str(text).unwrap_or_else(|_| panic!("{tool}: not JSON: {text}"));
-    assert!(frame.get("error").is_none(), "{tool}: {frame}");
+        serde_json::from_str(text).unwrap_or_else(|_| panic!("{tool}: response is not JSON"));
+    assert!(frame.get("error").is_none(), "{tool}: JSON-RPC error");
     let result = &frame["result"];
     let said = result["content"][0]["text"]
         .as_str()
@@ -706,6 +710,13 @@ fn decode_tool_answer(tool: &str, text: &str) -> Result<String, String> {
     } else {
         Ok(said)
     }
+}
+
+/// Parses the JSON payload of a `room_*` answer, ignoring the trailing `next:` hint line added by
+/// FR-5 so all JSON field assertions remain active after step 4.
+fn tool_json(text: &str) -> Value {
+    let head = text.split_once("\nnext:").map_or(text, |(h, _)| h);
+    serde_json::from_str(head).expect("room_* JSON payload")
 }
 
 /// AC1 (FR-1, FR-2, FR-11, FR-12): a role invitation without a token binds to the first live
@@ -777,12 +788,11 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
     );
 
     // B (live full token) claims the QA role.
-    let joined_b: Value = serde_json::from_str(
+    let joined_b = tool_json(
         &s.call(&b, "room_join", json!({ "code": qa.code }))
             .await
             .expect("B joins with the unbound QA code"),
-    )
-    .expect("room_join JSON");
+    );
     assert_eq!(joined_b["room"], room);
     assert_eq!(joined_b["goal"], GOAL);
     assert_eq!(joined_b["coordinator"], false);
@@ -842,13 +852,37 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
     let res_d = decode_tool_answer("room_join", &raw_d.1);
     let wins = usize::from(res_c.is_ok()) + usize::from(res_d.is_ok());
     assert_eq!(
-        wins, 1,
-        "exactly one contender may claim the Docs seat: c={res_c:?}, d={res_d:?}"
+        wins,
+        1,
+        "exactly one contender may claim the Docs seat: c_ok={}, d_ok={}",
+        res_c.is_ok(),
+        res_d.is_ok()
     );
+    let (winner, loser_agent) = if res_c.is_ok() { (&c, &d) } else { (&d, &c) };
     let loser = res_c.err().or_else(|| res_d.err()).expect("one loser");
     assert!(
         loser.starts_with("INVITE_INVALID"),
         "race loser must get INVITE_INVALID: {loser}"
+    );
+    let race_rooms = s.list().await;
+    let race_members = race_rooms[0]["members"].as_array().expect("members");
+    let docs_seats: Vec<&Value> = race_members
+        .iter()
+        .filter(|m| m["role"] == "Docs")
+        .collect();
+    assert_eq!(
+        docs_seats.len(),
+        1,
+        "room:list must hold exactly one Docs seat: {docs_seats:?}"
+    );
+    assert_eq!(
+        docs_seats[0]["token"], winner.id,
+        "Docs seat must belong to the race winner"
+    );
+    assert_eq!(docs_seats[0]["state"], "joined");
+    assert!(
+        !race_members.iter().any(|m| m["token"] == loser_agent.id),
+        "race loser must not appear in room:list"
     );
 
     // 3 seats are now taken (coordinator, QA, Docs); 5 more invites reach 8, the 9th hits LIMIT.
@@ -973,12 +1007,11 @@ async fn phrases_from_room_open_seat_the_coordinator_and_workers_and_close_ends_
     let (room, coord_phrase, roles) = s.open_phrases(GOAL, 2).await;
 
     // Worker joins by role phrase first and cannot assign tasks.
-    let joined_w1: Value = serde_json::from_str(
+    let joined_w1 = tool_json(
         &s.call(&w1, "room_join", json!({ "code": roles[0].code }))
             .await
             .expect("worker 1 joins by role phrase"),
-    )
-    .expect("worker 1 join JSON");
+    );
     assert_eq!(joined_w1["coordinator"], false);
     let illegal_assign = s
         .call(
@@ -995,12 +1028,11 @@ async fn phrases_from_room_open_seat_the_coordinator_and_workers_and_close_ends_
     );
 
     // Coordinator joins by coordinator phrase; replaying that phrase fails with INVITE_INVALID.
-    let joined_coord: Value = serde_json::from_str(
+    let joined_coord = tool_json(
         &s.call(&coord, "room_join", json!({ "code": coord_phrase.code }))
             .await
             .expect("coordinator joins by coordinator phrase"),
-    )
-    .expect("coordinator join JSON");
+    );
     assert_eq!(joined_coord["coordinator"], true);
 
     let replay_coord = s
@@ -1013,12 +1045,11 @@ async fn phrases_from_room_open_seat_the_coordinator_and_workers_and_close_ends_
         "second caller with coordinator phrase must get INVITE_INVALID: {replay_coord:?}"
     );
 
-    let joined_w2: Value = serde_json::from_str(
+    let joined_w2 = tool_json(
         &s.call(&w2, "room_join", json!({ "code": roles[1].code }))
             .await
             .expect("worker 2 joins by second role phrase"),
-    )
-    .expect("worker 2 join JSON");
+    );
     assert_eq!(joined_w2["coordinator"], false);
 
     // Coordinator exercises real assignment authority.
@@ -1058,12 +1089,11 @@ async fn phrases_from_room_open_seat_the_coordinator_and_workers_and_close_ends_
             .is_err_and(|e| e.starts_with("INVITE_INVALID")),
         "manual coordinator code used by another token must get INVITE_INVALID: {wrong_manual:?}"
     );
-    let ok_manual: Value = serde_json::from_str(
+    let ok_manual = tool_json(
         &s.call(&manual, "room_join", json!({ "code": manual_code }))
             .await
             .expect("chosen manual coordinator joins"),
-    )
-    .expect("manual join JSON");
+    );
     assert_eq!(ok_manual["coordinator"], true);
 
     // Closing the first room: seated members get CLOSED, while an outsider still gets DENIED.
@@ -1154,7 +1184,7 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
     );
 
     // OAuth mcp:full joins by the same worker code and receives task 1.
-    let joined: Value = serde_json::from_str(
+    let joined = tool_json(
         &s.call_secret(
             &oauth_full.access_token,
             "room_join",
@@ -1162,8 +1192,7 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
         )
         .await
         .expect("OAuth mcp:full joins"),
-    )
-    .expect("OAuth join JSON");
+    );
     assert_eq!(joined["room"], room);
     assert_eq!(joined["coordinator"], false);
 
@@ -1205,8 +1234,14 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
         .as_str()
         .expect("refreshed refresh_token")
         .to_owned();
-    assert_ne!(oauth_full.access_token, first_access);
-    assert_ne!(oauth_full.refresh_token, first_refresh);
+    assert!(
+        oauth_full.access_token != first_access,
+        "OAuth refresh must rotate access_token"
+    );
+    assert!(
+        oauth_full.refresh_token != first_refresh,
+        "OAuth refresh must rotate refresh_token"
+    );
 
     let board_after = s
         .call_secret(
@@ -1241,6 +1276,7 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
     assert_eq!(report["body"], BODY, "owner reads OAuth member's report");
 
     // Seat binding survives a hard server restart with the refreshed OAuth token.
+    let mut stderr = s.errors();
     s.kill().await;
     let mut s = profile.launch(T0, &[("OAUTH", "on")]).await;
     let board_restarted = s
@@ -1309,7 +1345,7 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
         "revoked OAuth token must reject refresh_token too"
     );
 
-    let stderr = s.errors();
+    stderr.push_str(&s.errors());
     s.stop().await;
     let secrets = vec![
         ("coordinator code", coord_phrase.code.clone()),
