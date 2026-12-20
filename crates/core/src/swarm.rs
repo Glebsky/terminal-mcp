@@ -138,6 +138,41 @@ pub struct Overview {
     pub handoffs: Vec<HandoffSummary>,
 }
 
+/// Everything a room holds, as plain data, for a host that keeps rooms across its restarts
+/// (SPEC-021-rooms-2 FR-3). [`Room::restore`] takes back only what the model itself could have made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub owner: Subject,
+    pub coordinator: Subject,
+    pub goal: String,
+    pub closed: bool,
+    pub seats: Vec<SeatSnapshot>,
+    pub work: Vec<WorkSnapshot>,
+    pub grants: Vec<GrantSnapshot>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeatSnapshot {
+    pub subject: Subject,
+    pub role: String,
+    pub state: SeatState,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkSnapshot {
+    pub recipient: Subject,
+    pub item: Item,
+    /// The report and the exact part of it the author offered to pass on.
+    pub report: Option<(String, Option<String>)>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantSnapshot {
+    pub next: WorkId,
+    pub source: WorkId,
+    pub recipient: Subject,
+    pub brief: String,
+    pub excerpt: String,
+    pub state: GrantState,
+}
+
 pub struct Room {
     owner: Subject,
     coordinator: Subject,
@@ -148,6 +183,143 @@ pub struct Room {
     grants: BTreeMap<WorkId, Grant>,
 }
 impl Room {
+    /// The whole room as plain data, for the host to keep.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            owner: self.owner,
+            coordinator: self.coordinator,
+            goal: self.goal.clone(),
+            closed: self.closed,
+            seats: self
+                .seats
+                .iter()
+                .map(|(&subject, s)| SeatSnapshot {
+                    subject,
+                    role: s.role.clone(),
+                    state: s.state,
+                })
+                .collect(),
+            work: self
+                .work
+                .values()
+                .map(|w| WorkSnapshot {
+                    recipient: w.recipient,
+                    item: w.item.clone(),
+                    report: w.report.as_ref().map(|r| (r.body.clone(), r.offer.clone())),
+                })
+                .collect(),
+            grants: self
+                .grants
+                .iter()
+                .map(|(&next, g)| GrantSnapshot {
+                    next,
+                    source: g.source,
+                    recipient: g.recipient,
+                    brief: g.brief.clone(),
+                    excerpt: g.excerpt.clone(),
+                    state: g.state,
+                })
+                .collect(),
+        }
+    }
+    /// A room as it was kept. Data the model would never have made is refused as `Invalid`: texts
+    /// out of their limits, a coordinator without the coordinator's seat, work or grants for
+    /// subjects without a seat, a report that does not match its phase, an offer that is not part
+    /// of its report, a delivered grant without its work or a waiting one with it, repeated ids.
+    pub fn restore(s: Snapshot) -> Result<Self, Error> {
+        text(&s.goal, SHORT)?;
+        if s.owner == s.coordinator || s.seats.len() > MAX_MEMBERS {
+            return Err(Error::Invalid);
+        }
+        let mut seats = BTreeMap::new();
+        for seat in s.seats {
+            text(&seat.role, 96)?;
+            let kept = Seat {
+                role: seat.role,
+                state: seat.state,
+            };
+            if seat.subject == s.owner || seats.insert(seat.subject, kept).is_some() {
+                return Err(Error::Invalid);
+            }
+        }
+        if !seats
+            .get(&s.coordinator)
+            .is_some_and(|c| c.role == "coordinator")
+        {
+            return Err(Error::Invalid);
+        }
+        let mut work = BTreeMap::new();
+        for w in s.work {
+            text(&w.item.brief, SHORT)?;
+            if let Some(o) = &w.item.origin {
+                text(&o.excerpt, SHORT)?;
+            }
+            let reported = matches!(w.item.phase, Phase::Reported | Phase::Accepted);
+            if !seats.contains_key(&w.recipient) || reported != w.report.is_some() {
+                return Err(Error::Invalid);
+            }
+            let report = match w.report {
+                None => None,
+                Some((body, offer)) => {
+                    text(&body, REPORT_LIMIT)?;
+                    if let Some(o) = &offer {
+                        text(o, SHORT)?;
+                        if !body.contains(o.as_str()) {
+                            return Err(Error::Invalid);
+                        }
+                    }
+                    Some(Report { body, offer })
+                }
+            };
+            let id = w.item.id;
+            let kept = Work {
+                recipient: w.recipient,
+                item: w.item,
+                report,
+            };
+            if work.insert(id, kept).is_some() {
+                return Err(Error::Invalid);
+            }
+        }
+        let mut grants = BTreeMap::new();
+        for g in s.grants {
+            text(&g.brief, SHORT)?;
+            text(&g.excerpt, SHORT)?;
+            let delivered = g.state == GrantState::Delivered;
+            if g.source == g.next
+                || !seats.contains_key(&g.recipient)
+                || delivered != work.contains_key(&g.next)
+            {
+                return Err(Error::Invalid);
+            }
+            let kept = Grant {
+                source: g.source,
+                recipient: g.recipient,
+                brief: g.brief,
+                excerpt: g.excerpt,
+                state: g.state,
+            };
+            if grants.insert(g.next, kept).is_some() {
+                return Err(Error::Invalid);
+            }
+        }
+        let reserved = grants
+            .values()
+            .filter(|g: &&Grant| g.state != GrantState::Delivered)
+            .count();
+        if work.len() + reserved > MAX_SLOTS {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            owner: s.owner,
+            coordinator: s.coordinator,
+            goal: s.goal,
+            closed: s.closed,
+            seats,
+            work,
+            grants,
+        })
+    }
     /// Trusted owner opts in and nominates a coordinator; even that agent must explicitly join.
     pub fn open(owner: Subject, coordinator: Subject, goal: &str) -> Result<Self, Error> {
         text(goal, SHORT)?;

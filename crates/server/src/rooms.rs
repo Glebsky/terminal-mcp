@@ -1,16 +1,21 @@
-//! SPEC-021, first slice: rooms of agents over the named tokens (`SWARM=on`). The room itself is the
-//! model in `mcp_terminal_core::swarm`; here live the identities, the invitations, the five agent
-//! tools and the owner's commands on the control pipe. Memory only: nothing is written to disk.
+//! SPEC-021: rooms of agents over the named tokens (`SWARM=on`). The room itself is the model in
+//! `mcp_terminal_core::swarm`; here live the identities, the invitations, the five agent tools and
+//! the owner's commands on the control pipe. Second slice (SPEC-021-rooms-2 FR-3, FR-4): every
+//! change is kept on disk through [`Store`] before it is answered, never the codes of invitations
+//! or the secrets of tokens; a room leaves disk and memory when the owner closes or erases it, or
+//! after seven days without events, found by the sweep of the server or at the next call.
 use crate::access::{Access, Principal};
 use crate::files::Noted;
+use crate::room_store::Store;
 use mcp_terminal_core::swarm::{
-    Approval, Error, GrantState, Phase, Plan, Room, SeatState, Subject, Transfer, WorkId,
+    Approval, Error, GrantSnapshot, GrantState, Item, Origin, Phase, Plan, Room, SeatSnapshot,
+    SeatState, Snapshot, Subject, Transfer, WorkId, WorkSnapshot,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The agent tools, listed only with `SWARM=on` (FR-5).
 pub const TOOLS: [&str; 5] = [
@@ -27,19 +32,38 @@ const AGENTS: usize = 8;
 const ROOMS: usize = 16;
 /// FR-4: an invitation lives ten minutes and is used once.
 const INVITE_MS: u64 = 10 * 60 * 1000;
+/// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
+const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const ROLE: usize = 96;
+/// SPEC-021-rooms-2 FR-3: what an answer carries when its change could not be kept on disk.
+const UNSAVED: &str = "UNSAVED";
 
 fn now_ms() -> u64 {
+    // A test moves the clock of a server that runs by rewriting the file this names.
     #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("MCP_ROOMS_NOW_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
+    if let Some(ms) = std::env::var_os("MCP_ROOMS_NOW_FILE")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .or_else(|| std::env::var("MCP_ROOMS_NOW_MS").ok())
+        .and_then(|text| text.trim().parse().ok())
     {
         return ms;
     }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// How often the server looks for rooms to erase while nobody calls it (FR-4).
+fn sweep_every() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("MCP_ROOMS_SWEEP_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(if cfg!(debug_assertions) { 1 } else { 600 })
 }
 
 fn digest(code: &str) -> String {
@@ -69,6 +93,50 @@ fn phase(phase: Phase) -> &'static str {
     }
 }
 
+fn phase_of(word: &str) -> Option<Phase> {
+    match word {
+        "assigned" => Some(Phase::Assigned),
+        "received" => Some(Phase::Received),
+        "reported" => Some(Phase::Reported),
+        "accepted" => Some(Phase::Accepted),
+        _ => None,
+    }
+}
+
+fn seat(state: SeatState) -> &'static str {
+    match state {
+        SeatState::Invited => "invited",
+        SeatState::Joined => "joined",
+        SeatState::Revoked => "revoked",
+    }
+}
+
+fn seat_of(word: &str) -> Option<SeatState> {
+    match word {
+        "invited" => Some(SeatState::Invited),
+        "joined" => Some(SeatState::Joined),
+        "revoked" => Some(SeatState::Revoked),
+        _ => None,
+    }
+}
+
+fn grant(state: GrantState) -> &'static str {
+    match state {
+        GrantState::Pending => "pending",
+        GrantState::Delivered => "delivered",
+        GrantState::Cancelled => "cancelled",
+    }
+}
+
+fn grant_of(word: &str) -> Option<GrantState> {
+    match word {
+        "pending" => Some(GrantState::Pending),
+        "delivered" => Some(GrantState::Delivered),
+        "cancelled" => Some(GrantState::Cancelled),
+        _ => None,
+    }
+}
+
 struct Member {
     token: String,
     name: String,
@@ -79,6 +147,8 @@ struct Entry {
     goal: String,
     coordinator: Subject,
     members: BTreeMap<Subject, Member>,
+    /// When the room last changed: seven days later it is erased (SPEC-021-rooms-2 FR-4).
+    touched: u64,
 }
 
 struct Invite {
@@ -93,9 +163,12 @@ struct Invite {
 struct Inner {
     rooms: BTreeMap<u64, Entry>,
     subjects: BTreeMap<String, Subject>,
+    /// The latest room number given; numbers are never given twice, also across restarts.
     next_room: u64,
     next_subject: u64,
     invites: Vec<Invite>,
+    /// Rooms due to be erased whose file would not go: told once, tried again at every sweep.
+    stuck: BTreeSet<u64>,
 }
 
 impl Inner {
@@ -113,7 +186,7 @@ impl Inner {
             .get_mut(&room)
             .ok_or_else(|| "NOT_FOUND: No such room".to_owned())
     }
-    /// A one-time code for `token` in `room` (FR-4); only its hash is kept.
+    /// A one-time code for `token` in `room` (FR-4); only its hash is kept, and only in memory.
     fn invite(&mut self, room: u64, token: &str) -> Option<String> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).ok()?;
@@ -137,9 +210,182 @@ impl Inner {
     }
 }
 
+/// What is kept of a room on disk (SPEC-021-rooms-2 FR-3): the model, the members by token id and
+/// name, and when it last changed. Never a code of an invitation, its hash or a secret of a token.
+fn kept(number: u64, entry: &Entry) -> Value {
+    let s = entry.room.snapshot();
+    let members: Vec<Value> = entry
+        .members
+        .iter()
+        .map(|(subject, m)| json!({ "subject": subject.0, "token": m.token, "name": m.name }))
+        .collect();
+    let seats: Vec<Value> = s
+        .seats
+        .iter()
+        .map(|x| json!({ "subject": x.subject.0, "role": x.role, "state": seat(x.state) }))
+        .collect();
+    let work: Vec<Value> = s
+        .work
+        .iter()
+        .map(|w| {
+            json!({
+                "id": w.item.id.0,
+                "recipient": w.recipient.0,
+                "brief": w.item.brief,
+                "phase": phase(w.item.phase),
+                "origin": w.item.origin.as_ref().map(|o| json!({
+                    "source": o.source.0, "author": o.author.0, "excerpt": o.excerpt,
+                })),
+                "report": w.report.as_ref().map(|(body, offer)| json!({ "body": body, "offer": offer })),
+            })
+        })
+        .collect();
+    let grants: Vec<Value> = s
+        .grants
+        .iter()
+        .map(|g| {
+            json!({
+                "next": g.next.0, "source": g.source.0, "recipient": g.recipient.0,
+                "brief": g.brief, "excerpt": g.excerpt, "state": grant(g.state),
+            })
+        })
+        .collect();
+    json!({
+        "version": 1,
+        "room": number,
+        "goal": entry.goal,
+        "coordinator": entry.coordinator.0,
+        "touched_ms": entry.touched,
+        "members": members,
+        "model": {
+            "owner": s.owner.0,
+            "coordinator": s.coordinator.0,
+            "goal": s.goal,
+            "closed": s.closed,
+            "seats": seats,
+            "work": work,
+            "grants": grants,
+        },
+    })
+}
+
+/// A room as it was kept, or `None` for anything the model or this host would never have made.
+fn unkept(v: &Value) -> Option<(u64, Entry)> {
+    if v["version"] != 1 {
+        return None;
+    }
+    let number = v["room"].as_u64().filter(|n| *n > 0)?;
+    let subject = |x: &Value| x.as_u64().map(Subject);
+    let text = |x: &Value| x.as_str().map(str::to_owned);
+    let m = &v["model"];
+    let seats = m["seats"]
+        .as_array()?
+        .iter()
+        .map(|x| {
+            Some(SeatSnapshot {
+                subject: subject(&x["subject"])?,
+                role: text(&x["role"])?,
+                state: seat_of(x["state"].as_str()?)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let work = m["work"]
+        .as_array()?
+        .iter()
+        .map(|w| {
+            let origin = match &w["origin"] {
+                Value::Null => None,
+                o => Some(Origin {
+                    source: WorkId(o["source"].as_u64()?),
+                    author: subject(&o["author"])?,
+                    excerpt: text(&o["excerpt"])?,
+                }),
+            };
+            let report = match &w["report"] {
+                Value::Null => None,
+                r => Some((
+                    text(&r["body"])?,
+                    match &r["offer"] {
+                        Value::Null => None,
+                        o => Some(text(o)?),
+                    },
+                )),
+            };
+            Some(WorkSnapshot {
+                recipient: subject(&w["recipient"])?,
+                item: Item {
+                    id: WorkId(w["id"].as_u64()?),
+                    brief: text(&w["brief"])?,
+                    phase: phase_of(w["phase"].as_str()?)?,
+                    origin,
+                },
+                report,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let grants = m["grants"]
+        .as_array()?
+        .iter()
+        .map(|g| {
+            Some(GrantSnapshot {
+                next: WorkId(g["next"].as_u64()?),
+                source: WorkId(g["source"].as_u64()?),
+                recipient: subject(&g["recipient"])?,
+                brief: text(&g["brief"])?,
+                excerpt: text(&g["excerpt"])?,
+                state: grant_of(g["state"].as_str()?)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let room = Room::restore(Snapshot {
+        owner: subject(&m["owner"]).filter(|owner| *owner == OWNER)?,
+        coordinator: subject(&m["coordinator"])?,
+        goal: text(&m["goal"])?,
+        closed: m["closed"].as_bool()?,
+        seats,
+        work,
+        grants,
+    })
+    .ok()?;
+    let listed = v["members"].as_array()?;
+    let members = listed
+        .iter()
+        .map(|x| {
+            Some((
+                subject(&x["subject"])?,
+                Member {
+                    token: text(&x["token"])?,
+                    name: text(&x["name"])?,
+                },
+            ))
+        })
+        .collect::<Option<BTreeMap<_, _>>>()?;
+    // Every seat is a member's and every member has a seat, once; the coordinator is the model's.
+    let model = room.snapshot();
+    let seated: BTreeSet<Subject> = model.seats.iter().map(|x| x.subject).collect();
+    let coordinator = subject(&v["coordinator"])?;
+    if coordinator != model.coordinator
+        || members.len() != listed.len()
+        || members.keys().copied().collect::<BTreeSet<_>>() != seated
+    {
+        return None;
+    }
+    Some((
+        number,
+        Entry {
+            room,
+            goal: text(&v["goal"])?,
+            coordinator,
+            members,
+            touched: v["touched_ms"].as_u64()?,
+        },
+    ))
+}
+
 pub struct Rooms {
     on: bool,
     access: Arc<Access>,
+    store: Box<dyn Store>,
     inner: Mutex<Inner>,
 }
 
@@ -153,12 +399,19 @@ fn model(error: Error) -> Value {
 }
 
 impl Rooms {
-    pub fn new(access: Arc<Access>, on: bool) -> Self {
-        Self {
+    /// The rooms, with what an earlier run kept in `store` when they are on (FR-3); with
+    /// `SWARM=off` nothing is read or written.
+    pub fn open(access: Arc<Access>, on: bool, store: Box<dyn Store>) -> Self {
+        let rooms = Self {
             on,
             access,
+            store,
             inner: Mutex::new(Inner::default()),
+        };
+        if on {
+            rooms.restore();
         }
+        rooms
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
@@ -172,6 +425,99 @@ impl Rooms {
                 ("outcome", Noted::Text(outcome)),
             ],
         );
+    }
+
+    /// FR-3: the rooms kept by an earlier run come back with their members and numbers; their
+    /// invitations do not. A file that cannot be read is left where it is and told on stderr.
+    fn restore(&self) {
+        let loaded = self.store.load();
+        let mut unreadable = loaded.unreadable;
+        let mut inner = self.lock();
+        inner.next_room = loaded.last_room;
+        for (number, state) in &loaded.rooms {
+            let Some((kept_as, entry)) = unkept(state).filter(|(n, _)| n == number) else {
+                unreadable += 1;
+                continue;
+            };
+            // One token is one subject in every room, and one subject is one token.
+            let clash = entry.members.iter().any(|(subject, member)| {
+                inner
+                    .subjects
+                    .get(&member.token)
+                    .is_some_and(|s| s != subject)
+                    || inner
+                        .subjects
+                        .iter()
+                        .any(|(token, s)| s == subject && *token != member.token)
+            });
+            if clash {
+                unreadable += 1;
+                continue;
+            }
+            for (subject, member) in &entry.members {
+                inner.subjects.insert(member.token.clone(), *subject);
+                inner.next_subject = inner.next_subject.max(subject.0);
+            }
+            inner.next_room = inner.next_room.max(kept_as);
+            inner.rooms.insert(kept_as, entry);
+        }
+        if unreadable > 0 {
+            eprintln!(
+                "[WARN] rooms: {unreadable} kept file(s) could not be read and were left as they are"
+            );
+        }
+        self.sweep(&mut inner, now_ms());
+    }
+
+    /// FR-3: keeps room `number` as it is now; `false`, told in the audit, when it cannot be written.
+    fn keep(&self, inner: &Inner, number: u64, who: &str) -> bool {
+        let Some(entry) = inner.rooms.get(&number) else {
+            return true;
+        };
+        if self.store.save(number, &kept(number, entry)).is_ok() {
+            return true;
+        }
+        self.note("ROOM_SAVE_FAILED", number, who, "write");
+        false
+    }
+
+    /// FR-4: erases from disk, then from memory, every room without events for seven days. A room
+    /// whose file will not go stays as it is, told once in the audit, and is tried again later.
+    fn sweep(&self, inner: &mut Inner, now: u64) {
+        let due: Vec<u64> = inner
+            .rooms
+            .iter()
+            .filter(|(_, entry)| now.saturating_sub(entry.touched) >= IDLE_MS)
+            .map(|(number, _)| *number)
+            .collect();
+        for number in due {
+            if self.store.remove(number).is_ok() {
+                inner.rooms.remove(&number);
+                inner.invites.retain(|i| i.room != number);
+                inner.stuck.remove(&number);
+                self.note("ROOM_EXPIRED", number, "-", "erased");
+            } else if inner.stuck.insert(number) {
+                self.note("ROOM_SAVE_FAILED", number, "-", "erase");
+            }
+        }
+    }
+
+    /// FR-4: the rooms erase themselves when their time is up, also while nobody calls the server.
+    pub fn start_sweeper(self: &Arc<Self>) {
+        if !self.on {
+            return;
+        }
+        let rooms = Arc::clone(self);
+        let every = sweep_every();
+        let _ = std::thread::Builder::new()
+            .name("rooms-sweep".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(every);
+                    let mut inner = rooms.lock();
+                    rooms.sweep(&mut inner, now_ms());
+                }
+            });
     }
 
     /// The descriptors of the five agent tools, in the order of [`TOOLS`].
@@ -235,10 +581,11 @@ impl Rooms {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
         let number = |key: &str| args.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
         let mut inner = self.lock();
+        let now = now_ms();
+        self.sweep(&mut inner, now);
         let actor = inner.subject(&who.id);
         if tool == "room_join" {
             let hash = digest(text("code"));
-            let now = now_ms();
             let found = inner
                 .invites
                 .iter_mut()
@@ -259,14 +606,21 @@ impl Rooms {
                 .join(actor)
                 .and_then(|()| entry.room.goal(actor).map(str::to_owned));
             let coordinator = entry.coordinator == actor;
+            if joined.is_ok() {
+                entry.touched = now;
+            }
+            // FR-3: the change is kept before it is answered.
+            let saved = joined.is_err() || self.keep(&inner, number, &who.name);
             drop(inner);
             return match joined {
                 Ok(goal) => {
                     self.note("ROOM_JOIN", number, &who.name, "ok");
-                    Ok(
-                        json!({ "room": number, "goal": goal, "coordinator": coordinator })
-                            .to_string(),
-                    )
+                    let mut answer =
+                        json!({ "room": number, "goal": goal, "coordinator": coordinator });
+                    if !saved {
+                        answer["warning"] = json!(UNSAVED);
+                    }
+                    Ok(answer.to_string())
                 }
                 Err(e) => Err(format!("{}: {}", words(e).0, words(e).1)),
             };
@@ -336,9 +690,18 @@ impl Rooms {
             },
             _ => Err(Error::Invalid),
         };
+        // FR-3: a change is kept before it is answered; reading the board changes nothing.
+        let changed = answer.is_ok() && tool != "room_board";
+        if changed && let Some(entry) = inner.rooms.get_mut(&number) {
+            entry.touched = now;
+        }
+        let saved = !changed || self.keep(&inner, number, &who.name);
         drop(inner);
         match answer {
-            Ok(value) => {
+            Ok(mut value) => {
+                if !saved {
+                    value["warning"] = json!(UNSAVED);
+                }
                 if tool != "room_board" {
                     self.note(
                         &format!("ROOM_{}", tool[5..].to_ascii_uppercase()),
@@ -388,7 +751,9 @@ impl Rooms {
         let room = frame["room"].as_u64().unwrap_or(0);
         let id = frame["id"].as_u64().filter(|n| *n > 0);
         let mut inner = self.lock();
-        let answer = match kind {
+        let now = now_ms();
+        self.sweep(&mut inner, now);
+        let mut answer = match kind {
             "room:list" => {
                 let rooms: Vec<Value> = inner
                     .rooms
@@ -406,12 +771,12 @@ impl Rooms {
                                 "name": name(m.subject),
                                 "token": entry.members.get(&m.subject).map(|x| x.token.clone()),
                                 "role": m.role,
-                                "state": match m.state { SeatState::Invited => "invited", SeatState::Joined => "joined", SeatState::Revoked => "revoked" },
+                                "state": seat(m.state),
                             })).collect::<Vec<_>>(),
                             "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase) })).collect::<Vec<_>>(),
                             "handoffs": view.handoffs.iter().map(|h| json!({
                                 "next": h.next.0, "source": h.source.0, "to": name(h.to),
-                                "state": match h.state { GrantState::Pending => "pending", GrantState::Delivered => "delivered", GrantState::Cancelled => "cancelled" },
+                                "state": grant(h.state),
                             })).collect::<Vec<_>>(),
                         }))
                     })
@@ -445,6 +810,7 @@ impl Rooms {
                                     goal: text("goal").trim().to_owned(),
                                     coordinator,
                                     members,
+                                    touched: now,
                                 },
                             );
                             match inner.invite(number, &token) {
@@ -564,17 +930,55 @@ impl Rooms {
                 (Err(_), _) => fail("NOT_FOUND", "No such room"),
                 _ => fail("INVALID", "id must be a task number"),
             },
-            // FR-8: a closed room leaves memory with its invitations.
-            "room:close" => match inner.rooms.remove(&room) {
-                Some(mut entry) => {
-                    let _ = entry.room.close(OWNER);
+            // FR-4: a closed or erased room leaves disk, then memory, with its invitations. When its
+            // file will not go, nothing changes and the answer says so: memory stays what the disk is.
+            "room:close" | "room:erase" => {
+                if !inner.rooms.contains_key(&room) {
+                    fail("NOT_FOUND", "No such room")
+                } else if self.store.remove(room).is_err() {
+                    self.note("ROOM_SAVE_FAILED", room, "owner", "erase");
+                    fail(
+                        UNSAVED,
+                        "The state of the room could not be erased from disk; nothing changed",
+                    )
+                } else {
+                    if let Some(mut entry) = inner.rooms.remove(&room) {
+                        let _ = entry.room.close(OWNER);
+                    }
                     inner.invites.retain(|i| i.room != room);
+                    inner.stuck.remove(&room);
                     json!({ "ok": true, "room": room })
                 }
-                None => fail("NOT_FOUND", "No such room"),
-            },
+            }
             _ => fail("INVALID", "Unknown room command"),
         };
+        // FR-3: a change is kept before it is answered; the answer tells when it could not be.
+        let changed = answer["ok"] == true
+            && matches!(
+                kind,
+                "room:open"
+                    | "room:invite"
+                    | "room:handoff"
+                    | "room:cancel"
+                    | "room:revoke"
+                    | "room:accept"
+            );
+        if changed {
+            let number = answer["room"].as_u64().unwrap_or(room);
+            if let Some(entry) = inner.rooms.get_mut(&number) {
+                entry.touched = now;
+            }
+            let mut saved = self.keep(&inner, number, "owner");
+            if kind == "room:open" && self.store.save_last(inner.next_room).is_err() {
+                if saved {
+                    self.note("ROOM_SAVE_FAILED", number, "owner", "write");
+                }
+                saved = false;
+            }
+            if !saved {
+                answer["warning"] = json!(UNSAVED);
+            }
+        }
         drop(inner);
         let outcome = if answer["ok"] == true {
             "ok"

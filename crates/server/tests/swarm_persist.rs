@@ -767,7 +767,8 @@ async fn a_call_after_seven_days_finds_the_abandoned_room_gone() {
         profile.audited("ROOM_EXPIRED"),
         "the audit does not tell ROOM_EXPIRED"
     );
-    let invited = s.invite(neighbour, &b, "Docs").await;
+    let c = s.token("live-c").await;
+    let invited = s.invite(neighbour, &c, "Docs").await;
     assert!(!invited.is_empty(), "the neighbour does not work any more");
     s.stop().await;
 }

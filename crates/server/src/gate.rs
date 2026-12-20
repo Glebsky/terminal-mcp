@@ -441,9 +441,12 @@ impl Settings {
         // What belongs to the server itself. The environment file is located, never read.
         let home = cwd;
         let named = |key: &str| value(key, "").trim_matches(text::js_space).to_owned();
-        // The folders of the history and of the tokens are closed to the tools like server configuration.
+        // The folders of the history, of the tokens and of the rooms are closed to the tools like
+        // server configuration. The rooms' is closed whatever SWARM says: what an earlier run kept
+        // stays there (SPEC-021-rooms-2 FR-3).
         let mut protected = value("PROTECTED_PATHS", "");
-        for dir in history.iter().chain(access.iter()) {
+        let rooms = crate::room_store::default_dir();
+        for dir in history.iter().chain(access.iter()).chain(rooms.iter()) {
             protected = format!("{protected};{}", dir.display());
         }
         let files = Files::new(

@@ -13,6 +13,7 @@ mod jobs;
 mod legacy;
 mod oauth;
 mod preview;
+mod room_store;
 mod rooms;
 mod settings;
 mod terminal;
@@ -171,8 +172,13 @@ async fn run() -> Result<(), Failure> {
     let files = tools.files_handle();
     let access = settings.gate.access.clone();
     access.attach(files.clone());
-    // SPEC-021: the rooms of agents, in memory; their tools only with SWARM=on.
-    let rooms = std::sync::Arc::new(rooms::Rooms::new(access.clone(), settings.gate.swarm));
+    // SPEC-021: the rooms of agents, kept on disk (second slice); their tools only with SWARM=on.
+    let rooms = std::sync::Arc::new(rooms::Rooms::open(
+        access.clone(),
+        settings.gate.swarm,
+        Box::new(room_store::Folder::new(room_store::default_dir())),
+    ));
+    rooms.start_sweeper();
     let tools = if settings.gate.swarm {
         tools.with_rooms(rooms.clone())
     } else {
