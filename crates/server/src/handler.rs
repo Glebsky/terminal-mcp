@@ -840,7 +840,9 @@ impl ServerHandler for NativeTools {
                 .find(|t| *t == args.name)
         {
             let who = self.who(&context);
-            let outcome = rooms.call(who.as_ref(), name, args.arguments.as_ref());
+            let outcome = rooms
+                .call(who.as_ref(), name, args.arguments.as_ref(), &context.ct)
+                .await;
             let block = |text: String| vec![ContentBlock::text(text)];
             return Ok(match outcome {
                 Ok(text) => CallToolResult::success(block(text)),

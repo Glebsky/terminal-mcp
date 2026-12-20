@@ -1,12 +1,13 @@
 //! SPEC-021: rooms of agents over the named and OAuth `mcp:full` tokens (`SWARM=on`). The room
 //! itself is the model in `mcp_terminal_core::swarm`; here live the identities, the invitations,
-//! the five agent tools and the owner's commands on the control pipe. Second slice
-//! (SPEC-021-rooms-2 FR-1, FR-2, FR-3, FR-4, FR-11, FR-13, FR-16): role and coordinator
-//! invitations carry ready-to-paste phrases and bind on the first valid `room_join`; OAuth
-//! `mcp:full` tokens take part alongside named `full` tokens; every change is kept on disk through
-//! [`Store`] before it is answered, never the codes of invitations or the secrets of tokens; a
-//! room leaves disk and memory when the owner closes or erases it, or after seven days without
-//! events, found by the sweep of the server or at the next call.
+//! the six agent tools and the owner's commands on the control pipe. Second slice
+//! (SPEC-021-rooms-2 FR-1..FR-7, FR-11..FR-13, FR-16): role and coordinator invitations carry
+//! ready-to-paste phrases and bind on the first valid `room_join`; OAuth `mcp:full` tokens take
+//! part alongside named `full` tokens; every `room_*` answer and refusal ends with a `next:`
+//! hint; `room_wait` parks without busy polling and wakes at once on events, revocation or close;
+//! a seated token recovers its role card by room number without a code; every change is kept on
+//! disk through [`Store`] before it is answered, never the codes of invitations or the secrets of
+//! tokens.
 use crate::access::{Access, Principal};
 use crate::files::Noted;
 use crate::room_store::Store;
@@ -19,14 +20,17 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
-/// The agent tools, listed only with `SWARM=on` (FR-5).
-pub const TOOLS: [&str; 5] = [
+/// The agent tools, listed only with `SWARM=on` (FR-5, FR-12).
+pub const TOOLS: [&str; 6] = [
     "room_join",
     "room_board",
     "room_assign",
     "room_ack",
     "room_report",
+    "room_wait",
 ];
 /// The owner is the shell on the control pipe, never a token (FR-3).
 const OWNER: Subject = Subject(0);
@@ -40,12 +44,27 @@ const ROOMS: usize = 16;
 const INVITE_MS: u64 = 10 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
 const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// SPEC-021-rooms-2 FR-6: `room_wait` holds up to 45 s per pulse and stops after 5 empty pulses.
+const WAIT_MS: u64 = 45_000;
+const PARK_LIMIT: u32 = 5;
 const ROLE: usize = 96;
 const CLOSED_HISTORY: usize = 256;
 /// SPEC-021-rooms-2 FR-3: what an answer carries when its change could not be kept on disk.
 const UNSAVED: &str = "UNSAVED";
 const INVITE_REFUSAL: &str =
     "INVITE_INVALID: this invitation is unknown, used, expired or not yours";
+
+const NEXT_OFF: &str = "next: режим роя выключен (SWARM=off), остановись";
+const NEXT_INVITE: &str = "next: получить у владельца действующий код приглашения для room_join";
+const NEXT_DENIED: &str = "next: доступ к комнате запрещён, остановись";
+const NEXT_CLOSED: &str = "next: комната закрыта, остановись";
+const NEXT_KEEPALIVE: &str = "next: новых событий пока нет, продолжить ожидание через room_wait";
+const NEXT_PARK_LIMIT: &str = "next: пять пустых ожиданий подряд, завершить ход";
+const NEXT_CHECK: &str = "next: проверить аргументы или состояние комнаты через room_board";
+
+fn with_next(body: &str, next: &str) -> String {
+    format!("{body}\n{next}")
+}
 
 fn now_ms() -> u64 {
     // A test moves the clock of a server that runs by rewriting the file this names.
@@ -73,6 +92,19 @@ fn sweep_every() -> Duration {
         return Duration::from_millis(ms);
     }
     Duration::from_secs(if cfg!(debug_assertions) { 1 } else { 600 })
+}
+
+/// How long one `room_wait` holds before returning `keepalive` (FR-6).
+fn wait_window() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("MCP_ROOMS_WAIT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_millis(WAIT_MS)
 }
 
 fn digest(code: &str) -> String {
@@ -131,6 +163,15 @@ fn words(error: Error) -> (&'static str, &'static str) {
         Error::Conflict => ("CONFLICT", "This id already holds something else"),
         Error::NotReady => ("NOT_READY", "Nothing to act on yet"),
         Error::Limit => ("LIMIT", "The room is full"),
+    }
+}
+
+fn refusal_next(error: Error, entry_next: Option<&str>) -> &'static str {
+    let _ = entry_next;
+    match error {
+        Error::Denied => NEXT_DENIED,
+        Error::Closed => NEXT_CLOSED,
+        Error::Invalid | Error::Conflict | Error::NotReady | Error::Limit => NEXT_CHECK,
     }
 }
 
@@ -199,6 +240,61 @@ struct Entry {
     members: BTreeMap<Subject, Member>,
     /// When the room last changed: seven days later it is erased (SPEC-021-rooms-2 FR-4).
     touched: u64,
+    /// Monotonic event number of this room, kept on disk (SPEC-021-rooms-2 FR-3, FR-6).
+    seq: u64,
+    /// Latest event number directed to each member.
+    member_events: BTreeMap<Subject, u64>,
+    /// Latest event number already delivered to each member by `room_wait`.
+    seen_seq: BTreeMap<Subject, u64>,
+    /// Consecutive empty `room_wait` timeouts per member (in memory only).
+    empty_waits: BTreeMap<Subject, u32>,
+}
+
+impl Entry {
+    fn bump_event(&mut self, target: Subject) -> u64 {
+        if target == UNBOUND_COORDINATOR {
+            return self.seq;
+        }
+        self.seq += 1;
+        self.member_events.insert(target, self.seq);
+        self.seq
+    }
+    fn tasks_json(&self, actor: Subject) -> Result<Vec<Value>, Error> {
+        Ok(self
+            .room
+            .inbox(actor)?
+            .into_iter()
+            .map(|item| {
+                json!({
+                    "id": item.id.0,
+                    "brief": item.brief,
+                    "phase": phase(item.phase),
+                    "from_excerpt": item.origin.map(|o| o.excerpt),
+                })
+            })
+            .collect())
+    }
+    /// SPEC-021-rooms-2 FR-5: one next action for `actor` from its own state only — never another
+    /// member's brief, report or invitation code.
+    fn next_for(&self, actor: Subject) -> String {
+        let Ok(items) = self.room.inbox(actor) else {
+            return NEXT_DENIED.to_owned();
+        };
+        if let Some(item) = items.iter().find(|i| i.phase == Phase::Assigned) {
+            return format!("next: подтвердить задание {} через room_ack", item.id.0);
+        }
+        if let Some(item) = items.iter().find(|i| i.phase == Phase::Received) {
+            return format!(
+                "next: выполнить задание {} и сдать отчёт через room_report",
+                item.id.0
+            );
+        }
+        if self.coordinator == actor {
+            "next: раздать задания через room_assign или ждать события через room_wait".to_owned()
+        } else {
+            "next: ждать задание через room_wait".to_owned()
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -286,13 +382,25 @@ impl Inner {
 }
 
 /// What is kept of a room on disk (SPEC-021-rooms-2 FR-3): the model, the members by token id and
-/// name, and when it last changed. Never a code of an invitation, its hash or a secret of a token.
+/// name, event sequence numbers, and when it last changed. Never a code of an invitation, its hash
+/// or a secret of a token.
 fn kept(number: u64, entry: &Entry) -> Value {
     let s = entry.room.snapshot();
     let members: Vec<Value> = entry
         .members
         .iter()
         .map(|(subject, m)| json!({ "subject": subject.0, "token": m.token, "name": m.name }))
+        .collect();
+    let events: Vec<Value> = entry
+        .members
+        .keys()
+        .map(|subject| {
+            json!({
+                "subject": subject.0,
+                "seq": entry.member_events.get(subject).copied().unwrap_or(0),
+                "seen": entry.seen_seq.get(subject).copied().unwrap_or(0),
+            })
+        })
         .collect();
     let seats: Vec<Value> = s
         .seats
@@ -331,6 +439,8 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "goal": entry.goal,
         "coordinator": entry.coordinator.0,
         "touched_ms": entry.touched,
+        "seq": entry.seq,
+        "events": events,
         "members": members,
         "model": {
             "owner": s.owner.0,
@@ -458,6 +568,22 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
     if expected != seated {
         return None;
     }
+    let mut seq = v["seq"].as_u64().unwrap_or(0);
+    let mut member_events = BTreeMap::new();
+    let mut seen_seq = BTreeMap::new();
+    if let Some(items) = v["events"].as_array() {
+        for item in items {
+            let s = subject(&item["subject"])?;
+            if !members.contains_key(&s) {
+                return None;
+            }
+            let ev = item["seq"].as_u64()?;
+            let seen = item["seen"].as_u64()?;
+            seq = seq.max(ev).max(seen);
+            member_events.insert(s, ev);
+            seen_seq.insert(s, seen);
+        }
+    }
     Some((
         number,
         Entry {
@@ -466,6 +592,10 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             coordinator,
             members,
             touched: v["touched_ms"].as_u64()?,
+            seq,
+            member_events,
+            seen_seq,
+            empty_waits: BTreeMap::new(),
         },
     ))
 }
@@ -506,6 +636,7 @@ pub struct Rooms {
     access: Arc<Access>,
     store: Box<dyn Store>,
     inner: Mutex<Inner>,
+    wake: Notify,
 }
 
 fn fail(code: &str, message: &str) -> Value {
@@ -526,6 +657,7 @@ impl Rooms {
             access,
             store,
             inner: Mutex::new(Inner::default()),
+            wake: Notify::new(),
         };
         if on {
             rooms.restore();
@@ -602,14 +734,18 @@ impl Rooms {
         false
     }
 
-    /// FR-16, AC12: revoking a token in the Tokens panel (`token:revoke`) removes its seats too.
+    /// FR-6, FR-16, AC4, AC12: revoking a token in the Tokens panel (`token:revoke`) removes its
+    /// seats and wakes any parked `room_wait` immediately with `DENIED`.
     pub fn on_token_revoked(&self, token_id: &str) {
         if !self.on {
             return;
         }
-        let mut inner = self.lock();
-        let now = now_ms();
-        self.revoke_token_seats(&mut inner, token_id, now);
+        {
+            let mut inner = self.lock();
+            let now = now_ms();
+            self.revoke_token_seats(&mut inner, token_id, now);
+        }
+        self.wake.notify_waiters();
     }
 
     fn revoke_token_seats(&self, inner: &mut Inner, token_id: &str, now: u64) {
@@ -629,6 +765,7 @@ impl Rooms {
                 && entry.room.revoke(OWNER, subject).is_ok()
             {
                 entry.touched = now;
+                entry.empty_waits.remove(&subject);
                 changed.push(number);
             }
         }
@@ -662,6 +799,7 @@ impl Rooms {
             .filter(|(_, entry)| now.saturating_sub(entry.touched) >= IDLE_MS)
             .map(|(number, _)| *number)
             .collect();
+        let mut erased_any = false;
         for number in due {
             if self.store.remove(number).is_ok() {
                 inner.rooms.remove(&number);
@@ -669,9 +807,13 @@ impl Rooms {
                 inner.stuck.remove(&number);
                 inner.closed_members.remove(&number);
                 self.note("ROOM_EXPIRED", number, "-", "erased");
+                erased_any = true;
             } else if inner.stuck.insert(number) {
                 self.note("ROOM_SAVE_FAILED", number, "-", "erase");
             }
+        }
+        if erased_any {
+            self.wake.notify_waiters();
         }
     }
 
@@ -693,7 +835,7 @@ impl Rooms {
             });
     }
 
-    /// The descriptors of the five agent tools, in the order of [`TOOLS`].
+    /// The descriptors of the six agent tools, in the order of [`TOOLS`] (FR-12).
     pub fn descriptors() -> Vec<Value> {
         let schema = |properties: Value, required: &[&str]| {
             json!({
@@ -707,11 +849,32 @@ impl Rooms {
         let room = json!({ "type": "integer", "minimum": 1, "description": "The room number from room_join" });
         let id = json!({ "type": "integer", "minimum": 1, "description": "The task number; the same number on a retry changes nothing" });
         vec![
-            json!({ "name": "room_join", "description": "Join an agent room with the one-time invitation code the owner gave you. Your own access token decides who you are; the code alone grants nothing.", "inputSchema": schema(json!({ "code": { "type": "string", "minLength": 1, "maxLength": 128 } }), &["code"]) }),
+            json!({
+                "name": "room_join",
+                "description": "Join an agent room with a one-time invitation code (`code`), or recover your existing seat and role card after context loss by passing `room` without a code.",
+                "inputSchema": schema(
+                    json!({
+                        "code": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "room": room,
+                    }),
+                    &[],
+                )
+            }),
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also the names and roles of the members.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
             json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member's name from room_board.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
+            json!({
+                "name": "room_wait",
+                "description": "Wait for your next room event (an assignment, a handoff, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds up to 45 s and answers keepalive, or park_limit after five consecutive empty waits.",
+                "inputSchema": schema(
+                    json!({
+                        "room": room,
+                        "since": { "type": "integer", "minimum": 0, "description": "Optional last event seq you already handled" },
+                    }),
+                    &["room"],
+                )
+            }),
         ]
     }
 
@@ -725,134 +888,22 @@ impl Rooms {
         }
     }
 
-    /// One agent tool. `Err` is the refusal text; nothing changes on a refusal.
-    pub fn call(
+    /// One agent tool. Every answer and refusal ends with a `next:` line (FR-5).
+    pub async fn call(
         &self,
         who: Option<&Principal>,
         tool: &str,
         args: Option<&Map<String, Value>>,
+        cancel: &CancellationToken,
     ) -> Result<String, String> {
         if !self.on {
-            return Err("OFF: rooms are off (SWARM=off)".to_owned());
+            return Err(with_next("OFF: rooms are off (SWARM=off)", NEXT_OFF));
         }
         let empty = Map::new();
         let args = args.unwrap_or(&empty);
-        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
-        let number = |key: &str| args.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
         if tool == "room_join" {
-            // FR-1: tokens without `full` and `MCP_API_KEY` receive the same `INVITE_INVALID`
-            // refusal as an unknown, used or expired code, without touching the roster or invite.
-            let Ok(who) = self.member(who) else {
-                self.note(
-                    "ROOM_JOIN",
-                    0,
-                    who.map_or("-", |w| w.name.as_str()),
-                    "INVITE_INVALID",
-                );
-                return Err(INVITE_REFUSAL.to_owned());
-            };
-            let mut inner = self.lock();
-            let now = now_ms();
-            self.sweep(&mut inner, now);
-            self.sync_revoked(&mut inner, now);
-            let hash = digest(text("code"));
-            let idx = inner.invites.iter().position(|i| {
-                i.hash == hash
-                    && !i.used
-                    && i.expires > now
-                    && match &i.target {
-                        InviteTarget::Bound(expected) => expected == &who.id,
-                        InviteTarget::Coordinator | InviteTarget::Role(_) => true,
-                    }
-            });
-            let Some(idx) = idx else {
-                drop(inner);
-                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
-                return Err(INVITE_REFUSAL.to_owned());
-            };
-            let room_number = inner.invites[idx].room;
-            let target = inner.invites[idx].target.clone();
-            let actor = inner.subject(&who.id);
-            if !inner.rooms.contains_key(&room_number) {
-                inner.invites[idx].used = true;
-                drop(inner);
-                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
-                return Err(INVITE_REFUSAL.to_owned());
-            }
-            let (bound, joined, coordinator) = {
-                let entry = inner.rooms.get_mut(&room_number).expect("room checked");
-                let (bound, outcome) = match target {
-                    InviteTarget::Bound(_) => (false, entry.room.join(actor)),
-                    InviteTarget::Coordinator => {
-                        let res = entry.room.bind_coordinator(OWNER, actor);
-                        if res.is_ok() {
-                            entry.coordinator = actor;
-                            entry.members.insert(
-                                actor,
-                                Member {
-                                    token: who.id.clone(),
-                                    name: who.name.clone(),
-                                },
-                            );
-                        }
-                        (true, res)
-                    }
-                    InviteTarget::Role(role) => {
-                        let res = if entry.room.seat_state(actor).is_none()
-                            && entry.room.seat_count() >= AGENTS
-                        {
-                            Err(Error::Limit)
-                        } else {
-                            entry.room.bind_role(OWNER, actor, &role)
-                        };
-                        if res.is_ok() {
-                            entry.members.insert(
-                                actor,
-                                Member {
-                                    token: who.id.clone(),
-                                    name: who.name.clone(),
-                                },
-                            );
-                        }
-                        (true, res)
-                    }
-                };
-                let joined = outcome.and_then(|()| entry.room.goal(actor).map(str::to_owned));
-                if joined.is_ok() {
-                    entry.touched = now;
-                }
-                (bound, joined, entry.coordinator == actor)
-            };
-            if joined.is_ok() {
-                inner.invites[idx].used = true;
-            }
-            // FR-3: the change is kept before it is answered.
-            let saved = joined.is_err() || self.keep(&inner, room_number, &who.name);
-            drop(inner);
-            return match joined {
-                Ok(goal) => {
-                    if bound {
-                        self.note("ROOM_BIND", room_number, &who.name, "ok");
-                    }
-                    self.note("ROOM_JOIN", room_number, &who.name, "ok");
-                    let mut answer =
-                        json!({ "room": room_number, "goal": goal, "coordinator": coordinator });
-                    if !saved {
-                        answer["warning"] = json!(UNSAVED);
-                    }
-                    Ok(answer.to_string())
-                }
-                Err(e) => {
-                    let (code, message) = words(e);
-                    if bound {
-                        self.note("ROOM_BIND", room_number, &who.name, code);
-                    }
-                    self.note("ROOM_JOIN", room_number, &who.name, code);
-                    Err(format!("{code}: {message}"))
-                }
-            };
+            return self.call_join(who, args);
         }
-
         let who = match self.member(who) {
             Ok(who) => who,
             Err(text) => {
@@ -862,15 +913,207 @@ impl Rooms {
                     who.map_or("-", |w| w.name.as_str()),
                     tool,
                 );
-                return Err(text);
+                return Err(with_next(&text, NEXT_DENIED));
             }
         };
         if !TOOLS.contains(&tool) {
-            return Err("INVALID: Empty or too long text, or a wrong value".to_owned());
+            return Err(with_next(
+                "INVALID: Empty or too long text, or a wrong value",
+                NEXT_CHECK,
+            ));
         }
-        let Some(number) = number("room") else {
-            return Err("INVALID: room must be a room number".to_owned());
+        let Some(number) = number_of(args, "room") else {
+            return Err(with_next("INVALID: room must be a room number", NEXT_CHECK));
         };
+        if tool == "room_wait" {
+            let since = args.get("since").and_then(Value::as_u64);
+            return self.call_wait(&who, number, since, cancel).await;
+        }
+        self.call_sync(&who, tool, number, args)
+    }
+
+    fn call_join(
+        &self,
+        who: Option<&Principal>,
+        args: &Map<String, Value>,
+    ) -> Result<String, String> {
+        // FR-1, FR-7: tokens without `full` and `MCP_API_KEY` receive the same `INVITE_INVALID`
+        // refusal as an unknown, used or expired code, without touching the roster or invite.
+        let Ok(who) = self.member(who) else {
+            self.note(
+                "ROOM_JOIN",
+                0,
+                who.map_or("-", |w| w.name.as_str()),
+                "INVITE_INVALID",
+            );
+            return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
+        };
+        let code_arg = args.get("code").and_then(Value::as_str).unwrap_or_default();
+        // FR-7: without `code`, a token already occupying a role in `room` recovers its role card.
+        if code_arg.is_empty() {
+            let Some(room_number) = number_of(args, "room") else {
+                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+                return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
+            };
+            let mut inner = self.lock();
+            let now = now_ms();
+            self.sweep(&mut inner, now);
+            self.sync_revoked(&mut inner, now);
+            let actor = inner.subject(&who.id);
+            let recovered = inner.rooms.get(&room_number).and_then(|entry| {
+                if entry.room.seat_state(actor) != Some(SeatState::Joined) {
+                    return None;
+                }
+                let goal = entry.room.goal(actor).ok()?.to_owned();
+                let role = entry.room.seat_role(actor).unwrap_or_default().to_owned();
+                let tasks = entry.tasks_json(actor).ok()?;
+                let reports: Vec<Value> = entry
+                    .room
+                    .own_reports(actor)
+                    .ok()?
+                    .into_iter()
+                    .map(|(id, body, offer)| json!({ "id": id.0, "body": body, "offer": offer }))
+                    .collect();
+                let coordinator = entry.coordinator == actor;
+                let next = entry.next_for(actor);
+                let card = json!({
+                    "room": room_number,
+                    "goal": goal,
+                    "role": role,
+                    "coordinator": coordinator,
+                    "tasks": tasks,
+                    "reports": reports,
+                    "leases": [],
+                });
+                Some((card, next))
+            });
+            drop(inner);
+            return match recovered {
+                Some((card, next)) => {
+                    self.note("ROOM_JOIN", room_number, &who.name, "rejoin");
+                    Ok(with_next(&card.to_string(), &next))
+                }
+                None => {
+                    self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+                    Err(with_next(INVITE_REFUSAL, NEXT_INVITE))
+                }
+            };
+        }
+
+        let mut inner = self.lock();
+        let now = now_ms();
+        self.sweep(&mut inner, now);
+        self.sync_revoked(&mut inner, now);
+        let hash = digest(code_arg);
+        let idx = inner.invites.iter().position(|i| {
+            i.hash == hash
+                && !i.used
+                && i.expires > now
+                && match &i.target {
+                    InviteTarget::Bound(expected) => expected == &who.id,
+                    InviteTarget::Coordinator | InviteTarget::Role(_) => true,
+                }
+        });
+        let Some(idx) = idx else {
+            drop(inner);
+            self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+            return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
+        };
+        let room_number = inner.invites[idx].room;
+        let target = inner.invites[idx].target.clone();
+        let actor = inner.subject(&who.id);
+        if !inner.rooms.contains_key(&room_number) {
+            inner.invites[idx].used = true;
+            drop(inner);
+            self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+            return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
+        }
+        let (bound, joined, coordinator, next) = {
+            let entry = inner.rooms.get_mut(&room_number).expect("room checked");
+            let (bound, outcome) = match target {
+                InviteTarget::Bound(_) => (false, entry.room.join(actor)),
+                InviteTarget::Coordinator => {
+                    let res = entry.room.bind_coordinator(OWNER, actor);
+                    if res.is_ok() {
+                        entry.coordinator = actor;
+                        entry.members.insert(
+                            actor,
+                            Member {
+                                token: who.id.clone(),
+                                name: who.name.clone(),
+                            },
+                        );
+                    }
+                    (true, res)
+                }
+                InviteTarget::Role(role) => {
+                    let res = if entry.room.seat_state(actor).is_none()
+                        && entry.room.seat_count() >= AGENTS
+                    {
+                        Err(Error::Limit)
+                    } else {
+                        entry.room.bind_role(OWNER, actor, &role)
+                    };
+                    if res.is_ok() {
+                        entry.members.insert(
+                            actor,
+                            Member {
+                                token: who.id.clone(),
+                                name: who.name.clone(),
+                            },
+                        );
+                    }
+                    (true, res)
+                }
+            };
+            let joined = outcome.and_then(|()| entry.room.goal(actor).map(str::to_owned));
+            if joined.is_ok() {
+                entry.touched = now;
+                entry.empty_waits.remove(&actor);
+            }
+            let next = entry.next_for(actor);
+            (bound, joined, entry.coordinator == actor, next)
+        };
+        if joined.is_ok() {
+            inner.invites[idx].used = true;
+        }
+        let saved = joined.is_err() || self.keep(&inner, room_number, &who.name);
+        drop(inner);
+        match joined {
+            Ok(goal) => {
+                if bound {
+                    self.note("ROOM_BIND", room_number, &who.name, "ok");
+                }
+                self.note("ROOM_JOIN", room_number, &who.name, "ok");
+                let mut answer =
+                    json!({ "room": room_number, "goal": goal, "coordinator": coordinator });
+                if !saved {
+                    answer["warning"] = json!(UNSAVED);
+                }
+                Ok(with_next(&answer.to_string(), &next))
+            }
+            Err(e) => {
+                let (code, message) = words(e);
+                if bound {
+                    self.note("ROOM_BIND", room_number, &who.name, code);
+                }
+                self.note("ROOM_JOIN", room_number, &who.name, code);
+                Err(with_next(
+                    &format!("{code}: {message}"),
+                    refusal_next(e, None),
+                ))
+            }
+        }
+    }
+
+    fn call_sync(
+        &self,
+        who: &Principal,
+        tool: &str,
+        number: u64,
+        args: &Map<String, Value>,
+    ) -> Result<String, String> {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
         let mut inner = self.lock();
         let now = now_ms();
         self.sweep(&mut inner, now);
@@ -882,11 +1125,12 @@ impl Rooms {
                 .get(&number)
                 .is_some_and(|members| members.contains(&actor));
             drop(inner);
-            let (code, message) = if was_member {
-                words(Error::Closed)
+            let (err, next) = if was_member {
+                (Error::Closed, NEXT_CLOSED)
             } else {
-                words(Error::Denied)
+                (Error::Denied, NEXT_DENIED)
             };
+            let (code, message) = words(err);
             if tool != "room_board" {
                 self.note(
                     &format!("ROOM_{}", tool[5..].to_ascii_uppercase()),
@@ -895,23 +1139,12 @@ impl Rooms {
                     code,
                 );
             }
-            return Err(format!("{code}: {message}"));
+            return Err(with_next(&format!("{code}: {message}"), next));
         };
+        let mut notify = false;
         let answer = match tool {
             "room_board" => entry.room.goal(actor).map(str::to_owned).and_then(|goal| {
-                let tasks: Vec<Value> = entry
-                    .room
-                    .inbox(actor)?
-                    .into_iter()
-                    .map(|item| {
-                        json!({
-                            "id": item.id.0,
-                            "brief": item.brief,
-                            "phase": phase(item.phase),
-                            "from_excerpt": item.origin.map(|o| o.excerpt),
-                        })
-                    })
-                    .collect();
+                let tasks = entry.tasks_json(actor)?;
                 let mut board = json!({ "room": number, "goal": goal, "tasks": tasks });
                 if entry.coordinator == actor {
                     board["members"] = entry
@@ -931,40 +1164,75 @@ impl Rooms {
                     .find(|(_, m)| m.name == to)
                     .map(|(s, _)| *s);
                 match (number_of(args, "id"), target) {
-                    (Some(id), Some(target)) => entry
-                        .room
-                        .assign(actor, WorkId(id), target, text("brief"))
-                        .map(|()| json!({ "ok": true, "id": id })),
+                    (Some(id), Some(target)) => {
+                        let res = entry
+                            .room
+                            .assign(actor, WorkId(id), target, text("brief"))
+                            .map(|()| json!({ "ok": true, "id": id }));
+                        if res.is_ok() {
+                            entry.bump_event(target);
+                            entry.empty_waits.remove(&actor);
+                            notify = true;
+                        }
+                        res
+                    }
                     (None, _) => Err(Error::Invalid),
                     (_, None) => Err(Error::Denied),
                 }
             }
             "room_ack" => match number_of(args, "id") {
-                Some(id) => entry
-                    .room
-                    .ack(actor, WorkId(id))
-                    .map(|()| json!({ "ok": true })),
+                Some(id) => {
+                    let res = entry
+                        .room
+                        .ack(actor, WorkId(id))
+                        .map(|()| json!({ "ok": true }));
+                    if res.is_ok() {
+                        entry.empty_waits.remove(&actor);
+                    }
+                    res
+                }
                 None => Err(Error::Invalid),
             },
             "room_report" => match number_of(args, "id") {
                 Some(id) => {
+                    let before_work: BTreeSet<WorkId> = entry
+                        .room
+                        .snapshot()
+                        .work
+                        .into_iter()
+                        .map(|w| w.item.id)
+                        .collect();
                     let offer = args.get("offer").and_then(Value::as_str);
-                    entry
+                    let res = entry
                         .room
                         .submit(actor, WorkId(id), text("body"), offer)
-                        .map(|()| json!({ "ok": true }))
+                        .map(|()| json!({ "ok": true }));
+                    if res.is_ok() {
+                        entry.empty_waits.remove(&actor);
+                        entry.bump_event(entry.coordinator);
+                        for w in entry.room.snapshot().work {
+                            if !before_work.contains(&w.item.id) {
+                                entry.bump_event(w.recipient);
+                            }
+                        }
+                        notify = true;
+                    }
+                    res
                 }
                 None => Err(Error::Invalid),
             },
             _ => Err(Error::Invalid),
         };
-        // FR-3: a change is kept before it is answered; reading the board changes nothing.
+        let next = entry.next_for(actor);
         let changed = answer.is_ok() && tool != "room_board";
         if changed && let Some(entry) = inner.rooms.get_mut(&number) {
             entry.touched = now;
         }
         let saved = !changed || self.keep(&inner, number, &who.name);
         drop(inner);
+        if notify {
+            self.wake.notify_waiters();
+        }
         match answer {
             Ok(mut value) => {
                 if !saved {
@@ -978,7 +1246,7 @@ impl Rooms {
                         "ok",
                     );
                 }
-                Ok(value.to_string())
+                Ok(with_next(&value.to_string(), &next))
             }
             Err(e) => {
                 let (code, message) = words(e);
@@ -988,9 +1256,152 @@ impl Rooms {
                     &who.name,
                     code,
                 );
-                Err(format!("{code}: {message}"))
+                Err(with_next(
+                    &format!("{code}: {message}"),
+                    refusal_next(e, Some(&next)),
+                ))
             }
         }
+    }
+
+    /// SPEC-021-rooms-2 FR-6: waits for an event in `number` without busy polling.
+    async fn call_wait(
+        &self,
+        who: &Principal,
+        number: u64,
+        since: Option<u64>,
+        cancel: &CancellationToken,
+    ) -> Result<String, String> {
+        let deadline = tokio::time::Instant::now() + wait_window();
+        loop {
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            if !self.access.still(&who.id) {
+                self.note("ROOM_WAIT", number, &who.name, "DENIED");
+                return Err(with_next("DENIED: Not allowed in this room", NEXT_DENIED));
+            }
+            {
+                let mut inner = self.lock();
+                let now = now_ms();
+                self.sweep(&mut inner, now);
+                self.sync_revoked(&mut inner, now);
+                let actor = inner.subject(&who.id);
+                let Some(entry) = inner.rooms.get_mut(&number) else {
+                    let was_member = inner
+                        .closed_members
+                        .get(&number)
+                        .is_some_and(|members| members.contains(&actor));
+                    drop(inner);
+                    let (err, next) = if was_member {
+                        (Error::Closed, NEXT_CLOSED)
+                    } else {
+                        (Error::Denied, NEXT_DENIED)
+                    };
+                    let (code, message) = words(err);
+                    self.note("ROOM_WAIT", number, &who.name, code);
+                    return Err(with_next(&format!("{code}: {message}"), next));
+                };
+                if entry.room.seat_state(actor) != Some(SeatState::Joined) {
+                    drop(inner);
+                    let (code, message) = words(Error::Denied);
+                    self.note("ROOM_WAIT", number, &who.name, code);
+                    return Err(with_next(&format!("{code}: {message}"), NEXT_DENIED));
+                }
+                let baseline =
+                    since.unwrap_or_else(|| entry.seen_seq.get(&actor).copied().unwrap_or(0));
+                let latest = entry.member_events.get(&actor).copied().unwrap_or(0);
+                if latest > baseline {
+                    entry.seen_seq.insert(actor, latest);
+                    entry.empty_waits.remove(&actor);
+                    let tasks = entry.tasks_json(actor).unwrap_or_default();
+                    let next = entry.next_for(actor);
+                    let saved = self.keep(&inner, number, &who.name);
+                    drop(inner);
+                    self.note("ROOM_WAIT", number, &who.name, "event");
+                    let mut out = json!({
+                        "room": number,
+                        "status": "event",
+                        "seq": latest,
+                        "tasks": tasks,
+                    });
+                    if !saved {
+                        out["warning"] = json!(UNSAVED);
+                    }
+                    return Ok(with_next(&out.to_string(), &next));
+                }
+            }
+
+            if tokio::time::Instant::now() >= deadline {
+                return self.finish_empty_wait(who, number);
+            }
+
+            tokio::select! {
+                () = &mut notified => continue,
+                () = tokio::time::sleep_until(deadline) => {
+                    return self.finish_empty_wait(who, number);
+                }
+                () = cancel.cancelled() => {
+                    self.note("ROOM_WAIT", number, &who.name, "CANCELLED");
+                    return Err(with_next("DENIED: Wait cancelled", NEXT_DENIED));
+                }
+            }
+        }
+    }
+
+    fn finish_empty_wait(&self, who: &Principal, number: u64) -> Result<String, String> {
+        if !self.access.still(&who.id) {
+            self.note("ROOM_WAIT", number, &who.name, "DENIED");
+            return Err(with_next("DENIED: Not allowed in this room", NEXT_DENIED));
+        }
+        let mut inner = self.lock();
+        let now = now_ms();
+        self.sweep(&mut inner, now);
+        self.sync_revoked(&mut inner, now);
+        let actor = inner.subject(&who.id);
+        let Some(entry) = inner.rooms.get_mut(&number) else {
+            let was_member = inner
+                .closed_members
+                .get(&number)
+                .is_some_and(|members| members.contains(&actor));
+            drop(inner);
+            let (err, next) = if was_member {
+                (Error::Closed, NEXT_CLOSED)
+            } else {
+                (Error::Denied, NEXT_DENIED)
+            };
+            let (code, message) = words(err);
+            self.note("ROOM_WAIT", number, &who.name, code);
+            return Err(with_next(&format!("{code}: {message}"), next));
+        };
+        if entry.room.seat_state(actor) != Some(SeatState::Joined) {
+            drop(inner);
+            let (code, message) = words(Error::Denied);
+            self.note("ROOM_WAIT", number, &who.name, code);
+            return Err(with_next(&format!("{code}: {message}"), NEXT_DENIED));
+        }
+        let count = {
+            let slot = entry.empty_waits.entry(actor).or_insert(0);
+            *slot += 1;
+            *slot
+        };
+        let seq = entry.member_events.get(&actor).copied().unwrap_or(0);
+        let (status, next) = if count >= PARK_LIMIT {
+            entry.empty_waits.remove(&actor);
+            ("park_limit", NEXT_PARK_LIMIT)
+        } else {
+            ("keepalive", NEXT_KEEPALIVE)
+        };
+        drop(inner);
+        self.note("ROOM_WAIT", number, &who.name, status);
+        let out = json!({
+            "room": number,
+            "status": status,
+            "seq": seq,
+            "empty_waits": count,
+        });
+        Ok(with_next(&out.to_string(), next))
     }
 
     /// A live named or OAuth token with the full right, for the owner's explicit choices: `(id, name)`.
@@ -1022,6 +1433,7 @@ impl Rooms {
         let now = now_ms();
         self.sweep(&mut inner, now);
         self.sync_revoked(&mut inner, now);
+        let mut notify = false;
         let mut answer = match kind {
             "room:list" => {
                 let rooms: Vec<Value> = inner
@@ -1062,7 +1474,7 @@ impl Rooms {
             "room:open" => {
                 let roles = match parse_open_roles(frame.get("roles")) {
                     Ok(roles) => roles,
-                    Err(err) => return self.finish_owner(inner, kind, room, err),
+                    Err(err) => return self.finish_owner(inner, kind, room, err, false),
                 };
                 if inner.rooms.len() >= ROOMS {
                     fail("LIMIT", "Too many rooms are open")
@@ -1137,6 +1549,10 @@ impl Rooms {
                                                 coordinator: coord_subject,
                                                 members,
                                                 touched: now,
+                                                seq: 0,
+                                                member_events: BTreeMap::new(),
+                                                seen_seq: BTreeMap::new(),
+                                                empty_waits: BTreeMap::new(),
                                             },
                                         );
                                         let phrase = phrase_for(&code, "coordinator", text("lang"));
@@ -1199,6 +1615,7 @@ impl Rooms {
                                         "INVALID",
                                         "The member must be a live access token with the full right",
                                     ),
+                                    false,
                                 );
                             };
                             let subject = inner.subject(&token);
@@ -1278,7 +1695,11 @@ impl Rooms {
                             excerpt: text("excerpt"),
                         };
                         match entry.room.handoff(OWNER, plan, mode) {
-                            Ok(Transfer::Delivered) => json!({ "ok": true, "state": "delivered" }),
+                            Ok(Transfer::Delivered) => {
+                                entry.bump_event(to);
+                                notify = true;
+                                json!({ "ok": true, "state": "delivered" })
+                            }
                             Ok(Transfer::Waiting) => json!({ "ok": true, "state": "waiting" }),
                             Err(e) => model(e),
                         }
@@ -1300,25 +1721,32 @@ impl Rooms {
                     .as_str()
                     .and_then(|t| inner.subjects.get(t).copied());
                 match (inner.entry(room), subject) {
-                    (Ok(entry), Some(subject)) => entry
-                        .room
-                        .revoke(OWNER, subject)
-                        .map_or_else(model, |()| json!({ "ok": true })),
+                    (Ok(entry), Some(subject)) => match entry.room.revoke(OWNER, subject) {
+                        Ok(()) => {
+                            entry.empty_waits.remove(&subject);
+                            notify = true;
+                            json!({ "ok": true })
+                        }
+                        Err(e) => model(e),
+                    },
                     (Err(_), _) => fail("NOT_FOUND", "No such room"),
                     _ => fail("INVALID", "token is not in this room"),
                 }
             }
             "room:accept" => match (inner.entry(room), id) {
-                (Ok(entry), Some(id)) => entry
-                    .room
-                    .accept(OWNER, WorkId(id))
-                    .map_or_else(model, |()| json!({ "ok": true })),
+                (Ok(entry), Some(id)) => match entry.room.accept(OWNER, WorkId(id)) {
+                    Ok(()) => {
+                        entry.bump_event(entry.coordinator);
+                        notify = true;
+                        json!({ "ok": true })
+                    }
+                    Err(e) => model(e),
+                },
                 (Err(_), _) => fail("NOT_FOUND", "No such room"),
                 _ => fail("INVALID", "id must be a task number"),
             },
-            // FR-4, FR-13: a closed or erased room leaves disk, then memory, with its invitations.
-            // `room:close` remembers only which joined subjects sat in the room (in memory, no room
-            // text), so their later `room_*` calls receive `CLOSED`.
+            // FR-4, FR-6, FR-13: a closed or erased room leaves disk, then memory, with its
+            // invitations, and wakes any parked `room_wait` immediately.
             "room:close" | "room:erase" => {
                 if !inner.rooms.contains_key(&room) {
                     fail("NOT_FOUND", "No such room")
@@ -1358,12 +1786,12 @@ impl Rooms {
                     }
                     inner.invites.retain(|i| i.room != room);
                     inner.stuck.remove(&room);
+                    notify = true;
                     json!({ "ok": true, "room": room })
                 }
             }
             _ => fail("INVALID", "Unknown room command"),
         };
-        // FR-3: a change is kept before it is answered; the answer tells when it could not be.
         let changed = answer["ok"] == true
             && matches!(
                 kind,
@@ -1390,7 +1818,7 @@ impl Rooms {
                 answer["warning"] = json!(UNSAVED);
             }
         }
-        self.finish_owner(inner, kind, room, answer)
+        self.finish_owner(inner, kind, room, answer, notify)
     }
 
     fn finish_owner(
@@ -1399,8 +1827,12 @@ impl Rooms {
         kind: &str,
         room: u64,
         answer: Value,
+        notify: bool,
     ) -> Value {
         drop(inner);
+        if notify {
+            self.wake.notify_waiters();
+        }
         let outcome = if answer["ok"] == true {
             "ok"
         } else {

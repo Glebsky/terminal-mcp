@@ -453,8 +453,29 @@ impl Room {
     pub fn seat_state(&self, subject: Subject) -> Option<SeatState> {
         self.seats.get(&subject).map(|s| s.state)
     }
+    pub fn seat_role(&self, subject: Subject) -> Option<&str> {
+        self.seats.get(&subject).map(|s| s.role.as_str())
+    }
     pub fn seat_count(&self) -> usize {
         self.seats.len()
+    }
+    /// SPEC-021-rooms-2 FR-7: a joined member's own submitted reports `(id, body, offer)`, for
+    /// restoring its role card after context loss; never reveals another member's report.
+    pub fn own_reports(
+        &self,
+        actor: Subject,
+    ) -> Result<Vec<(WorkId, String, Option<String>)>, Error> {
+        self.member(actor)?;
+        Ok(self
+            .work
+            .values()
+            .filter(|w| w.recipient == actor)
+            .filter_map(|w| {
+                w.report
+                    .as_ref()
+                    .map(|r| (w.item.id, r.body.clone(), r.offer.clone()))
+            })
+            .collect())
     }
     /// SPEC-021-rooms-2 FR-13: claims an unredeemed coordinator seat on the first valid `room_join`.
     pub fn bind_coordinator(&mut self, actor: Subject, coordinator: Subject) -> Result<(), Error> {
