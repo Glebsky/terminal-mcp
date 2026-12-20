@@ -1,12 +1,15 @@
-//! SPEC-021-rooms-2 FR-3: where the rooms are kept between runs of the server. One file per room and
-//! a small index with the latest room number given, each written whole to a temporary file and renamed over
-//! the old one, in `%LOCALAPPDATA%\MCP Terminal Data\rooms` beside the tokens and the history. The
-//! rooms reach it only through [`Store`], so the file can later become something else. Nothing
-//! secret is ever given to it: codes of invitations and secrets of tokens stay in memory.
+//! SPEC-021-rooms-2 FR-3: where the rooms are kept between runs of the server. The rooms reach it
+//! only through [`Store`]: [`Folder`] keeps one file per room and a small index with the latest room
+//! number given in `%LOCALAPPDATA%\MCP Terminal Data\rooms`, beside the tokens and the history,
+//! each written whole to a temporary file and renamed over the old one; [`Memory`] keeps the same in
+//! memory. Nothing secret is ever given to a store: codes of invitations and secrets of tokens stay
+//! with the rooms.
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const INDEX: &str = "index.json";
 
@@ -35,10 +38,69 @@ pub trait Store: Send + Sync {
     fn load(&self) -> Loaded;
     /// Keeps one room, replacing what was kept of it, whole or not at all.
     fn save(&self, room: u64, state: &Value) -> io::Result<()>;
-    /// Forgets one room; a room that was never kept is forgotten already.
+    /// Forgets one room, with every copy of it; a room that was never kept is forgotten already.
+    /// On an error the last whole copy stays where it was.
     fn remove(&self, room: u64) -> io::Result<()>;
     /// Keeps the latest room number given, so that a number is never given twice.
     fn save_last(&self, last_room: u64) -> io::Result<()>;
+}
+
+/// One store shared, as a test shares one between two runs of the rooms.
+impl<T: Store + ?Sized> Store for Arc<T> {
+    fn load(&self) -> Loaded {
+        (**self).load()
+    }
+    fn save(&self, room: u64, state: &Value) -> io::Result<()> {
+        (**self).save(room, state)
+    }
+    fn remove(&self, room: u64) -> io::Result<()> {
+        (**self).remove(room)
+    }
+    fn save_last(&self, last_room: u64) -> io::Result<()> {
+        (**self).save_last(last_room)
+    }
+}
+
+/// The rooms kept in memory only, gone with the process: what any other keeper has to do, and the
+/// store of the tests.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Default)]
+pub struct Memory {
+    kept: Mutex<(BTreeMap<u64, Value>, u64)>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl Memory {
+    fn kept(&self) -> std::sync::MutexGuard<'_, (BTreeMap<u64, Value>, u64)> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Store for Memory {
+    fn load(&self) -> Loaded {
+        let kept = self.kept();
+        Loaded {
+            rooms: kept
+                .0
+                .iter()
+                .map(|(room, state)| (*room, state.clone()))
+                .collect(),
+            last_room: kept.1,
+            unreadable: 0,
+        }
+    }
+    fn save(&self, room: u64, state: &Value) -> io::Result<()> {
+        self.kept().0.insert(room, state.clone());
+        Ok(())
+    }
+    fn remove(&self, room: u64) -> io::Result<()> {
+        self.kept().0.remove(&room);
+        Ok(())
+    }
+    fn save_last(&self, last_room: u64) -> io::Result<()> {
+        self.kept().1 = last_room;
+        Ok(())
+    }
 }
 
 /// A folder of files; without a folder nothing can be kept and every write fails.
@@ -55,15 +117,17 @@ impl Folder {
             .as_deref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no folder for the rooms"))
     }
-    /// The whole value to a temporary file, then renamed over the old one.
+    /// The whole value to a temporary file, then renamed over the old one. A temporary file that is
+    /// not renamed is taken away again: it may hold a room.
     fn write(&self, name: &str, value: &Value) -> io::Result<()> {
         let dir = self.dir()?;
         fs::create_dir_all(dir)?;
         let temporary = dir.join(format!("{name}.tmp"));
-        fs::write(&temporary, value.to_string())?;
-        fs::rename(&temporary, dir.join(name)).inspect_err(|_| {
-            let _ = fs::remove_file(&temporary);
-        })
+        fs::write(&temporary, value.to_string())
+            .and_then(|()| fs::rename(&temporary, dir.join(name)))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&temporary);
+            })
     }
 }
 
@@ -112,10 +176,15 @@ impl Store for Folder {
         let Ok(dir) = self.dir() else {
             return Ok(());
         };
-        match fs::remove_file(dir.join(room_file(room))) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
+        // First the temporary file an interrupted write may have left, then the room itself: when
+        // either will not go, the last whole copy of the room is still where it was.
+        for name in [format!("{}.tmp", room_file(room)), room_file(room)] {
+            match fs::remove_file(dir.join(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
+        Ok(())
     }
     fn save_last(&self, last_room: u64) -> io::Result<()> {
         self.write(INDEX, &json!({ "version": 1, "last_room": last_room }))
@@ -133,23 +202,71 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn rooms_and_the_latest_number_come_back_and_a_removed_room_does_not() {
-        let dir = folder("back");
-        let store = Folder::new(Some(dir.clone()));
+    /// What both stores must do alike.
+    fn keeps_and_forgets(store: &dyn Store) {
         store.save(1, &json!({ "room": 1 })).unwrap();
         store.save(2, &json!({ "room": 2 })).unwrap();
         store.save(2, &json!({ "room": 2, "again": true })).unwrap();
         store.save_last(3).unwrap();
         store.remove(1).unwrap();
         store.remove(1).unwrap();
-        // Left by an interrupted write: never taken for a room.
-        fs::write(dir.join("room-4.json.tmp"), "{").unwrap();
-        fs::write(dir.join("room-5.json"), "not json").unwrap();
         let loaded = store.load();
         assert_eq!(loaded.rooms, vec![(2, json!({ "room": 2, "again": true }))]);
         assert_eq!(loaded.last_room, 3);
+    }
+
+    #[test]
+    fn memory_keeps_and_forgets_like_a_folder() {
+        let memory = Arc::new(Memory::default());
+        keeps_and_forgets(&memory);
+        // A second run on the same memory finds what the first one kept.
+        let again: Box<dyn Store> = Box::new(Arc::clone(&memory));
+        assert_eq!(again.load().rooms.len(), 1);
+        assert_eq!(again.load().unreadable, 0);
+    }
+
+    #[test]
+    fn a_folder_keeps_and_forgets_and_skips_what_is_not_a_room() {
+        let dir = folder("back");
+        let store = Folder::new(Some(dir.clone()));
+        keeps_and_forgets(&store);
+        // Left by an interrupted write: never taken for a room; a broken room is counted.
+        fs::write(dir.join("room-4.json.tmp"), "{").unwrap();
+        fs::write(dir.join("room-5.json"), "not json").unwrap();
+        let loaded = store.load();
+        assert_eq!(loaded.rooms.len(), 1);
         assert_eq!(loaded.unreadable, 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_a_room_takes_the_copy_an_interrupted_write_left_and_spares_its_neighbour() {
+        let dir = folder("interrupted");
+        let store = Folder::new(Some(dir.clone()));
+        store.save(1, &json!({ "room": 1 })).unwrap();
+        store.save(2, &json!({ "room": 2 })).unwrap();
+        // A write of room 1 that never came to its rename, and one of the neighbour.
+        fs::write(dir.join("room-1.json.tmp"), r#"{"room":1,"newer":true}"#).unwrap();
+        fs::write(dir.join("room-2.json.tmp"), r#"{"room":2,"newer":true}"#).unwrap();
+        store.remove(1).unwrap();
+        assert!(!dir.join("room-1.json").exists());
+        assert!(!dir.join("room-1.json.tmp").exists());
+        assert!(dir.join("room-2.json").exists());
+        assert!(dir.join("room-2.json.tmp").exists());
+        assert_eq!(store.load().rooms, vec![(2, json!({ "room": 2 }))]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_no_temporary_file_and_the_old_copy_whole() {
+        let dir = folder("failed");
+        let store = Folder::new(Some(dir.clone()));
+        store.save(3, &json!({ "room": 3 })).unwrap();
+        // The rename cannot replace a folder: the write fails after the temporary file was made.
+        fs::create_dir_all(dir.join("room-4.json")).unwrap();
+        assert!(store.save(4, &json!({ "room": 4 })).is_err());
+        assert!(!dir.join("room-4.json.tmp").exists());
+        assert_eq!(store.load().rooms, vec![(3, json!({ "room": 3 }))]);
         let _ = fs::remove_dir_all(&dir);
     }
 

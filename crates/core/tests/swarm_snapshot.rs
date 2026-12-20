@@ -4,6 +4,9 @@ use mcp_terminal_core::swarm::{
     Approval, Error, GrantState, Plan, Room, Snapshot, Subject, WorkId,
 };
 
+/// One way to break a snapshot.
+type Break = fn(&mut Snapshot);
+
 const OWNER: Subject = Subject(0);
 const A: Subject = Subject(1);
 const B: Subject = Subject(2);
@@ -61,7 +64,7 @@ fn a_restored_room_is_the_room_it_was_and_goes_on() {
 #[test]
 fn a_snapshot_the_model_could_not_have_made_is_refused() {
     let kept = busy().snapshot();
-    let cases: [(&str, fn(&mut Snapshot)); 10] = [
+    let cases: [(&str, Break); 10] = [
         ("an empty goal", |s| s.goal = " ".into()),
         ("the owner as coordinator", |s| s.coordinator = s.owner),
         ("no seat for the coordinator", |s| {
