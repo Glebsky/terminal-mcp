@@ -271,6 +271,30 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn a_write_that_fails_keeps_the_last_whole_copy_of_the_same_room() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = folder("held");
+        let store = Folder::new(Some(dir.clone()));
+        store.save(3, &json!({ "room": 3, "version": 1 })).unwrap();
+        // Held open without leave to delete (FILE_SHARE_READ only): the rename over it fails after
+        // the temporary file was made.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(dir.join("room-3.json"))
+            .unwrap();
+        assert!(store.save(3, &json!({ "room": 3, "version": 2 })).is_err());
+        assert!(!dir.join("room-3.json.tmp").exists());
+        drop(held);
+        assert_eq!(
+            store.load().rooms,
+            vec![(3, json!({ "room": 3, "version": 1 }))]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn without_a_folder_nothing_is_kept_and_nothing_breaks() {
         let store = Folder::new(None);
         assert!(store.save(1, &json!({})).is_err());
