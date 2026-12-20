@@ -256,17 +256,24 @@ impl OAuth {
             .find(|c| c["client_id"] == id)
             .cloned()
     }
-    /// A pair of tokens for a client: the access token is a named token of kind `oauth`.
+    /// A pair of tokens for a client: the access token is a named token of kind `oauth`. On a
+    /// refresh, the same named token `id` gets a fresh secret and expiry (SPEC-021-rooms-2 FR-16).
     fn pair(
         &self,
         client_id: &str,
         name: &str,
         full: bool,
-        family: Option<String>,
+        continuing: Option<(String, &str)>,
     ) -> Option<Value> {
-        let (secret, token_id) = self.access.issue(name, !full, ACCESS_MS)?;
+        let (family, (secret, token_id)) = match continuing {
+            Some((family, existing_id)) => (
+                family,
+                self.access
+                    .refresh_oauth(existing_id, name, !full, ACCESS_MS)?,
+            ),
+            None => (random(12)?, self.access.issue(name, !full, ACCESS_MS)?),
+        };
         let refresh = format!("mtr_{}", random(32)?);
-        let family = family.unwrap_or_else(|| random(12).unwrap_or_default());
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
         let mut next = state.clone();
@@ -731,7 +738,7 @@ async fn token(State(o): State<Arc<OAuth>>, headers: HeaderMap, body: Bytes) -> 
             }
             o.mark_used(&given);
             let full = record["full"] == true;
-            match o.pair(get("client_id"), &name, full, Some(family)) {
+            match o.pair(get("client_id"), &name, full, Some((family, token_id))) {
                 Some(pair) => {
                     o.audit(
                         "OAUTH_REFRESH",

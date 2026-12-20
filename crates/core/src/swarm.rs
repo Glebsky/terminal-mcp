@@ -450,6 +450,64 @@ impl Room {
         self.seats.get_mut(&actor).ok_or(Error::Denied)?.state = SeatState::Joined;
         Ok(())
     }
+    pub fn seat_state(&self, subject: Subject) -> Option<SeatState> {
+        self.seats.get(&subject).map(|s| s.state)
+    }
+    pub fn seat_count(&self) -> usize {
+        self.seats.len()
+    }
+    /// SPEC-021-rooms-2 FR-13: claims an unredeemed coordinator seat on the first valid `room_join`.
+    pub fn bind_coordinator(&mut self, actor: Subject, coordinator: Subject) -> Result<(), Error> {
+        self.owner(actor)?;
+        self.live()?;
+        if coordinator == self.owner {
+            return Err(Error::Invalid);
+        }
+        match self.seats.get(&coordinator).map(|s| s.state) {
+            Some(SeatState::Revoked) => return Err(Error::Denied),
+            Some(_) => return Err(Error::Conflict),
+            None => {}
+        }
+        if self.seats.get(&self.coordinator).map(|s| s.state) != Some(SeatState::Invited) {
+            return Err(Error::Conflict);
+        }
+        let placeholder = self.coordinator;
+        self.seats.remove(&placeholder);
+        self.coordinator = coordinator;
+        self.seats.insert(
+            coordinator,
+            Seat {
+                role: "coordinator".into(),
+                state: SeatState::Joined,
+            },
+        );
+        Ok(())
+    }
+    /// SPEC-021-rooms-2 FR-1: claims an unredeemed role invitation on the first valid `room_join`.
+    pub fn bind_role(&mut self, actor: Subject, subject: Subject, role: &str) -> Result<(), Error> {
+        self.owner(actor)?;
+        self.live()?;
+        if subject == self.owner || role == "coordinator" {
+            return Err(Error::Invalid);
+        }
+        text(role, 96)?;
+        match self.seats.get(&subject).map(|s| s.state) {
+            Some(SeatState::Revoked) => return Err(Error::Denied),
+            Some(_) => return Err(Error::Conflict),
+            None => {}
+        }
+        if self.seats.len() >= MAX_MEMBERS {
+            return Err(Error::Limit);
+        }
+        self.seats.insert(
+            subject,
+            Seat {
+                role: role.into(),
+                state: SeatState::Joined,
+            },
+        );
+        Ok(())
+    }
     pub fn goal(&self, actor: Subject) -> Result<&str, Error> {
         self.member(actor)?;
         Ok(&self.goal)

@@ -375,6 +375,63 @@ impl Access {
         );
         Some((secret, id))
     }
+    /// SPEC-015 FR-9, SPEC-021-rooms-2 FR-16: rotates the access secret and expiry of an existing
+    /// unrevoked `oauth` named token `id` so hourly OAuth refresh keeps the same token identity
+    /// while `token:revoke` stops both access and refresh at once.
+    pub fn refresh_oauth(
+        &self,
+        id: &str,
+        name: &str,
+        read_only: bool,
+        ttl_ms: u64,
+    ) -> Option<(String, String)> {
+        if !self.on() || id.is_empty() {
+            return None;
+        }
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).ok()?;
+        let secret = format!(
+            "mt_{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random)
+        );
+        let now = now_ms();
+        let scope = if read_only { "read" } else { "full" };
+        let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if tokens
+            .iter()
+            .any(|t| t["id"] == id && !t["revoked_at_ms"].is_null())
+        {
+            return None;
+        }
+        let mut next: Vec<Value> = tokens
+            .iter()
+            .filter(|t| {
+                t["id"] == id
+                    || t["kind"] != "oauth"
+                    || t["expires_at_ms"]
+                        .as_u64()
+                        .is_some_and(|end| end + KEEP_OAUTH_MS > now)
+            })
+            .cloned()
+            .collect();
+        if let Some(existing) = next.iter_mut().find(|t| t["id"] == id) {
+            existing["name"] = json!(name);
+            existing["kind"] = json!("oauth");
+            existing["hash"] = json!(digest(&secret));
+            existing["scope"] = json!(scope);
+            existing["expires_at_ms"] = json!(now + ttl_ms);
+        } else {
+            next.push(json!({
+                "id": id, "name": name, "kind": "oauth", "hash": digest(&secret), "scope": scope,
+                "limit_per_min": DEFAULT_LIMIT, "created_at_ms": now, "expires_at_ms": now + ttl_ms,
+                "revoked_at_ms": null,
+            }));
+        }
+        self.save(&next).ok()?;
+        *tokens = next;
+        drop(tokens);
+        Some((secret, id.to_owned()))
+    }
     /// Whether the owner revoked the token `id`; an ended or pruned one is not revoked.
     pub fn revoked(&self, id: &str) -> bool {
         let tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());

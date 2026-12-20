@@ -465,7 +465,14 @@ pub fn watch_parent(
                             .as_str()
                             .is_some_and(|k| k.starts_with("room:"));
                         let answer = if token {
-                            access.command(&frame)
+                            let out = access.command(&frame);
+                            if frame["type"] == "token:revoke"
+                                && out["ok"] == true
+                                && let Some(id) = frame["id"].as_str()
+                            {
+                                rooms.on_token_revoked(id);
+                            }
+                            out
                         } else if room {
                             rooms.command(&frame)
                         } else {

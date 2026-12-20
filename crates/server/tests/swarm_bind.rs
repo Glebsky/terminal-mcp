@@ -1066,9 +1066,10 @@ async fn phrases_from_room_open_seat_the_coordinator_and_workers_and_close_ends_
         .expect("worker 1 reads board");
     assert!(board_w1.contains(BRIEF_MARK), "worker 1 board: {board_w1}");
 
-    // Manual coordinator selection (first-slice option) remains bound to the chosen token.
+    // Manual coordinator selection (first-slice option) remains bound to the chosen token, and
+    // phrases follow the shell's UI language (`en`, `uk`, `ru`, FR-2).
     let manual_open = s
-        .control(json!({ "type": "room:open", "coordinator": manual.id, "goal": NEIGHBOUR }))
+        .control(json!({ "type": "room:open", "coordinator": manual.id, "goal": NEIGHBOUR, "lang": "en" }))
         .await;
     assert_eq!(
         manual_open["ok"],
@@ -1080,6 +1081,31 @@ async fn phrases_from_room_open_seat_the_coordinator_and_workers_and_close_ends_
         .as_str()
         .expect("manual coordinator code")
         .to_owned();
+    let manual_phrase = manual_open["phrase"]
+        .as_str()
+        .expect("manual coordinator phrase");
+    assert_phrase(manual_phrase, &manual_code, "English coordinator phrase");
+    assert!(
+        manual_phrase.starts_with("Join the agent room"),
+        "lang=en must return an English phrase"
+    );
+    let manual_room = manual_open["room"].as_u64().expect("manual room number");
+    let uk_invite = s
+        .control(json!({ "type": "room:invite", "room": manual_room, "role": "QA", "lang": "uk" }))
+        .await;
+    assert_eq!(
+        uk_invite["ok"],
+        true,
+        "uk room:invite: {}",
+        shown(&uk_invite)
+    );
+    let uk_code = uk_invite["code"].as_str().expect("uk code");
+    let uk_phrase = uk_invite["phrase"].as_str().expect("uk phrase");
+    assert_phrase(uk_phrase, uk_code, "Ukrainian role phrase");
+    assert!(
+        uk_phrase.starts_with("Увійди до кімнати агентів"),
+        "lang=uk must return a Ukrainian phrase"
+    );
     let wrong_manual = s
         .call(&outsider, "room_join", json!({ "code": manual_code }))
         .await;
@@ -1215,6 +1241,34 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
         board_before.contains(BRIEF_MARK),
         "OAuth board before refresh: {board_before}"
     );
+
+    // A second OAuth mcp:full client with the exact same display name ("Web Full") does NOT share
+    // the seat: binding is to the named token id, never to the display name.
+    let oauth_twin = s.oauth_client("Web Full", "mcp:full offline_access").await;
+    let twin_probe = s
+        .call_secret(
+            &oauth_twin.access_token,
+            "room_board",
+            json!({ "room": room }),
+        )
+        .await;
+    assert!(
+        twin_probe.as_ref().is_err_and(|e| e.starts_with("DENIED")),
+        "a second OAuth client with the same display name must not share the seat: {twin_probe:?}"
+    );
+    // Revoke the twin first so token:list check below sees only the seated Web Full live token.
+    let pre_tokens = s.control(json!({ "type": "token:list" })).await;
+    let twin_id = pre_tokens["tokens"]
+        .as_array()
+        .expect("tokens")
+        .iter()
+        .filter(|t| t["name"] == "Web Full" && t["kind"] == "oauth" && t["live"] == true)
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .next_back()
+        .expect("twin token id");
+    let _ = s
+        .control(json!({ "type": "token:revoke", "id": twin_id }))
+        .await;
 
     // Standard OAuth refresh issues a new access_token and refresh_token; seat and task remain.
     let first_access = oauth_full.access_token.clone();

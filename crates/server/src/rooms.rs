@@ -1,9 +1,12 @@
-//! SPEC-021: rooms of agents over the named tokens (`SWARM=on`). The room itself is the model in
-//! `mcp_terminal_core::swarm`; here live the identities, the invitations, the five agent tools and
-//! the owner's commands on the control pipe. Second slice (SPEC-021-rooms-2 FR-3, FR-4): every
-//! change is kept on disk through [`Store`] before it is answered, never the codes of invitations
-//! or the secrets of tokens; a room leaves disk and memory when the owner closes or erases it, or
-//! after seven days without events, found by the sweep of the server or at the next call.
+//! SPEC-021: rooms of agents over the named and OAuth `mcp:full` tokens (`SWARM=on`). The room
+//! itself is the model in `mcp_terminal_core::swarm`; here live the identities, the invitations,
+//! the five agent tools and the owner's commands on the control pipe. Second slice
+//! (SPEC-021-rooms-2 FR-1, FR-2, FR-3, FR-4, FR-11, FR-13, FR-16): role and coordinator
+//! invitations carry ready-to-paste phrases and bind on the first valid `room_join`; OAuth
+//! `mcp:full` tokens take part alongside named `full` tokens; every change is kept on disk through
+//! [`Store`] before it is answered, never the codes of invitations or the secrets of tokens; a
+//! room leaves disk and memory when the owner closes or erases it, or after seven days without
+//! events, found by the sweep of the server or at the next call.
 use crate::access::{Access, Principal};
 use crate::files::Noted;
 use crate::room_store::Store;
@@ -27,16 +30,22 @@ pub const TOOLS: [&str; 5] = [
 ];
 /// The owner is the shell on the control pipe, never a token (FR-3).
 const OWNER: Subject = Subject(0);
-/// FR-7: agents in one room, the coordinator included, and rooms at once.
+/// Placeholder subject for a coordinator seat opened by phrase until the first valid `room_join`
+/// claims it (SPEC-021-rooms-2 FR-13).
+const UNBOUND_COORDINATOR: Subject = Subject(u64::MAX);
+/// FR-7, FR-12: agents in one room, the coordinator included, and rooms at once.
 const AGENTS: usize = 8;
 const ROOMS: usize = 16;
-/// FR-4: an invitation lives ten minutes and is used once.
+/// FR-4, FR-1: an invitation lives ten minutes and is used once.
 const INVITE_MS: u64 = 10 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
 const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const ROLE: usize = 96;
+const CLOSED_HISTORY: usize = 256;
 /// SPEC-021-rooms-2 FR-3: what an answer carries when its change could not be kept on disk.
 const UNSAVED: &str = "UNSAVED";
+const INVITE_REFUSAL: &str =
+    "INVITE_INVALID: this invitation is unknown, used, expired or not yours";
 
 fn now_ms() -> u64 {
     // A test moves the clock of a server that runs by rewriting the file this names.
@@ -71,6 +80,47 @@ fn digest(code: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+fn minutes_left(now: u64, expires: u64) -> u64 {
+    expires.saturating_sub(now).div_ceil(60_000)
+}
+
+/// SPEC-021-rooms-2 FR-2, FR-13: a self-contained pasteable phrase for a chat in the shell's UI
+/// language (`en`, `uk`, `ru`, SPEC-001; default `ru`). Never receives the room goal or a task
+/// brief, so neither can ever enter the phrase.
+fn phrase_for(code: &str, role: &str, lang: &str) -> String {
+    let tag = lang.trim().to_ascii_lowercase();
+    let is_coord = role == "coordinator";
+    if tag.starts_with("en") {
+        if is_coord {
+            format!(
+                "Join the agent room as the coordinator: call room_join right now with code {code}. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+            )
+        } else {
+            format!(
+                "Join the agent room for role \"{role}\": call room_join right now with code {code}. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+            )
+        }
+    } else if tag.starts_with("uk") {
+        if is_coord {
+            format!(
+                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code}. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+            )
+        } else {
+            format!(
+                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code}. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+            )
+        }
+    } else if is_coord {
+        format!(
+            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code}. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+        )
+    } else {
+        format!(
+            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code}. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+        )
+    }
 }
 
 fn words(error: Error) -> (&'static str, &'static str) {
@@ -151,10 +201,20 @@ struct Entry {
     touched: u64,
 }
 
+#[derive(Clone)]
+enum InviteTarget {
+    /// Pre-assigned to one token id (manual coordinator or first-slice `room:invite` with `token`).
+    Bound(String),
+    /// Unbound coordinator phrase from `room:open` (FR-13).
+    Coordinator,
+    /// Unbound worker role phrase from `room:invite` or `room:open` (FR-1, FR-13).
+    Role(String),
+}
+
 struct Invite {
     hash: String,
     room: u64,
-    token: String,
+    target: InviteTarget,
     expires: u64,
     used: bool,
 }
@@ -169,6 +229,9 @@ struct Inner {
     invites: Vec<Invite>,
     /// Rooms due to be erased whose file would not go: told once, tried again at every sweep.
     stuck: BTreeSet<u64>,
+    /// Joined subjects of rooms closed in this run (in memory only, no room text), so seated
+    /// members receive `CLOSED` after `room:close` while outsiders still receive `DENIED` (FR-13).
+    closed_members: BTreeMap<u64, BTreeSet<Subject>>,
 }
 
 impl Inner {
@@ -186,8 +249,20 @@ impl Inner {
             .get_mut(&room)
             .ok_or_else(|| "NOT_FOUND: No such room".to_owned())
     }
-    /// A one-time code for `token` in `room` (FR-4); only its hash is kept, and only in memory.
-    fn invite(&mut self, room: u64, token: &str) -> Option<String> {
+    fn pending_role_invites(&self, room: u64, now: u64) -> usize {
+        self.invites
+            .iter()
+            .filter(|i| {
+                i.room == room
+                    && !i.used
+                    && i.expires > now
+                    && matches!(i.target, InviteTarget::Role(_))
+            })
+            .count()
+    }
+    /// A one-time 128-bit code for `target` in `room`; only its SHA-256 hash is kept, and only in
+    /// memory.
+    fn make_invite(&mut self, room: u64, target: InviteTarget, now: u64) -> Option<(String, u64)> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).ok()?;
         let code = format!(
@@ -197,16 +272,16 @@ impl Inner {
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>()
         );
-        let now = now_ms();
         self.invites.retain(|i| !i.used && i.expires > now);
+        let expires = now + INVITE_MS;
         self.invites.push(Invite {
             hash: digest(&code),
             room,
-            token: token.to_owned(),
-            expires: now + INVITE_MS,
+            target,
+            expires,
             used: false,
         });
-        Some(code)
+        Some((code, minutes_left(now, expires)))
     }
 }
 
@@ -360,14 +435,27 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             ))
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
-    // Every seat is a member's and every member has a seat, once; the coordinator is the model's.
+    // Every bound seat is a member's and every member has a seat, once; an unclaimed coordinator
+    // placeholder seat may stand alone only while it is still `Invited`.
     let model = room.snapshot();
     let seated: BTreeSet<Subject> = model.seats.iter().map(|x| x.subject).collect();
     let coordinator = subject(&v["coordinator"])?;
     if coordinator != model.coordinator
         || members.len() != listed.len()
-        || members.keys().copied().collect::<BTreeSet<_>>() != seated
+        || members.contains_key(&UNBOUND_COORDINATOR)
     {
+        return None;
+    }
+    let mut expected = members.keys().copied().collect::<BTreeSet<_>>();
+    if coordinator == UNBOUND_COORDINATOR
+        && model
+            .seats
+            .iter()
+            .any(|x| x.subject == UNBOUND_COORDINATOR && x.state == SeatState::Invited)
+    {
+        expected.insert(UNBOUND_COORDINATOR);
+    }
+    if expected != seated {
         return None;
     }
     Some((
@@ -380,6 +468,37 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             touched: v["touched_ms"].as_u64()?,
         },
     ))
+}
+
+fn parse_open_roles(raw: Option<&Value>) -> Result<Vec<String>, Value> {
+    match raw {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(v) if v.is_u64() => {
+            let count = usize::try_from(v.as_u64().unwrap_or(0)).unwrap_or(AGENTS);
+            if 1usize.saturating_add(count) > AGENTS {
+                Err(fail("LIMIT", "The room has 8 agents already"))
+            } else {
+                Ok((1..=count).map(|i| format!("role-{i}")).collect())
+            }
+        }
+        Some(Value::Array(items)) => {
+            if 1usize.saturating_add(items.len()) > AGENTS {
+                return Err(fail("LIMIT", "The room has 8 agents already"));
+            }
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(role) = item.as_str().map(|s| s.trim().to_owned()) else {
+                    return Err(fail("INVALID", "Each role must be a non-empty string"));
+                };
+                if role.is_empty() || role == "coordinator" || role.chars().count() > ROLE {
+                    return Err(fail("INVALID", "Pick another role"));
+                }
+                out.push(role);
+            }
+            Ok(out)
+        }
+        Some(_) => Err(fail("INVALID", "roles must be a role count or list")),
+    }
 }
 
 pub struct Rooms {
@@ -466,7 +585,9 @@ impl Rooms {
                 "[WARN] rooms: {unreadable} kept file(s) could not be read and were left as they are"
             );
         }
-        self.sweep(&mut inner, now_ms());
+        let now = now_ms();
+        self.sweep(&mut inner, now);
+        self.sync_revoked(&mut inner, now);
     }
 
     /// FR-3: keeps room `number` as it is now; `false`, told in the audit, when it cannot be written.
@@ -479,6 +600,57 @@ impl Rooms {
         }
         self.note("ROOM_SAVE_FAILED", number, who, "write");
         false
+    }
+
+    /// FR-16, AC12: revoking a token in the Tokens panel (`token:revoke`) removes its seats too.
+    pub fn on_token_revoked(&self, token_id: &str) {
+        if !self.on {
+            return;
+        }
+        let mut inner = self.lock();
+        let now = now_ms();
+        self.revoke_token_seats(&mut inner, token_id, now);
+    }
+
+    fn revoke_token_seats(&self, inner: &mut Inner, token_id: &str, now: u64) {
+        let Some(&subject) = inner.subjects.get(token_id) else {
+            return;
+        };
+        let numbers: Vec<u64> = inner.rooms.keys().copied().collect();
+        let mut changed = Vec::new();
+        for number in numbers {
+            let needs_revoke = inner
+                .rooms
+                .get(&number)
+                .and_then(|e| e.room.seat_state(subject))
+                .is_some_and(|st| st != SeatState::Revoked);
+            if needs_revoke
+                && let Some(entry) = inner.rooms.get_mut(&number)
+                && entry.room.revoke(OWNER, subject).is_ok()
+            {
+                entry.touched = now;
+                changed.push(number);
+            }
+        }
+        inner
+            .invites
+            .retain(|i| !matches!(&i.target, InviteTarget::Bound(t) if t == token_id));
+        for number in changed {
+            let _ = self.keep(inner, number, "owner");
+            self.note("ROOM_OWNER_REVOKE", number, "owner", "ok");
+        }
+    }
+
+    fn sync_revoked(&self, inner: &mut Inner, now: u64) {
+        let revoked_tokens: Vec<String> = inner
+            .subjects
+            .keys()
+            .filter(|id| self.access.revoked(id))
+            .cloned()
+            .collect();
+        for token_id in revoked_tokens {
+            self.revoke_token_seats(inner, &token_id, now);
+        }
     }
 
     /// FR-4: erases from disk, then from memory, every room without events for seven days. A room
@@ -495,6 +667,7 @@ impl Rooms {
                 inner.rooms.remove(&number);
                 inner.invites.retain(|i| i.room != number);
                 inner.stuck.remove(&number);
+                inner.closed_members.remove(&number);
                 self.note("ROOM_EXPIRED", number, "-", "erased");
             } else if inner.stuck.insert(number) {
                 self.note("ROOM_SAVE_FAILED", number, "-", "erase");
@@ -542,15 +715,13 @@ impl Rooms {
         ]
     }
 
-    /// FR-2: only a live named token with the full right takes part.
+    /// FR-1, FR-16: only a live named or OAuth token with the full right takes part.
     fn member(&self, who: Option<&Principal>) -> Result<Principal, String> {
         match who {
-            Some(who)
-                if !who.legacy && !who.oauth && !who.read_only && self.access.still(&who.id) =>
-            {
+            Some(who) if !who.legacy && !who.read_only && self.access.still(&who.id) => {
                 Ok(who.clone())
             }
-            _ => Err("DENIED: rooms need a live named access token with the full right".to_owned()),
+            _ => Err("DENIED: rooms need a live access token with the full right".to_owned()),
         }
     }
 
@@ -564,6 +735,124 @@ impl Rooms {
         if !self.on {
             return Err("OFF: rooms are off (SWARM=off)".to_owned());
         }
+        let empty = Map::new();
+        let args = args.unwrap_or(&empty);
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        let number = |key: &str| args.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
+        if tool == "room_join" {
+            // FR-1: tokens without `full` and `MCP_API_KEY` receive the same `INVITE_INVALID`
+            // refusal as an unknown, used or expired code, without touching the roster or invite.
+            let Ok(who) = self.member(who) else {
+                self.note(
+                    "ROOM_JOIN",
+                    0,
+                    who.map_or("-", |w| w.name.as_str()),
+                    "INVITE_INVALID",
+                );
+                return Err(INVITE_REFUSAL.to_owned());
+            };
+            let mut inner = self.lock();
+            let now = now_ms();
+            self.sweep(&mut inner, now);
+            self.sync_revoked(&mut inner, now);
+            let hash = digest(text("code"));
+            let idx = inner.invites.iter().position(|i| {
+                i.hash == hash
+                    && !i.used
+                    && i.expires > now
+                    && match &i.target {
+                        InviteTarget::Bound(expected) => expected == &who.id,
+                        InviteTarget::Coordinator | InviteTarget::Role(_) => true,
+                    }
+            });
+            let Some(idx) = idx else {
+                drop(inner);
+                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+                return Err(INVITE_REFUSAL.to_owned());
+            };
+            let room_number = inner.invites[idx].room;
+            let target = inner.invites[idx].target.clone();
+            let actor = inner.subject(&who.id);
+            if !inner.rooms.contains_key(&room_number) {
+                inner.invites[idx].used = true;
+                drop(inner);
+                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+                return Err(INVITE_REFUSAL.to_owned());
+            }
+            let (bound, joined, coordinator) = {
+                let entry = inner.rooms.get_mut(&room_number).expect("room checked");
+                let (bound, outcome) = match target {
+                    InviteTarget::Bound(_) => (false, entry.room.join(actor)),
+                    InviteTarget::Coordinator => {
+                        let res = entry.room.bind_coordinator(OWNER, actor);
+                        if res.is_ok() {
+                            entry.coordinator = actor;
+                            entry.members.insert(
+                                actor,
+                                Member {
+                                    token: who.id.clone(),
+                                    name: who.name.clone(),
+                                },
+                            );
+                        }
+                        (true, res)
+                    }
+                    InviteTarget::Role(role) => {
+                        let res = if entry.room.seat_state(actor).is_none()
+                            && entry.room.seat_count() >= AGENTS
+                        {
+                            Err(Error::Limit)
+                        } else {
+                            entry.room.bind_role(OWNER, actor, &role)
+                        };
+                        if res.is_ok() {
+                            entry.members.insert(
+                                actor,
+                                Member {
+                                    token: who.id.clone(),
+                                    name: who.name.clone(),
+                                },
+                            );
+                        }
+                        (true, res)
+                    }
+                };
+                let joined = outcome.and_then(|()| entry.room.goal(actor).map(str::to_owned));
+                if joined.is_ok() {
+                    entry.touched = now;
+                }
+                (bound, joined, entry.coordinator == actor)
+            };
+            if joined.is_ok() {
+                inner.invites[idx].used = true;
+            }
+            // FR-3: the change is kept before it is answered.
+            let saved = joined.is_err() || self.keep(&inner, room_number, &who.name);
+            drop(inner);
+            return match joined {
+                Ok(goal) => {
+                    if bound {
+                        self.note("ROOM_BIND", room_number, &who.name, "ok");
+                    }
+                    self.note("ROOM_JOIN", room_number, &who.name, "ok");
+                    let mut answer =
+                        json!({ "room": room_number, "goal": goal, "coordinator": coordinator });
+                    if !saved {
+                        answer["warning"] = json!(UNSAVED);
+                    }
+                    Ok(answer.to_string())
+                }
+                Err(e) => {
+                    let (code, message) = words(e);
+                    if bound {
+                        self.note("ROOM_BIND", room_number, &who.name, code);
+                    }
+                    self.note("ROOM_JOIN", room_number, &who.name, code);
+                    Err(format!("{code}: {message}"))
+                }
+            };
+        }
+
         let who = match self.member(who) {
             Ok(who) => who,
             Err(text) => {
@@ -576,59 +865,38 @@ impl Rooms {
                 return Err(text);
             }
         };
-        let empty = Map::new();
-        let args = args.unwrap_or(&empty);
-        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
-        let number = |key: &str| args.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
-        let mut inner = self.lock();
-        let now = now_ms();
-        self.sweep(&mut inner, now);
-        let actor = inner.subject(&who.id);
-        if tool == "room_join" {
-            let hash = digest(text("code"));
-            let found = inner
-                .invites
-                .iter_mut()
-                .find(|i| i.hash == hash && !i.used && i.expires > now && i.token == who.id);
-            let Some(invite) = found else {
-                drop(inner);
-                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
-                return Err(
-                    "INVITE_INVALID: this invitation is unknown, used, expired or not yours"
-                        .to_owned(),
-                );
-            };
-            invite.used = true;
-            let number = invite.room;
-            let entry = inner.entry(number)?;
-            let joined = entry
-                .room
-                .join(actor)
-                .and_then(|()| entry.room.goal(actor).map(str::to_owned));
-            let coordinator = entry.coordinator == actor;
-            if joined.is_ok() {
-                entry.touched = now;
-            }
-            // FR-3: the change is kept before it is answered.
-            let saved = joined.is_err() || self.keep(&inner, number, &who.name);
-            drop(inner);
-            return match joined {
-                Ok(goal) => {
-                    self.note("ROOM_JOIN", number, &who.name, "ok");
-                    let mut answer =
-                        json!({ "room": number, "goal": goal, "coordinator": coordinator });
-                    if !saved {
-                        answer["warning"] = json!(UNSAVED);
-                    }
-                    Ok(answer.to_string())
-                }
-                Err(e) => Err(format!("{}: {}", words(e).0, words(e).1)),
-            };
+        if !TOOLS.contains(&tool) {
+            return Err("INVALID: Empty or too long text, or a wrong value".to_owned());
         }
         let Some(number) = number("room") else {
             return Err("INVALID: room must be a room number".to_owned());
         };
-        let entry = inner.entry(number)?;
+        let mut inner = self.lock();
+        let now = now_ms();
+        self.sweep(&mut inner, now);
+        self.sync_revoked(&mut inner, now);
+        let actor = inner.subject(&who.id);
+        let Some(entry) = inner.rooms.get_mut(&number) else {
+            let was_member = inner
+                .closed_members
+                .get(&number)
+                .is_some_and(|members| members.contains(&actor));
+            drop(inner);
+            let (code, message) = if was_member {
+                words(Error::Closed)
+            } else {
+                words(Error::Denied)
+            };
+            if tool != "room_board" {
+                self.note(
+                    &format!("ROOM_{}", tool[5..].to_ascii_uppercase()),
+                    number,
+                    &who.name,
+                    code,
+                );
+            }
+            return Err(format!("{code}: {message}"));
+        };
         let answer = match tool {
             "room_board" => entry.room.goal(actor).map(str::to_owned).and_then(|goal| {
                 let tasks: Vec<Value> = entry
@@ -725,11 +993,11 @@ impl Rooms {
         }
     }
 
-    /// A live named token with the full right, for the owner's choices: `(id, name)`.
+    /// A live named or OAuth token with the full right, for the owner's explicit choices: `(id, name)`.
     fn token(&self, id: &str) -> Option<(String, String)> {
         self.access
             .named(id)
-            .filter(|(_, full, oauth)| *full && !*oauth)
+            .filter(|(_, full, _)| *full)
             .map(|(name, _, _)| (id.to_owned(), name))
     }
 
@@ -753,6 +1021,7 @@ impl Rooms {
         let mut inner = self.lock();
         let now = now_ms();
         self.sweep(&mut inner, now);
+        self.sync_revoked(&mut inner, now);
         let mut answer = match kind {
             "room:list" => {
                 let rooms: Vec<Value> = inner
@@ -761,7 +1030,14 @@ impl Rooms {
                     .filter_map(|(number, entry)| {
                         let view = entry.room.overview(OWNER).ok()?;
                         let name = |s: Subject| {
-                            entry.members.get(&s).map_or("?".to_owned(), |m| m.name.clone())
+                            if s == UNBOUND_COORDINATOR {
+                                String::new()
+                            } else {
+                                entry
+                                    .members
+                                    .get(&s)
+                                    .map_or("?".to_owned(), |m| m.name.clone())
+                            }
                         };
                         Some(json!({
                             "room": number,
@@ -783,87 +1059,197 @@ impl Rooms {
                     .collect();
                 json!({ "ok": true, "rooms": rooms })
             }
-            "room:open" => match self.token(text("coordinator")) {
-                None => fail(
-                    "INVALID",
-                    "The coordinator must be a live named token with the full right",
-                ),
-                Some(_) if inner.rooms.len() >= ROOMS => fail("LIMIT", "Too many rooms are open"),
-                Some((token, name)) => {
-                    let coordinator = inner.subject(&token);
-                    match Room::open(OWNER, coordinator, text("goal")) {
-                        Err(e) => model(e),
-                        Ok(room) => {
-                            inner.next_room += 1;
-                            let number = inner.next_room;
-                            let members = BTreeMap::from([(
-                                coordinator,
-                                Member {
-                                    token: token.clone(),
-                                    name,
-                                },
-                            )]);
-                            inner.rooms.insert(
-                                number,
-                                Entry {
-                                    room,
-                                    goal: text("goal").trim().to_owned(),
-                                    coordinator,
-                                    members,
-                                    touched: now,
-                                },
-                            );
-                            match inner.invite(number, &token) {
-                                Some(code) => json!({ "ok": true, "room": number, "code": code }),
-                                None => fail("FAILED", "No random numbers for the invitation"),
+            "room:open" => {
+                let roles = match parse_open_roles(frame.get("roles")) {
+                    Ok(roles) => roles,
+                    Err(err) => return self.finish_owner(inner, kind, room, err),
+                };
+                if inner.rooms.len() >= ROOMS {
+                    fail("LIMIT", "Too many rooms are open")
+                } else {
+                    let chosen = match frame.get("coordinator") {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(v) => v.as_str().and_then(|id| self.token(id)).map(Some).ok_or_else(
+                            || {
+                                fail(
+                                    "INVALID",
+                                    "The coordinator must be a live access token with the full right",
+                                )
+                            },
+                        ),
+                    };
+                    match chosen {
+                        Err(err) => err,
+                        Ok(chosen) => {
+                            let (coord_subject, members, coord_target) = match chosen {
+                                Some((token, name)) => {
+                                    let s = inner.subject(&token);
+                                    (
+                                        s,
+                                        BTreeMap::from([(
+                                            s,
+                                            Member {
+                                                token: token.clone(),
+                                                name,
+                                            },
+                                        )]),
+                                        InviteTarget::Bound(token),
+                                    )
+                                }
+                                None => (
+                                    UNBOUND_COORDINATOR,
+                                    BTreeMap::new(),
+                                    InviteTarget::Coordinator,
+                                ),
+                            };
+                            match Room::open(OWNER, coord_subject, text("goal")) {
+                                Err(e) => model(e),
+                                Ok(built) => {
+                                    let number = inner.next_room + 1;
+                                    let coord_inv = inner.make_invite(number, coord_target, now);
+                                    let mut role_items = Vec::with_capacity(roles.len());
+                                    let mut all_ok = coord_inv.is_some();
+                                    for role in &roles {
+                                        if let Some((c, mins)) = inner.make_invite(
+                                            number,
+                                            InviteTarget::Role(role.clone()),
+                                            now,
+                                        ) {
+                                            let p = phrase_for(&c, role, text("lang"));
+                                            role_items.push(json!({
+                                                "role": role,
+                                                "code": c,
+                                                "phrase": p,
+                                                "expires_in_minutes": mins,
+                                            }));
+                                        } else {
+                                            all_ok = false;
+                                            break;
+                                        }
+                                    }
+                                    if let (true, Some((code, mins))) = (all_ok, coord_inv) {
+                                        inner.next_room = number;
+                                        inner.rooms.insert(
+                                            number,
+                                            Entry {
+                                                room: built,
+                                                goal: text("goal").trim().to_owned(),
+                                                coordinator: coord_subject,
+                                                members,
+                                                touched: now,
+                                            },
+                                        );
+                                        let phrase = phrase_for(&code, "coordinator", text("lang"));
+                                        json!({
+                                            "ok": true,
+                                            "room": number,
+                                            "code": code,
+                                            "phrase": phrase,
+                                            "expires_in_minutes": mins,
+                                            "roles": role_items,
+                                        })
+                                    } else {
+                                        inner.invites.retain(|i| i.room != number);
+                                        fail("FAILED", "No random numbers for the invitation")
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            },
-            "room:invite" => match self.token(text("token")) {
-                None => fail(
-                    "INVALID",
-                    "The member must be a live named token with the full right",
-                ),
-                Some((token, name)) => {
-                    let subject = inner.subject(&token);
-                    let role = text("role").trim().to_owned();
-                    let invited = match inner.entry(room) {
-                        Err(_) => Err(fail("NOT_FOUND", "No such room")),
-                        Ok(_) if role == "coordinator" || role.chars().count() > ROLE => {
-                            Err(fail("INVALID", "Pick another role"))
-                        }
-                        Ok(entry)
-                            if !entry.members.contains_key(&subject)
-                                && entry.members.len() >= AGENTS =>
-                        {
-                            Err(fail("LIMIT", "The room has 8 agents already"))
-                        }
-                        Ok(entry) => entry
-                            .room
-                            .invite(OWNER, subject, &role)
-                            .map(|()| {
-                                entry.members.insert(
-                                    subject,
-                                    Member {
-                                        token: token.clone(),
-                                        name,
-                                    },
-                                );
-                                subject
-                            })
-                            .map_err(model),
-                    };
-                    match invited {
-                        Err(value) => value,
-                        Ok(_) => match inner.invite(room, &token) {
-                            Some(code) => json!({ "ok": true, "room": room, "code": code }),
-                            None => fail("FAILED", "No random numbers for the invitation"),
+            }
+            "room:invite" => {
+                let role = text("role").trim().to_owned();
+                if role.is_empty() || role == "coordinator" || role.chars().count() > ROLE {
+                    fail("INVALID", "Pick another role")
+                } else {
+                    let pending = inner.pending_role_invites(room, now);
+                    match frame.get("token") {
+                        None | Some(Value::Null) => match inner.rooms.get(&room) {
+                            None => fail("NOT_FOUND", "No such room"),
+                            Some(entry) if entry.room.seat_count() + pending >= AGENTS => {
+                                fail("LIMIT", "The room has 8 agents already")
+                            }
+                            Some(_) => {
+                                match inner.make_invite(room, InviteTarget::Role(role.clone()), now)
+                                {
+                                    Some((code, mins)) => {
+                                        let phrase = phrase_for(&code, &role, text("lang"));
+                                        json!({
+                                            "ok": true,
+                                            "room": room,
+                                            "role": role,
+                                            "code": code,
+                                            "phrase": phrase,
+                                            "expires_in_minutes": mins,
+                                        })
+                                    }
+                                    None => fail("FAILED", "No random numbers for the invitation"),
+                                }
+                            }
                         },
+                        Some(v) => {
+                            let Some((token, name)) = v.as_str().and_then(|id| self.token(id))
+                            else {
+                                return self.finish_owner(
+                                    inner,
+                                    kind,
+                                    room,
+                                    fail(
+                                        "INVALID",
+                                        "The member must be a live access token with the full right",
+                                    ),
+                                );
+                            };
+                            let subject = inner.subject(&token);
+                            let invited = match inner.entry(room) {
+                                Err(_) => Err(fail("NOT_FOUND", "No such room")),
+                                Ok(entry)
+                                    if !entry.members.contains_key(&subject)
+                                        && entry.room.seat_count() + pending >= AGENTS =>
+                                {
+                                    Err(fail("LIMIT", "The room has 8 agents already"))
+                                }
+                                Ok(entry) => entry
+                                    .room
+                                    .invite(OWNER, subject, &role)
+                                    .map(|()| {
+                                        entry.members.insert(
+                                            subject,
+                                            Member {
+                                                token: token.clone(),
+                                                name,
+                                            },
+                                        );
+                                        subject
+                                    })
+                                    .map_err(model),
+                            };
+                            match invited {
+                                Err(value) => value,
+                                Ok(_) => {
+                                    match inner.make_invite(room, InviteTarget::Bound(token), now) {
+                                        Some((code, mins)) => {
+                                            let phrase = phrase_for(&code, &role, text("lang"));
+                                            json!({
+                                                "ok": true,
+                                                "room": room,
+                                                "role": role,
+                                                "code": code,
+                                                "phrase": phrase,
+                                                "expires_in_minutes": mins,
+                                            })
+                                        }
+                                        None => {
+                                            fail("FAILED", "No random numbers for the invitation")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            },
+            }
             "room:report" => match (inner.entry(room), id) {
                 (Ok(entry), Some(id)) => match entry.room.report(OWNER, WorkId(id)) {
                     Ok(body) => json!({ "ok": true, "id": id, "body": body }),
@@ -930,8 +1316,9 @@ impl Rooms {
                 (Err(_), _) => fail("NOT_FOUND", "No such room"),
                 _ => fail("INVALID", "id must be a task number"),
             },
-            // FR-4: a closed or erased room leaves disk, then memory, with its invitations. When its
-            // file will not go, nothing changes and the answer says so: memory stays what the disk is.
+            // FR-4, FR-13: a closed or erased room leaves disk, then memory, with its invitations.
+            // `room:close` remembers only which joined subjects sat in the room (in memory, no room
+            // text), so their later `room_*` calls receive `CLOSED`.
             "room:close" | "room:erase" => {
                 if !inner.rooms.contains_key(&room) {
                     fail("NOT_FOUND", "No such room")
@@ -943,6 +1330,30 @@ impl Rooms {
                     )
                 } else {
                     if let Some(mut entry) = inner.rooms.remove(&room) {
+                        if kind == "room:close" {
+                            let joined: BTreeSet<Subject> = entry
+                                .room
+                                .snapshot()
+                                .seats
+                                .into_iter()
+                                .filter(|s| s.state == SeatState::Joined)
+                                .map(|s| s.subject)
+                                .collect();
+                            if !joined.is_empty() {
+                                while inner.closed_members.len() >= CLOSED_HISTORY {
+                                    if let Some(oldest) =
+                                        inner.closed_members.keys().next().copied()
+                                    {
+                                        inner.closed_members.remove(&oldest);
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                inner.closed_members.insert(room, joined);
+                            }
+                        } else {
+                            inner.closed_members.remove(&room);
+                        }
                         let _ = entry.room.close(OWNER);
                     }
                     inner.invites.retain(|i| i.room != room);
@@ -979,6 +1390,16 @@ impl Rooms {
                 answer["warning"] = json!(UNSAVED);
             }
         }
+        self.finish_owner(inner, kind, room, answer)
+    }
+
+    fn finish_owner(
+        &self,
+        inner: std::sync::MutexGuard<'_, Inner>,
+        kind: &str,
+        room: u64,
+        answer: Value,
+    ) -> Value {
         drop(inner);
         let outcome = if answer["ok"] == true {
             "ok"
