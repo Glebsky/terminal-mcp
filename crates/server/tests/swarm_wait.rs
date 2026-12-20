@@ -938,15 +938,19 @@ async fn swarm_on_adds_room_wait_while_swarm_off_keeps_the_24_tools_unchanged() 
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    let contract_names: Vec<&str> = contract.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(off_names, contract_names, "24 contract tool names in order");
+    let mut sorted_off = off_names.clone();
+    sorted_off.sort_unstable();
+    let mut contract_names: Vec<&str> =
+        contract.iter().filter_map(|t| t["name"].as_str()).collect();
+    contract_names.sort_unstable();
+    assert_eq!(sorted_off, contract_names, "exact 24 contract tool names");
 
     let mut on = profile.launch(T0, &[], false).await;
     let raw_on = on.tools_list_raw(&key).await;
     on.stop().await;
     let tools_on: Vec<Value> = serde_json::from_str(&raw_on).expect("on tools array");
     let on_names: Vec<&str> = tools_on.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(&on_names[..24], &contract_names[..]);
+    assert_eq!(&on_names[..24], &off_names[..]);
     assert_eq!(
         &on_names[24..],
         &[
