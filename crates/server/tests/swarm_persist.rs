@@ -2,8 +2,10 @@
 //! of the server, the codes of invitations do not, and a closed, erased or abandoned room leaves the
 //! disk. A real server process on a throwaway profile: its own root, which is also its working
 //! folder, `LOCALAPPDATA` inside that root (so that only the protection of the server's own folder,
-//! not the sandbox of the root, keeps the state from the file tools), its own audit file and port.
-//! The owner speaks on the control pipe, the agents over `/mcp` with their named tokens.
+//! not the sandbox of the root, keeps the state from the file tools), its own audit file and port,
+//! and a missing environment file in a folder of its own outside the root (the server reserves the
+//! whole folder of `DOTENV_PATH`). The owner speaks on the control pipe, the agents over `/mcp`
+//! with their named tokens.
 //!
 //! Run: `cargo test --locked -p mcp-terminal-server --test swarm_persist`.
 use serde_json::{Value, json};
@@ -29,6 +31,8 @@ const BRIEF: &str = "Проверь шаг 3 brief-2b9e";
 const BRIEF_MARK: &str = "brief-2b9e";
 const BODY: &str = "В шаге 3 нет ссылки body-81c0";
 const BODY_MARK: &str = "body-81c0";
+/// What `file_read` answers for a path that belongs to the server (`files/error.rs`).
+const PROTECTED: &str = "is protected server configuration";
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -51,6 +55,15 @@ fn goals(rooms: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|room| room["goal"].as_str().map(str::to_owned))
         .collect()
+}
+
+/// An answer of the control pipe fit for a failure message: a one-time code is never printed.
+fn shown(answer: &Value) -> Value {
+    let mut answer = answer.clone();
+    if let Some(fields) = answer.as_object_mut() {
+        fields.remove("code");
+    }
+    answer
 }
 
 /// A named token with the full right, as the owner's shell makes it.
@@ -78,6 +91,7 @@ impl Profile {
         let root = base.join("root");
         let appdata = root.join("appdata");
         std::fs::create_dir_all(&appdata).expect("a temporary profile");
+        std::fs::create_dir_all(base.join("config")).expect("a temporary profile");
         Self {
             base,
             root,
@@ -91,9 +105,9 @@ impl Profile {
         self.appdata.join("MCP Terminal Data").join("rooms")
     }
 
-    /// The files under the folder of the rooms, and all their text.
-    fn kept(&self) -> (Vec<PathBuf>, String) {
-        let (mut files, mut text) = (Vec::new(), String::new());
+    /// Every file under the folder of the rooms, with its text.
+    fn kept(&self) -> Vec<(PathBuf, String)> {
+        let mut kept = Vec::new();
         let mut folders = vec![self.rooms()];
         while let Some(folder) = folders.pop() {
             let Ok(entries) = std::fs::read_dir(&folder) else {
@@ -104,13 +118,33 @@ impl Profile {
                 if path.is_dir() {
                     folders.push(path);
                 } else if let Ok(bytes) = std::fs::read(&path) {
-                    text.push_str(&String::from_utf8_lossy(&bytes));
-                    text.push('\n');
-                    files.push(path);
+                    kept.push((path, String::from_utf8_lossy(&bytes).into_owned()));
                 }
             }
         }
-        (files, text)
+        kept
+    }
+
+    /// The files under the folder of the rooms that hold `mark`.
+    fn holding(&self, mark: &str) -> Vec<PathBuf> {
+        self.kept()
+            .into_iter()
+            .filter(|(_, text)| text.contains(mark))
+            .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// Nothing under the folder of the rooms holds any of `secrets`.
+    fn assert_secret_free(&self, secrets: &[(&str, String)], when: &str) {
+        for (path, text) in self.kept() {
+            for (what, secret) in secrets {
+                assert!(
+                    !text.contains(secret.as_str()),
+                    "{what} is on disk {when}: {}",
+                    path.display()
+                );
+            }
+        }
     }
 
     /// Whether the audit file has a record of `action`.
@@ -150,7 +184,7 @@ impl Profile {
             .env("PORT", port.to_string())
             .env("MCP_CONTROL", "stdio")
             .env("TUNNEL_PROVIDER", "none")
-            .env("DOTENV_PATH", self.base.join("missing.env"))
+            .env("DOTENV_PATH", self.base.join("config").join("missing.env"))
             .env("AUDIT_LOG_FILE", self.base.join("audit.log"))
             .env("MCP_API_KEY", &self.key)
             .env("ACCESS_TOKENS", "on")
@@ -292,7 +326,7 @@ impl Server {
         let opened = self
             .control(json!({ "type": "room:open", "coordinator": coordinator.id, "goal": GOAL }))
             .await;
-        assert_eq!(opened["ok"], true, "room:open: {opened}");
+        assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
         (
             opened["room"].as_u64().expect("a room number"),
             opened["code"]
@@ -308,7 +342,7 @@ impl Server {
                 json!({ "type": "room:invite", "room": room, "token": member.id, "role": role }),
             )
             .await;
-        assert_eq!(invited["ok"], true, "room:invite: {invited}");
+        assert_eq!(invited["ok"], true, "room:invite: {}", shown(&invited));
         invited["code"]
             .as_str()
             .expect("an invitation code")
@@ -380,10 +414,14 @@ impl Server {
 }
 
 /// AC2, FR-3: what was answered is on disk, survives a crash of the server and comes back as it was;
-/// the codes of invitations do not; the file tools never see the state; a closed room leaves the disk.
+/// the codes of invitations do not; the file tools see the root but never the state; a closed room
+/// leaves the disk and does not come back.
 #[tokio::test]
 async fn a_room_with_a_task_and_a_report_survives_a_restart() {
     let profile = Profile::new("persist");
+    // An ordinary file of the root with the same marker: the file tools do see the root.
+    let control = profile.root.join("control-goal.txt");
+    std::fs::write(&control, GOAL).expect("the control file");
     let mut s = profile.start(T0).await;
     let a = s.token("persist-a").await;
     let b = s.token("persist-b").await;
@@ -428,6 +466,19 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
         .await
         .expect("B's board");
     assert!(board_b.contains(BRIEF_MARK), "B's board: {board_b}");
+    let secrets = [
+        ("the coordinator's code", code_a.clone()),
+        ("B's code", code_b.clone()),
+        ("C's code", code_c.clone()),
+        ("the hash of the coordinator's code", sha256(&code_a)),
+        ("the hash of B's code", sha256(&code_b)),
+        ("the hash of C's code", sha256(&code_c)),
+        ("A's secret", a.secret.clone()),
+        ("B's secret", b.secret.clone()),
+        ("C's secret", c.secret.clone()),
+        ("MCP_API_KEY", profile.key.clone()),
+    ];
+    profile.assert_secret_free(&secrets, "while the codes are live");
     s.kill().await;
 
     let mut s = profile.start(T0).await;
@@ -459,36 +510,29 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
             .is_err_and(|text| text.starts_with("INVITE_INVALID")),
         "a code made before the restart: {late:?}"
     );
-
-    let (files, kept) = profile.kept();
+    let room_files = profile.holding(GOAL_MARK);
     assert!(
-        kept.contains(GOAL_MARK) && kept.contains(BODY_MARK),
+        !room_files.is_empty(),
         "the room is not on disk in {}",
         profile.rooms().display()
     );
-    let secrets = [
-        ("the coordinator's code", code_a.clone()),
-        ("B's code", code_b.clone()),
-        ("C's code", code_c.clone()),
-        ("the hash of the coordinator's code", sha256(&code_a)),
-        ("the hash of B's code", sha256(&code_b)),
-        ("the hash of C's code", sha256(&code_c)),
-        ("A's secret", a.secret.clone()),
-        ("B's secret", b.secret.clone()),
-        ("C's secret", c.secret.clone()),
-        ("MCP_API_KEY", profile.key.clone()),
-    ];
-    for (what, secret) in &secrets {
-        assert!(
-            !kept.contains(secret.as_str()),
-            "{what} is in the state of the rooms"
-        );
-    }
-    for file in &files {
+    assert!(
+        !profile.holding(BODY_MARK).is_empty(),
+        "the report is not on disk"
+    );
+    profile.assert_secret_free(&secrets, "after the restart");
+
+    // The file tools see an ordinary file of the root, never the state of the rooms.
+    let read = s.call(&a, "file_read", json!({ "path": control })).await;
+    assert!(
+        read.as_ref().is_ok_and(|text| text.contains(GOAL_MARK)),
+        "file_read of an ordinary file of the root: {read:?}"
+    );
+    for file in &room_files {
         let read = s.call(&a, "file_read", json!({ "path": file })).await;
         assert!(
-            read.is_err(),
-            "file_read gave the state of the rooms: {}",
+            read.as_ref().is_err_and(|text| text.contains(PROTECTED)),
+            "file_read of the state of the rooms {}: {read:?}",
             file.display()
         );
     }
@@ -501,22 +545,50 @@ async fn a_room_with_a_task_and_a_report_survives_a_restart() {
         .await
         .expect("file_search answers");
     let found: Value = serde_json::from_str(&found).expect("file_search answers JSON");
-    let folder = profile.rooms().to_string_lossy().to_lowercase();
-    for hit in found["results"].as_array().into_iter().flatten() {
-        let path = hit["path"].as_str().unwrap_or_default().to_lowercase();
-        assert!(
-            !path.starts_with(&folder),
-            "file_search found the state of the rooms: {hit}"
-        );
-    }
+    let paths: Vec<String> = found["results"]
+        .as_array()
+        .expect("file_search answers its results")
+        .iter()
+        .map(|hit| {
+            hit["path"]
+                .as_str()
+                .unwrap_or_default()
+                .replace('/', "\\")
+                .to_lowercase()
+        })
+        .collect();
+    assert!(
+        paths.iter().any(|path| path.ends_with("control-goal.txt")),
+        "file_search does not find the ordinary file: {paths:?}"
+    );
+    assert!(
+        !paths
+            .iter()
+            .any(|path| path.contains(r"mcp terminal data\rooms")),
+        "file_search found the state of the rooms: {paths:?}"
+    );
 
     let closed = s
         .control(json!({ "type": "room:close", "room": room }))
         .await;
-    assert_eq!(closed["ok"], true, "room:close: {closed}");
+    assert_eq!(closed["ok"], true, "room:close: {}", shown(&closed));
+    for file in &room_files {
+        assert!(
+            !file.exists(),
+            "the file of a closed room is still there: {}",
+            file.display()
+        );
+    }
     assert!(
-        !profile.kept().1.contains(GOAL_MARK),
+        profile.holding(GOAL_MARK).is_empty(),
         "a closed room is still on disk"
+    );
+    s.stop().await;
+
+    let mut s = profile.start(T0).await;
+    assert!(
+        goals(&s.list().await).is_empty(),
+        "a closed room came back after a restart"
     );
     s.stop().await;
 }
@@ -529,6 +601,7 @@ async fn a_room_without_events_for_seven_days_is_erased() {
     let mut s = profile.start(T0).await;
     let a = s.token("expire-a").await;
     s.open(&a).await;
+    let room_files = profile.holding(GOAL_MARK);
     s.stop().await;
 
     let mut s = profile.start(T0 + WEEK - MINUTE).await;
@@ -538,6 +611,11 @@ async fn a_room_without_events_for_seven_days_is_erased() {
         "the room is gone before its seven days"
     );
     s.stop().await;
+    assert!(
+        !room_files.is_empty(),
+        "the room was not on disk in {}",
+        profile.rooms().display()
+    );
 
     let mut s = profile.start(T0 + WEEK + MINUTE).await;
     assert!(
@@ -545,8 +623,15 @@ async fn a_room_without_events_for_seven_days_is_erased() {
         "the room outlived seven days without events"
     );
     s.stop().await;
+    for file in &room_files {
+        assert!(
+            !file.exists(),
+            "the file of an expired room is still there: {}",
+            file.display()
+        );
+    }
     assert!(
-        !profile.kept().1.contains(GOAL_MARK),
+        profile.holding(GOAL_MARK).is_empty(),
         "the expired room is still on disk"
     );
     assert!(
@@ -563,16 +648,29 @@ async fn the_owner_erases_an_open_room_at_once() {
     let mut s = profile.start(T0).await;
     let a = s.token("erase-a").await;
     let (room, _) = s.open(&a).await;
+    let room_files = profile.holding(GOAL_MARK);
     let erased = s
         .control(json!({ "type": "room:erase", "room": room }))
         .await;
-    assert_eq!(erased["ok"], true, "room:erase: {erased}");
+    assert_eq!(erased["ok"], true, "room:erase: {}", shown(&erased));
     assert!(
         goals(&s.list().await).is_empty(),
         "an erased room is still listed"
     );
     assert!(
-        !profile.kept().1.contains(GOAL_MARK),
+        !room_files.is_empty(),
+        "the room was not on disk in {}",
+        profile.rooms().display()
+    );
+    for file in &room_files {
+        assert!(
+            !file.exists(),
+            "the file of an erased room is still there: {}",
+            file.display()
+        );
+    }
+    assert!(
+        profile.holding(GOAL_MARK).is_empty(),
         "an erased room is still on disk"
     );
     s.stop().await;
@@ -600,10 +698,11 @@ async fn a_room_that_cannot_be_saved_says_unsaved_and_goes_on_in_memory() {
     let opened = s
         .control(json!({ "type": "room:open", "coordinator": a.id, "goal": GOAL }))
         .await;
-    assert_eq!(opened["ok"], true, "room:open: {opened}");
+    assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
     assert!(
         opened.to_string().contains("UNSAVED"),
-        "room:open does not say UNSAVED: {opened}"
+        "room:open does not say UNSAVED: {}",
+        shown(&opened)
     );
     let code = opened["code"]
         .as_str()
