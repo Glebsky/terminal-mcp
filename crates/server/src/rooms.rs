@@ -44,6 +44,11 @@ const ROOMS: usize = 16;
 const INVITE_MS: u64 = 10 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
 const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// SPEC-021-rooms-2 FR-9: a holder that makes no call for five minutes loses its bookings.
+const LEASE_IDLE_MS: u64 = 5 * 60 * 1000;
+/// FR-9: bookings in one room, and paths in one `room_assign` (FR-8).
+const LEASES_MOST: usize = 64;
+const PATHS_MOST: usize = 16;
 /// SPEC-021-rooms-2 FR-6: `room_wait` holds up to 45 s per pulse and stops after 5 empty pulses.
 const WAIT_MS: u64 = 45_000;
 const PARK_LIMIT: u32 = 5;
@@ -235,6 +240,26 @@ struct Member {
     id: u64,
 }
 
+/// A path booked for the holder of a task (SPEC-021-rooms-2 FR-8): a file or a folder, spelled as
+/// `lease_key` makes it, and the token that holds it.
+#[derive(Clone)]
+struct Lease {
+    path: String,
+    holder: String,
+    work: u64,
+}
+
+fn lease_key(path: &str) -> String {
+    path.replace("/", "\\")
+        .trim_end_matches("\\")
+        .to_lowercase()
+}
+
+/// Two keys overlap when they are the same path or one is inside the other.
+fn overlaps(a: &str, b: &str) -> bool {
+    a == b || a.starts_with(&format!("{b}\\")) || b.starts_with(&format!("{a}\\"))
+}
+
 struct Entry {
     room: Room,
     goal: String,
@@ -252,9 +277,144 @@ struct Entry {
     empty_waits: BTreeMap<Subject, u32>,
     /// The number the next member of this room gets; numbers are never reused.
     next_member: u64,
+    /// Paths booked for the holders of tasks (FR-8); kept on disk.
+    leases: Vec<Lease>,
+    /// The booked paths of each task, so that a holder that comes back gets them again.
+    task_paths: BTreeMap<u64, Vec<String>>,
+    /// Tasks whose holder was away for five minutes (FR-9); kept on disk.
+    stalled: BTreeSet<u64>,
+    /// When each holder last called, in memory only: a restart gives every holder five minutes.
+    last_call: BTreeMap<String, u64>,
 }
 
 impl Entry {
+    /// FR-9: the booking of a task ends when its report is handed in.
+    fn release_work(&mut self, work: u64) {
+        self.leases.retain(|l| l.work != work);
+    }
+    /// FR-9: the bookings of a token end when it is revoked.
+    fn release_holder(&mut self, token: &str) {
+        self.leases.retain(|l| l.holder != token);
+    }
+    /// FR-9: the bookings of every holder that made no call for five minutes end and their tasks
+    /// are stalled, so that their work is not counted.
+    fn expire_leases(&mut self, now: u64) -> bool {
+        let idle: BTreeSet<String> = self
+            .leases
+            .iter()
+            .map(|l| l.holder.clone())
+            .filter(|h| {
+                now.saturating_sub(self.last_call.get(h).copied().unwrap_or(now)) >= LEASE_IDLE_MS
+            })
+            .collect();
+        if idle.is_empty() {
+            return false;
+        }
+        for l in self.leases.iter().filter(|l| idle.contains(&l.holder)) {
+            self.stalled.insert(l.work);
+        }
+        self.leases.retain(|l| !idle.contains(&l.holder));
+        true
+    }
+    /// FR-8: the keys a `room_assign` books, or why it cannot. `all` is every booking of every room.
+    fn booking(
+        &self,
+        id: u64,
+        args: &Map<String, Value>,
+        paths: &Option<Result<Vec<String>, String>>,
+        all: &[(u64, Lease)],
+    ) -> Result<Vec<String>, Error> {
+        let Some(asked) = args.get("paths") else {
+            return Ok(Vec::new());
+        };
+        if self.task_paths.contains_key(&id) {
+            return Ok(Vec::new());
+        }
+        let list = asked.as_array().ok_or(Error::Invalid)?;
+        if list.len() > PATHS_MOST {
+            return Err(Error::Invalid);
+        }
+        if list.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(Ok(resolved)) = paths else {
+            return Err(Error::Invalid);
+        };
+        if resolved.len() != list.len() {
+            return Err(Error::Invalid);
+        }
+        let keys: Vec<String> = resolved.iter().map(|p| lease_key(p)).collect();
+        if keys
+            .iter()
+            .any(|k| all.iter().any(|(_, l)| overlaps(k, &l.path)))
+        {
+            return Err(Error::Conflict);
+        }
+        if self.leases.len() + keys.len() > LEASES_MOST {
+            return Err(Error::Limit);
+        }
+        Ok(keys)
+    }
+    fn book(&mut self, id: u64, holder: &str, keys: Vec<String>, now: u64) {
+        if keys.is_empty() {
+            return;
+        }
+        for path in &keys {
+            self.leases.push(Lease {
+                path: path.clone(),
+                holder: holder.to_owned(),
+                work: id,
+            });
+        }
+        self.task_paths.insert(id, keys);
+        self.last_call.insert(holder.to_owned(), now);
+    }
+    /// FR-9: the holder of a stalled task is back with `room_ack`: it gets its paths again when
+    /// nobody holds them, or `CONFLICT`. `Ok(true)` when a stall ended.
+    fn come_back(
+        &mut self,
+        actor: Subject,
+        id: u64,
+        all: &[(u64, Lease)],
+        now: u64,
+    ) -> Result<bool, Error> {
+        if !self.stalled.contains(&id) {
+            return Ok(false);
+        }
+        let work = self
+            .room
+            .snapshot()
+            .work
+            .into_iter()
+            .find(|w| w.item.id == WorkId(id));
+        let Some(work) = work.filter(|w| w.recipient == actor) else {
+            return Ok(false);
+        };
+        let holder = self
+            .members
+            .get(&actor)
+            .map(|m| m.token.clone())
+            .unwrap_or_default();
+        if matches!(work.item.phase, Phase::Assigned | Phase::Received) {
+            let keys = self.task_paths.get(&id).cloned().unwrap_or_default();
+            if keys
+                .iter()
+                .any(|k| all.iter().any(|(_, l)| overlaps(k, &l.path)))
+            {
+                return Err(Error::Conflict);
+            }
+            for path in keys {
+                self.leases.push(Lease {
+                    path,
+                    holder: holder.clone(),
+                    work: id,
+                });
+            }
+        }
+        self.stalled.remove(&id);
+        self.last_call.insert(holder, now);
+        Ok(true)
+    }
     fn take_member_id(&mut self) -> u64 {
         let id = self.next_member;
         self.next_member += 1;
@@ -478,6 +638,9 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "seq": entry.seq,
         "events": events,
         "members": members,
+        "leases": entry.leases.iter().map(|l| json!({ "path": l.path, "holder": l.holder, "work": l.work })).collect::<Vec<_>>(),
+        "task_paths": entry.task_paths.iter().map(|(w, p)| json!({ "work": w, "paths": p })).collect::<Vec<_>>(),
+        "stalled": entry.stalled.iter().collect::<Vec<_>>(),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -589,6 +752,46 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
         return None;
     }
     let next_member = ids.iter().next_back().map_or(1, |last| last + 1);
+    let leases: Vec<Lease> = v["leases"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some(Lease {
+                        path: x["path"].as_str()?.to_owned(),
+                        holder: x["holder"].as_str()?.to_owned(),
+                        work: x["work"].as_u64()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let task_paths: BTreeMap<u64, Vec<String>> = v["task_paths"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    let paths = x["paths"]
+                        .as_array()?
+                        .iter()
+                        .map(|p| p.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<String>>>()?;
+                    Some((x["work"].as_u64()?, paths))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let stalled: BTreeSet<u64> = v["stalled"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default();
+    let restored = now_ms();
+    let last_call: BTreeMap<String, u64> = leases
+        .iter()
+        .map(|l| (l.holder.clone(), restored))
+        .collect();
     // Every bound seat is a member's and every member has a seat, once; an unclaimed coordinator
     // placeholder seat may stand alone only while it is still `Invited`.
     let model = room.snapshot();
@@ -641,6 +844,10 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             seen_seq,
             empty_waits: BTreeMap::new(),
             next_member,
+            leases,
+            task_paths,
+            stalled,
+            last_call,
         },
     ))
 }
@@ -767,6 +974,60 @@ impl Rooms {
         self.sync_revoked(&mut inner, now);
     }
 
+    /// FR-9: ends the bookings of idle holders in every room and keeps what changed.
+    fn expire_all(&self, inner: &mut Inner, now: u64) {
+        let changed: Vec<u64> = inner
+            .rooms
+            .iter_mut()
+            .filter_map(|(n, e)| e.expire_leases(now).then_some(*n))
+            .collect();
+        for number in changed {
+            let _ = self.keep(inner, number, "owner");
+            self.note("ROOM_LEASE_IDLE", number, "owner", "ok");
+        }
+    }
+
+    /// Every booking of every room, with the room that holds it.
+    fn all_leases(inner: &Inner) -> Vec<(u64, Lease)> {
+        inner
+            .rooms
+            .iter()
+            .flat_map(|(n, e)| e.leases.iter().map(move |l| (*n, l.clone())))
+            .collect()
+    }
+
+    /// FR-8: a write to any of `paths` (resolved, as the file tools spell them) by `token` is
+    /// refused when another token holds a booking that is the path, inside it or around it.
+    pub fn write_blocked(&self, token: Option<&str>, paths: &[String]) -> bool {
+        if !self.on {
+            return false;
+        }
+        let mut inner = self.lock();
+        self.expire_all(&mut inner, now_ms());
+        let keys: Vec<String> = paths.iter().map(|p| lease_key(p)).collect();
+        inner
+            .rooms
+            .values()
+            .flat_map(|e| e.leases.iter())
+            .any(|l| Some(l.holder.as_str()) != token && keys.iter().any(|k| overlaps(k, &l.path)))
+    }
+
+    /// FR-9: a call of `token`, of a room tool or of a file tool, keeps its bookings for five
+    /// more minutes, unless they have ended already.
+    pub fn touch(&self, token: &str) {
+        if !self.on {
+            return;
+        }
+        let mut inner = self.lock();
+        let now = now_ms();
+        self.expire_all(&mut inner, now);
+        for entry in inner.rooms.values_mut() {
+            if entry.leases.iter().any(|l| l.holder == token) {
+                entry.last_call.insert(token.to_owned(), now);
+            }
+        }
+    }
+
     /// FR-3: keeps room `number` as it is now; `false`, told in the audit, when it cannot be written.
     fn keep(&self, inner: &Inner, number: u64, who: &str) -> bool {
         let Some(entry) = inner.rooms.get(&number) else {
@@ -811,6 +1072,7 @@ impl Rooms {
             {
                 entry.touched = now;
                 entry.empty_waits.remove(&subject);
+                entry.release_holder(token_id);
                 changed.push(number);
             }
         }
@@ -906,7 +1168,7 @@ impl Rooms {
                 )
             }),
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
-            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "to", "brief"]) }),
+            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
             json!({
@@ -940,6 +1202,7 @@ impl Rooms {
         tool: &str,
         args: Option<&Map<String, Value>>,
         cancel: &CancellationToken,
+        paths: Option<Result<Vec<String>, String>>,
     ) -> Result<String, String> {
         if !self.on {
             return Err(with_next("OFF: rooms are off (SWARM=off)", NEXT_OFF));
@@ -967,6 +1230,8 @@ impl Rooms {
                 NEXT_CHECK,
             ));
         }
+        // FR-9: every call of a holder, wherever it asks, keeps its bookings.
+        self.touch(&who.id);
         let Some(number) = number_of(args, "room") else {
             return Err(with_next("INVALID: room must be a room number", NEXT_CHECK));
         };
@@ -974,7 +1239,7 @@ impl Rooms {
             let since = args.get("since").and_then(Value::as_u64);
             return self.call_wait(&who, number, since, cancel).await;
         }
-        self.call_sync(&who, tool, number, args)
+        self.call_sync(&who, tool, number, args, paths)
     }
 
     fn call_join(
@@ -1161,12 +1426,14 @@ impl Rooms {
         tool: &str,
         number: u64,
         args: &Map<String, Value>,
+        paths: Option<Result<Vec<String>, String>>,
     ) -> Result<String, String> {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
         let mut inner = self.lock();
         let now = now_ms();
         self.sweep(&mut inner, now);
         self.sync_revoked(&mut inner, now);
+        let all = Self::all_leases(&inner);
         let actor = inner.subject(&who.id);
         let Some(entry) = inner.rooms.get_mut(&number) else {
             let was_member = inner
@@ -1205,7 +1472,13 @@ impl Rooms {
                             let tasks: Vec<Value> = progress
                                 .iter()
                                 .filter(|t| t.recipient == *s)
-                                .map(|t| json!({ "id": t.id.0, "phase": phase(t.phase) }))
+                                .map(|t| {
+                                    let mut row = json!({ "id": t.id.0, "phase": phase(t.phase) });
+                                    if entry.stalled.contains(&t.id.0) {
+                                        row["stalled"] = json!(true);
+                                    }
+                                    row
+                                })
                                 .collect();
                             json!({
                                 "member_id": format!("m{}", m.id),
@@ -1222,28 +1495,47 @@ impl Rooms {
             "room_assign" => {
                 let target = entry.resolve_member(text("to"));
                 match (number_of(args, "id"), target) {
-                    (Some(id), Ok(target)) => {
-                        let res = entry
-                            .room
-                            .assign(actor, WorkId(id), target, text("brief"))
-                            .map(|()| json!({ "ok": true, "id": id }));
-                        if res.is_ok() {
-                            entry.bump_event(target);
-                            entry.empty_waits.remove(&actor);
-                            notify = true;
+                    (Some(id), Ok(target)) => match entry.booking(id, args, &paths, &all) {
+                        Err(e) => Err(e),
+                        Ok(keys) => {
+                            let holder = entry
+                                .members
+                                .get(&target)
+                                .map(|m| m.token.clone())
+                                .unwrap_or_default();
+                            let res = entry
+                                .room
+                                .assign(actor, WorkId(id), target, text("brief"))
+                                .map(|()| json!({ "ok": true, "id": id }));
+                            if res.is_ok() {
+                                entry.book(id, &holder, keys, now);
+                                entry.bump_event(target);
+                                entry.empty_waits.remove(&actor);
+                                notify = true;
+                            }
+                            res
                         }
-                        res
-                    }
+                    },
                     (None, _) => Err(Error::Invalid),
                     (_, Err(error)) => Err(error),
                 }
             }
             "room_ack" => match number_of(args, "id") {
                 Some(id) => {
-                    let res = entry
-                        .room
-                        .ack(actor, WorkId(id))
-                        .map(|()| json!({ "ok": true }));
+                    let res = match entry.come_back(actor, id, &all, now) {
+                        Err(e) => Err(e),
+                        Ok(came_back) => {
+                            let acked = entry
+                                .room
+                                .ack(actor, WorkId(id))
+                                .map(|()| json!({ "ok": true }));
+                            if came_back && acked.is_err() {
+                                Ok(json!({ "ok": true }))
+                            } else {
+                                acked
+                            }
+                        }
+                    };
                     if res.is_ok() {
                         entry.empty_waits.remove(&actor);
                     }
@@ -1266,6 +1558,7 @@ impl Rooms {
                         .submit(actor, WorkId(id), text("body"), offer)
                         .map(|()| json!({ "ok": true }));
                     if res.is_ok() {
+                        entry.release_work(id);
                         entry.empty_waits.remove(&actor);
                         entry.bump_event(entry.coordinator);
                         for w in entry.room.snapshot().work {
@@ -1607,6 +1900,10 @@ impl Rooms {
                                                 goal: text("goal").trim().to_owned(),
                                                 coordinator: coord_subject,
                                                 next_member: members.len() as u64 + 1,
+                                                leases: Vec::new(),
+                                                task_paths: BTreeMap::new(),
+                                                stalled: BTreeSet::new(),
+                                                last_call: BTreeMap::new(),
                                                 members,
                                                 touched: now,
                                                 seq: 0,
@@ -1786,6 +2083,9 @@ impl Rooms {
                     (Ok(entry), Some(subject)) => match entry.room.revoke(OWNER, subject) {
                         Ok(()) => {
                             entry.empty_waits.remove(&subject);
+                            if let Some(token) = frame["token"].as_str() {
+                                entry.release_holder(token);
+                            }
                             notify = true;
                             json!({ "ok": true })
                         }
@@ -1796,6 +2096,10 @@ impl Rooms {
                 }
             }
             "room:accept" => match (inner.entry(room), id) {
+                (Ok(entry), Some(id)) if entry.stalled.contains(&id) => fail(
+                    "STALLED",
+                    "The holder of this task was away for five minutes; it is not taken until it is back",
+                ),
                 (Ok(entry), Some(id)) => match entry.room.accept(OWNER, WorkId(id)) {
                     Ok(()) => {
                         entry.bump_event(entry.coordinator);

@@ -320,7 +320,34 @@ impl NativeTools {
                 return Err(format!("This token may only read: {tool} is not allowed"));
             }
         }
+        // SPEC-021-rooms-2 FR-8, FR-9: a booked path is refused to every other token before any
+        // change, by one check for every tool that writes a file; a call keeps the bookings of its
+        // token.
+        if let Some(rooms) = &self.rooms {
+            let token = who.as_ref().filter(|w| !w.legacy).map(|w| w.id.as_str());
+            if let Some(token) = token {
+                rooms.touch(token);
+            }
+            let paths = self.written_paths(tool, args);
+            if !paths.is_empty() && rooms.write_blocked(token, &paths) {
+                return Err("FILE_LEASED: this path is not available for writing now".to_owned());
+            }
+        }
         self.approve(tool, args, &context.ct).await
+    }
+    /// The paths a file tool would change, resolved as the tool resolves them.
+    fn written_paths(&self, tool: &str, args: Option<&Map<String, Value>>) -> Vec<String> {
+        let keys: &[&str] = match tool {
+            FILE_WRITE | FILE_REPLACE | FILE_DELETE | FILE_MKDIR => &["path"],
+            FILE_MOVE => &["source", "destination"],
+            FILE_COPY => &["destination"],
+            _ => return Vec::new(),
+        };
+        let cwd = held(&self.scope).clone();
+        keys.iter()
+            .filter_map(|key| args.and_then(|a| a.get(*key)).and_then(Value::as_str))
+            .filter_map(|path| self.files.browser_target(path, &cwd, tool).ok())
+            .collect()
     }
     async fn approve(
         &self,
@@ -840,8 +867,32 @@ impl ServerHandler for NativeTools {
                 .find(|t| *t == args.name)
         {
             let who = self.who(&context);
+            // FR-8: the paths of a task are resolved as a write by the file layer resolves them.
+            let resolved = if name == "room_assign" {
+                args.arguments
+                    .as_ref()
+                    .and_then(|a| a.get("paths"))
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        let cwd = held(&self.scope).clone();
+                        list.iter()
+                            .map(|p| match p.as_str() {
+                                Some(p) => self.files.browser_target(p, &cwd, FILE_WRITE),
+                                None => Err("INVALID: a path is text".to_owned()),
+                            })
+                            .collect::<Result<Vec<String>, String>>()
+                    })
+            } else {
+                None
+            };
             let outcome = rooms
-                .call(who.as_ref(), name, args.arguments.as_ref(), &context.ct)
+                .call(
+                    who.as_ref(),
+                    name,
+                    args.arguments.as_ref(),
+                    &context.ct,
+                    resolved,
+                )
                 .await;
             let block = |text: String| vec![ContentBlock::text(text)];
             return Ok(match outcome {
