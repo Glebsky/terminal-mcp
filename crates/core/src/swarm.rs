@@ -377,6 +377,12 @@ impl Room {
                 .collect(),
         })
     }
+    /// SPEC-021-rooms-2 FR-15: the coordinator's view of every task, who holds it and in which
+    /// phase, never its text. Red stub: it shows nothing yet.
+    pub fn progress(&self, actor: Subject) -> Result<Vec<TaskSummary>, Error> {
+        let _ = actor;
+        Ok(Vec::new())
+    }
     fn owner(&self, actor: Subject) -> Result<(), Error> {
         if actor == self.owner {
             Ok(())
