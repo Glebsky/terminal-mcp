@@ -50,7 +50,8 @@ test('switching the swarm gives the setting to write, a mode that is not ready i
   const on = m.toggle(m.state({}), 'swarm', true);
   assert.equal(on.ok, true);
   assert.deepEqual(on.warn, []);
-  assert.deepEqual(m.config(on.state), { SWARM: 'on' });
+  // The rooms need the named tokens, or the server stops at start: the switch writes both.
+  assert.deepEqual(m.config(on.state), { SWARM: 'on', ACCESS_TOKENS: 'on' });
   const off = m.toggle(on.state, 'swarm', false);
   assert.deepEqual(m.config(off.state), { SWARM: 'off' });
   for (const id of ['subagents', 'table']) {

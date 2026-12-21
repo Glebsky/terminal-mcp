@@ -93,3 +93,26 @@ test('SWARM written by hand is read as it is and survives the save of another se
   assert.equal(seen.read, 'on');
   assert.match(seen.file, /^SWARM=['"`]on['"`]$/m);
 });
+
+// The rooms need the named tokens: the panel's switch writes ACCESS_TOKENS=on together with SWARM=on, or the server
+// would stop at start with "SWARM=on needs ACCESS_TOKENS=on".
+test('ACCESS_TOKENS is off by default, on or off only, normalised, and written by a save', async (t) => {
+  const made = await both(t);
+  for (const [kind, { manager }] of Object.entries(made)) {
+    assert.equal((await manager.getEnvConfig()).ACCESS_TOKENS, 'off', `${kind}: ACCESS_TOKENS before anything is saved`);
+  }
+  const on = await onBoth(t, [], (manager) => manager.saveEnvConfig({ ACCESS_TOKENS: ' ON ', SWARM: 'on' }));
+  assert.equal(on.result.success, true);
+  assert.match(on.file, /^ACCESS_TOKENS=['"`]?on['"`]?$/m);
+  const empty = await onBoth(t, ['ACCESS_TOKENS=on'], (manager) => manager.saveEnvConfig({ ACCESS_TOKENS: '' }));
+  assert.match(empty.file, /^ACCESS_TOKENS=['"`]?off['"`]?$/m);
+  const bad = await onBoth(t, [], (manager) => manager.saveEnvConfig({ ACCESS_TOKENS: 'yes' }));
+  assert.equal(bad.result.success, false);
+  assert.doesNotMatch(bad.file, /ACCESS_TOKENS=/);
+});
+
+test('ACCESS_TOKENS written by hand is read as it is and survives the save of another setting', async (t) => {
+  const seen = await onBoth(t, ['ACCESS_TOKENS=on'], (manager) => manager.saveEnvConfig({ PORT: '3101' }));
+  assert.equal(seen.result.success, true);
+  assert.match(seen.file, /^ACCESS_TOKENS=['"`]?on['"`]?$/m);
+});

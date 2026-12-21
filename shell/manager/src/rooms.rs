@@ -159,3 +159,29 @@ mod tests {
         assert!(!all.contains("secret") && !all.contains("agent-0"), "{all}");
     }
 }
+
+#[cfg(test)]
+mod forwarded_frames {
+    use crate::Manager;
+    use serde_json::json;
+
+    #[test]
+    fn room_open_keeps_the_number_of_roles_and_the_language() {
+        let frame = json!({
+            "type": "room:open", "request_id": "r1", "goal": "build", "roles": 3, "lang": "ru",
+            "secret": "must not pass"
+        });
+        let sent = Manager::history_frame(&frame).expect("room:open is forwarded");
+        assert_eq!(sent["goal"], "build");
+        assert_eq!(sent["roles"], 3, "the number of roles reaches the server");
+        assert_eq!(sent["lang"], "ru");
+        assert!(sent.get("secret").is_none(), "a field that is not known does not pass");
+    }
+
+    #[test]
+    fn roles_must_be_a_number_and_unknown_commands_do_not_pass() {
+        let text = json!({ "type": "room:open", "request_id": "r2", "goal": "g", "roles": "3" });
+        assert!(Manager::history_frame(&text).expect("forwarded").get("roles").is_none());
+        assert!(Manager::history_frame(&json!({ "type": "server:stop" })).is_none());
+    }
+}
