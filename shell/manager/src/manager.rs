@@ -337,6 +337,19 @@ impl Manager {
     /// SPEC-014: one `history:*` command of the window for the running child. Only the known commands
     /// and their fields go through. False when no child runs or it could not be written.
     pub fn history(&self, frame: &Value) -> bool {
+        let Some(command) = Self::history_frame(frame) else {
+            return false;
+        };
+        let mut state = lock(&self.inner.state);
+        state
+            .child
+            .as_mut()
+            .is_some_and(|child| child.send(&command))
+    }
+
+    /// What of a window command reaches the server: only the known commands and fields, text as text,
+    /// numbers as numbers. `None` for a command that is not known.
+    pub fn history_frame(frame: &Value) -> Option<Value> {
         let kind = frame["type"].as_str().unwrap_or_default();
         if ![
             "history:list",
@@ -358,7 +371,7 @@ impl Manager {
         ]
         .contains(&kind)
         {
-            return false;
+            return None;
         }
         let mut command =
             json!({ "type": kind, "request_id": frame["request_id"].as_str().unwrap_or_default() });
@@ -374,6 +387,7 @@ impl Manager {
             "to",
             "brief",
             "excerpt",
+            "lang",
             "path",
         ] {
             if let Some(text) = frame[key].as_str() {
@@ -391,6 +405,7 @@ impl Manager {
             "limit_per_min",
             "expires_in_days",
             "room",
+            "roles",
             "source",
             "next",
             "id",
@@ -399,11 +414,7 @@ impl Manager {
                 command[key] = json!(number);
             }
         }
-        let mut state = lock(&self.inner.state);
-        state
-            .child
-            .as_mut()
-            .is_some_and(|child| child.send(&command))
+        Some(command)
     }
 
     /// Starts the server unless it is there already. Only `server:ready` makes it "running".

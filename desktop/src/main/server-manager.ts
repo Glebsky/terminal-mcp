@@ -169,6 +169,7 @@ export class ServerManager {
       MAX_FILE_BYTES: "10485760",
       DISABLED_TOOLS: "",
       SWARM: "off",
+      ACCESS_TOKENS: "off",
     };
 
     try {
@@ -217,6 +218,9 @@ export class ServerManager {
       // SPEC-021-rooms-2 FR-10: the agent rooms are off unless the owner turns them on.
       updated.SWARM = updated.SWARM.trim().toLowerCase() || "off";
       if (!["on", "off"].includes(updated.SWARM)) throw new Error("Swarm must be on or off");
+      // The rooms need the named tokens; the panel writes both settings together.
+      updated.ACCESS_TOKENS = updated.ACCESS_TOKENS.trim().toLowerCase() || "off";
+      if (!["on", "off"].includes(updated.ACCESS_TOKENS)) throw new Error("Access tokens must be on or off");
       const envPath = this.getEnvPath();
 
       const lines = [
@@ -248,6 +252,7 @@ export class ServerManager {
         `MAX_FILE_BYTES=${updated.MAX_FILE_BYTES}`,
         `DISABLED_TOOLS=${updated.DISABLED_TOOLS}`,
         `SWARM=${updated.SWARM}`,
+        `ACCESS_TOKENS=${updated.ACCESS_TOKENS}`,
       ];
 
       // Quote literal values so #, spaces and Windows paths survive dotenv parsing.

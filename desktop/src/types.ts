@@ -88,6 +88,7 @@ export interface EnvConfig {
   /** Semicolon-separated MCP tool names hidden from agents. */
   DISABLED_TOOLS: string;
   SWARM: string;
+  ACCESS_TOKENS: string;
 }
 
 export interface ElectronAPI {

@@ -415,7 +415,8 @@
     if (id === 'swarm' && !want && state.subagents) { next.subagents = false; warn.push('subagents'); }
     return { ok: true, state: next, warn: warn };
   }
-  function modeConfig(state) { return { SWARM: state.swarm ? 'on' : 'off' }; }
+  // The rooms need the named tokens, or the server stops at start: the switch writes both.
+  function modeConfig(state) { return state.swarm ? { SWARM: 'on', ACCESS_TOKENS: 'on' } : { SWARM: 'off' }; }
   Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
@@ -713,6 +714,22 @@
     drawRooms();
     roomRefresh();
   });
+
+  // SPEC-021-rooms-2 FR-10: the panel is reachable from the window too, not only from the tray menu.
+  function roomsButton() {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', roomsButton, { once: true }); return; }
+    var open = element('button', 'position:fixed;right:14px;bottom:14px;z-index:2147483000;' + BUTTON, rwords().title);
+    open.onclick = function () {
+      roomsOpen = true;
+      roomNote = '';
+      roomCode = '';
+      roomReport = null;
+      drawRooms();
+      roomRefresh();
+    };
+    document.body.appendChild(open);
+  }
+  roomsButton();
 
   // SPEC-017: connecting MCP clients, opened from the tray. A token made here goes into the client's
   // file and nowhere else: it is not shown, kept or logged.

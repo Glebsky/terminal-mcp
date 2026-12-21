@@ -15,7 +15,7 @@ const UNREADABLE: &str =
     "Unable to read local configuration. Check the provider name and file permissions.";
 
 /// The keys a save writes, in the order of the file.
-const SAVED: [&str; 28] = [
+const SAVED: [&str; 29] = [
     "MCP_API_KEY",
     "AUTH_METHODS",
     "BASIC_AUTH_USER",
@@ -44,6 +44,7 @@ const SAVED: [&str; 28] = [
     "MAX_FILE_BYTES",
     "DISABLED_TOOLS",
     "SWARM",
+    "ACCESS_TOKENS",
 ];
 
 /// SPEC-015, third slice: the settings that may be sealed with DPAPI.
@@ -145,6 +146,7 @@ fn defaults(folder: &str, profile: Profile) -> Config {
         ("MAX_FILE_BYTES", text("10485760")),
         ("DISABLED_TOOLS", text("")),
         ("SWARM", text("off")),
+        ("ACCESS_TOKENS", text("off")),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
@@ -403,6 +405,17 @@ pub fn save(folder: &str, profile: Profile, change: &Map<String, Value>) -> Resu
         return fail("Swarm must be on or off");
     }
     set(&mut text, "SWARM", swarm);
+    // The rooms need the named tokens; the panel writes both settings together.
+    let tokens = js::trim(&get(&text, "ACCESS_TOKENS")).to_lowercase();
+    let tokens = if tokens.is_empty() {
+        "off".to_owned()
+    } else {
+        tokens
+    };
+    if tokens != "on" && tokens != "off" {
+        return fail("Access tokens must be on or off");
+    }
+    set(&mut text, "ACCESS_TOKENS", tokens);
 
     // A value is written in quotes, so that #, spaces and Windows paths survive the next read.
     let mut written = Vec::with_capacity(SAVED.len());
