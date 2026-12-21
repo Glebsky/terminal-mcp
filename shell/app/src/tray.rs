@@ -3,7 +3,9 @@
 //! (SPEC-012 FR-7).
 
 use crate::{Shell, autostart};
+use mcp_shell_manager::rooms::RoomLine;
 use serde_json::Value;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -11,6 +13,10 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const TRAY: &str = "main";
 pub const WINDOW: &str = "main";
+
+/// The last status and the lines of the block of rooms: the menu is rebuilt when either changes.
+static LAST_STATUS: Mutex<Value> = Mutex::new(Value::Null);
+static ROOM_LINES: Mutex<Vec<RoomLine>> = Mutex::new(Vec::new());
 
 fn visible(app: &AppHandle) -> bool {
     app.get_webview_window(WINDOW)
@@ -185,6 +191,20 @@ fn menu(app: &AppHandle, status: &Value) -> tauri::Result<Menu<Wry>> {
     // SPEC-017: the card that connects a client; it says itself what is missing.
     // SPEC-021: the rooms of agents.
     items.push(Box::new(item("rooms", "Комнаты…", running)?));
+    // SPEC-021-rooms-2 FR-10: the open rooms with who is in and the free seats; a click shows the panel.
+    if running {
+        let lines = ROOM_LINES.lock().map(|l| l.clone()).unwrap_or_default();
+        for line in &lines {
+            let id = line
+                .room
+                .map_or_else(|| "rooms-more".to_owned(), |n| format!("room-{n}"));
+            items.push(Box::new(item(
+                &id,
+                &format!("   {}", line.label),
+                line.room.is_some(),
+            )?));
+        }
+    }
     items.push(Box::new(item("clients", "Подключить клиент…", true)?));
     items.push(Box::new(item("restart", "Перезапустить сервер", running)?));
     items.push(Box::new(separator()?));
@@ -204,6 +224,9 @@ fn menu(app: &AppHandle, status: &Value) -> tauri::Result<Menu<Wry>> {
 
 /// Rebuilds the menu and the hint for a status. Called on the main thread.
 pub fn refresh(app: &AppHandle, status: &Value) {
+    if let Ok(mut last) = LAST_STATUS.lock() {
+        *last = status.clone();
+    }
     let Some(tray) = app.tray_by_id(TRAY) else {
         return;
     };
@@ -216,6 +239,28 @@ pub fn refresh(app: &AppHandle, status: &Value) {
         "MCP Terminal — Остановлен".to_owned()
     };
     let _ = tray.set_tooltip(Some(hint));
+}
+
+/// The answer to `room:list` for the tray (SPEC-021-rooms-2 FR-10): the block is rebuilt only when its
+/// lines changed. Called on the main thread.
+pub fn rooms_changed(app: &AppHandle, answer: &Value) {
+    let lines = mcp_shell_manager::rooms::tray_lines(answer);
+    let changed = ROOM_LINES
+        .lock()
+        .map(|mut old| {
+            let same = *old == lines;
+            if !same {
+                *old = lines;
+            }
+            !same
+        })
+        .unwrap_or(false);
+    if changed {
+        let status = LAST_STATUS.lock().map(|s| s.clone()).unwrap_or(Value::Null);
+        if !status.is_null() {
+            refresh(app, &status);
+        }
+    }
 }
 
 fn chosen(app: &AppHandle, id: &str) {
@@ -262,7 +307,7 @@ fn chosen(app: &AppHandle, id: &str) {
             show(app);
             let _ = app.emit("tokens:open", ());
         }
-        "rooms" => {
+        id if id == "rooms" || id.starts_with("room-") => {
             show(app);
             let _ = app.emit("rooms:open", ());
         }

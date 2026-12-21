@@ -25,6 +25,23 @@ pub struct Shell {
     pub quitting: AtomicBool,
 }
 
+/// SPEC-021-rooms-2 FR-10: the tray asks the server for the rooms now and then, not for every snapshot.
+fn ask_rooms(app: &AppHandle) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) < 5 {
+        return;
+    }
+    LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+    if let Some(shell) = tauri::Manager::try_state::<Shell>(app) {
+        shell
+            .manager
+            .history(&serde_json::json!({ "type": "room:list", "request_id": "tray-rooms" }));
+    }
+}
+
 /// Passes what the manager reports to the page, under the names the Electron preload listens to.
 struct ToWindow {
     app: AppHandle,
@@ -46,6 +63,7 @@ impl Sink for ToWindow {
 
     fn snapshot(&self, snapshot: &Value) {
         let _ = self.app.emit("monitor:snapshot", snapshot);
+        ask_rooms(&self.app);
     }
 
     fn approval(&self, frame: &Value) {
@@ -58,6 +76,14 @@ impl Sink for ToWindow {
     }
 
     fn history(&self, frame: &Value) {
+        // The answer to the tray's own question goes to the tray, not to the panel.
+        if frame["request_id"] == "tray-rooms" {
+            let (app, answer) = (self.app.clone(), frame.clone());
+            let _ = self
+                .app
+                .run_on_main_thread(move || tray::rooms_changed(&app, &answer));
+            return;
+        }
         let name = if frame["type"] == "token:result" {
             "token:event"
         } else if frame["type"] == "room:result" {
