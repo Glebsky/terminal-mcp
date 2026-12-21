@@ -15,6 +15,8 @@ pub enum Error {
     Conflict,
     NotReady,
     Limit,
+    /// SPEC-021-rooms-2 FR-18: tasks that wait for each other.
+    Cycle,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {

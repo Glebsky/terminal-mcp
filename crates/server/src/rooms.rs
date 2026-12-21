@@ -192,6 +192,7 @@ fn words(error: Error) -> (&'static str, &'static str) {
         Error::Conflict => ("CONFLICT", "This id already holds something else"),
         Error::NotReady => ("NOT_READY", "Nothing to act on yet"),
         Error::Limit => ("LIMIT", "The room is full"),
+        Error::Cycle => ("CYCLE", "These tasks wait for each other"),
     }
 }
 
@@ -200,7 +201,9 @@ fn refusal_next(error: Error, entry_next: Option<&str>) -> &'static str {
     match error {
         Error::Denied => NEXT_DENIED,
         Error::Closed => NEXT_CLOSED,
-        Error::Invalid | Error::Conflict | Error::NotReady | Error::Limit => NEXT_CHECK,
+        Error::Invalid | Error::Conflict | Error::NotReady | Error::Limit | Error::Cycle => {
+            NEXT_CHECK
+        }
     }
 }
 
@@ -313,9 +316,157 @@ struct Entry {
     folders: BTreeMap<String, String>,
     /// The working directory of each such token, shared by all its calls; in memory only.
     scopes: BTreeMap<String, Arc<Mutex<String>>>,
+    /// FR-18: tasks with `after` that the model does not know yet; kept on disk.
+    pending: BTreeMap<u64, Pending>,
+}
+
+/// A task given with `after`: it goes to the model, and its text to the holder, when the tasks it
+/// waits for are accepted; `blocked` when one of them is lost with its holder (FR-18).
+#[derive(Clone)]
+struct Pending {
+    to: u64,
+    brief: String,
+    after: Vec<u64>,
+    blocked: bool,
 }
 
 impl Entry {
+    /// FR-18: `room_assign` with `after`: the task waits, or starts at once when everything before it
+    /// is accepted. Paths and folders are not given with `after` in this slice.
+    fn defer(&mut self, actor: Subject, args: &Map<String, Value>) -> Result<Value, Error> {
+        if actor != self.coordinator {
+            return Err(Error::Denied);
+        }
+        let id = number_of(args, "id").ok_or(Error::Invalid)?;
+        let target =
+            self.resolve_member(args.get("to").and_then(Value::as_str).unwrap_or_default())?;
+        let brief = args
+            .get("brief")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if brief.is_empty() || args.contains_key("paths") || args.contains_key("folder") {
+            return Err(Error::Invalid);
+        }
+        let list = args
+            .get("after")
+            .and_then(Value::as_array)
+            .ok_or(Error::Invalid)?;
+        if list.len() > 8 {
+            return Err(Error::Invalid);
+        }
+        let after: Vec<u64> = list.iter().filter_map(Value::as_u64).collect();
+        if after.len() != list.len() {
+            return Err(Error::Invalid);
+        }
+        let known = self
+            .room
+            .snapshot()
+            .work
+            .iter()
+            .any(|w| w.item.id == WorkId(id));
+        if known || self.pending.contains_key(&id) {
+            return Err(Error::Conflict);
+        }
+        if self.reaches(&after, id) {
+            return Err(Error::Cycle);
+        }
+        self.pending.insert(
+            id,
+            Pending {
+                to: target.0,
+                brief: brief.to_owned(),
+                after,
+                blocked: false,
+            },
+        );
+        self.settle();
+        let state = if self.pending.contains_key(&id) {
+            "waiting"
+        } else {
+            "assigned"
+        };
+        Ok(json!({ "ok": true, "id": id, "state": state }))
+    }
+    /// Whether `goal` is among `from` or what they wait for, step by step.
+    fn reaches(&self, from: &[u64], goal: u64) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = from.to_vec();
+        while let Some(id) = stack.pop() {
+            if id == goal {
+                return true;
+            }
+            if seen.insert(id)
+                && let Some(p) = self.pending.get(&id)
+            {
+                stack.extend(p.after.iter().copied());
+            }
+        }
+        false
+    }
+    /// FR-18: gives the model every waiting task whose predecessors are accepted, and blocks every
+    /// waiting task one of whose predecessors is lost with its holder or blocked itself.
+    fn settle(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let work = self.room.snapshot().work;
+            let accepted: BTreeSet<u64> = work
+                .iter()
+                .filter(|w| w.item.phase == Phase::Accepted)
+                .map(|w| w.item.id.0)
+                .collect();
+            let lost: BTreeSet<u64> = work
+                .iter()
+                .filter(|w| {
+                    w.item.phase != Phase::Accepted
+                        && self.room.seat_state(w.recipient) == Some(SeatState::Revoked)
+                })
+                .map(|w| w.item.id.0)
+                .collect();
+            let stuck: BTreeSet<u64> = self
+                .pending
+                .iter()
+                .filter(|(_, p)| p.blocked)
+                .map(|(id, _)| *id)
+                .collect();
+            let mut step = None;
+            for (id, p) in &self.pending {
+                if p.blocked {
+                    continue;
+                }
+                if p.after
+                    .iter()
+                    .any(|d| lost.contains(d) || stuck.contains(d))
+                {
+                    step = Some((*id, false));
+                    break;
+                }
+                if p.after.iter().all(|d| accepted.contains(d)) {
+                    step = Some((*id, true));
+                    break;
+                }
+            }
+            let Some((id, release)) = step else {
+                return changed;
+            };
+            changed = true;
+            if release {
+                if let Some(p) = self.pending.remove(&id) {
+                    let target = Subject(p.to);
+                    if self
+                        .room
+                        .assign(self.coordinator, WorkId(id), target, &p.brief)
+                        .is_ok()
+                    {
+                        self.bump_event(target);
+                    } else {
+                        self.pending.insert(id, Pending { blocked: true, ..p });
+                    }
+                }
+            } else if let Some(p) = self.pending.get_mut(&id) {
+                p.blocked = true;
+            }
+        }
+    }
     /// FR-9: the booking of a task ends when its report is handed in.
     fn release_work(&mut self, work: u64) {
         self.leases.retain(|l| l.work != work);
@@ -671,6 +822,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "leases": entry.leases.iter().map(|l| json!({ "path": l.path, "holder": l.holder, "work": l.work })).collect::<Vec<_>>(),
         "task_paths": entry.task_paths.iter().map(|(w, p)| json!({ "work": w, "paths": p })).collect::<Vec<_>>(),
         "stalled": entry.stalled.iter().collect::<Vec<_>>(),
+        "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked })).collect::<Vec<_>>(),
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
         "model": {
             "owner": s.owner.0,
@@ -832,6 +984,29 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                 .collect()
         })
         .unwrap_or_default();
+    let pending: BTreeMap<u64, Pending> = v["pending"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some((
+                        x["id"].as_u64()?,
+                        Pending {
+                            to: x["to"].as_u64()?,
+                            brief: x["brief"].as_str()?.to_owned(),
+                            after: x["after"]
+                                .as_array()?
+                                .iter()
+                                .filter_map(Value::as_u64)
+                                .collect(),
+                            blocked: x["blocked"].as_bool().unwrap_or(false),
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let restored = now_ms();
     let last_call: BTreeMap<String, u64> = leases
         .iter()
@@ -895,6 +1070,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             last_call,
             folders,
             scopes: BTreeMap::new(),
+            pending,
         },
     ))
 }
@@ -1158,6 +1334,7 @@ impl Rooms {
                 entry.touched = now;
                 entry.empty_waits.remove(&subject);
                 entry.release_holder(token_id);
+                entry.settle();
                 self.released(token_id);
                 changed.push(number);
             }
@@ -1559,7 +1736,7 @@ impl Rooms {
                         .iter()
                         .filter(|(s, _)| **s != actor)
                         .map(|(s, m)| {
-                            let tasks: Vec<Value> = progress
+                            let mut tasks: Vec<Value> = progress
                                 .iter()
                                 .filter(|t| t.recipient == *s)
                                 .map(|t| {
@@ -1570,6 +1747,12 @@ impl Rooms {
                                     row
                                 })
                                 .collect();
+                            tasks.extend(entry.pending.iter().filter(|(_, p)| p.to == s.0).map(
+                                |(id, p)| {
+                                    let phase = if p.blocked { "blocked" } else { "waiting" };
+                                    json!({ "id": id, "phase": phase })
+                                },
+                            ));
                             json!({
                                 "member_id": format!("m{}", m.id),
                                 "name": m.name,
@@ -1582,6 +1765,19 @@ impl Rooms {
                 }
                 Ok(board)
             }),
+            "room_assign"
+                if args
+                    .get("after")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty()) =>
+            {
+                let res = entry.defer(actor, args);
+                if res.is_ok() {
+                    entry.empty_waits.remove(&actor);
+                    notify = true;
+                }
+                res
+            }
             "room_assign" => {
                 let target = entry.resolve_member(text("to"));
                 match (number_of(args, "id"), target) {
@@ -2003,6 +2199,7 @@ impl Rooms {
                                                 last_call: BTreeMap::new(),
                                                 folders: BTreeMap::new(),
                                                 scopes: BTreeMap::new(),
+                                                pending: BTreeMap::new(),
                                                 members,
                                                 touched: now,
                                                 seq: 0,
@@ -2186,6 +2383,7 @@ impl Rooms {
                                 entry.release_holder(token);
                                 self.released(token);
                             }
+                            entry.settle();
                             notify = true;
                             json!({ "ok": true })
                         }
@@ -2202,6 +2400,7 @@ impl Rooms {
                 ),
                 (Ok(entry), Some(id)) => match entry.room.accept(OWNER, WorkId(id)) {
                     Ok(()) => {
+                        entry.settle();
                         entry.bump_event(entry.coordinator);
                         notify = true;
                         json!({ "ok": true })
