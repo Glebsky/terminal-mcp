@@ -322,6 +322,15 @@ impl Jobs {
         Ok(answer)
     }
 
+    /// SPEC-021-rooms-2 FR-17: ends every running job `owner` started, and everything they started.
+    pub fn stop_owner(&self, owner: &str) {
+        for entry in lock(&self.all).values().filter(|e| e.owner == owner) {
+            if lock(&entry.status).state == State::Running {
+                entry.stop.notify_one();
+            }
+        }
+    }
+
     /// `job_stop`: ends the job and everything it started. Repeating it changes nothing.
     pub fn stop(&self, owner: &str, id: &str) -> Result<Value, String> {
         let entry = self.find(owner, id)?;

@@ -49,6 +49,30 @@ const LEASE_IDLE_MS: u64 = 5 * 60 * 1000;
 /// FR-9: bookings in one room, and paths in one `room_assign` (FR-8).
 const LEASES_MOST: usize = 64;
 const PATHS_MOST: usize = 16;
+
+/// What the handler resolved of the arguments of `room_assign` before the room saw them: the
+/// booked paths (FR-8) and the folder of the member (FR-17), each as the file layer spells it, or
+/// why it is refused.
+#[derive(Default)]
+pub struct Resolved {
+    pub paths: Option<Result<Vec<String>, String>>,
+    pub folder: Option<Result<String, String>>,
+}
+
+/// Told when the seat of a token ends (FR-17), with the token.
+type Released = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// FR-17: the folder `room_assign` asks for, resolved by the handler.
+fn requested_folder(
+    args: &Map<String, Value>,
+    resolved: &Resolved,
+) -> Result<Option<String>, Error> {
+    match (args.get("folder"), &resolved.folder) {
+        (None, _) => Ok(None),
+        (Some(_), Some(Ok(folder))) => Ok(Some(folder.clone())),
+        _ => Err(Error::Invalid),
+    }
+}
 /// SPEC-021-rooms-2 FR-6: `room_wait` holds up to 45 s per pulse and stops after 5 empty pulses.
 const WAIT_MS: u64 = 45_000;
 const PARK_LIMIT: u32 = 5;
@@ -285,6 +309,10 @@ struct Entry {
     stalled: BTreeSet<u64>,
     /// When each holder last called, in memory only: a restart gives every holder five minutes.
     last_call: BTreeMap<String, u64>,
+    /// The folder each token works in while it is a member (FR-17); kept on disk.
+    folders: BTreeMap<String, String>,
+    /// The working directory of each such token, shared by all its calls; in memory only.
+    scopes: BTreeMap<String, Arc<Mutex<String>>>,
 }
 
 impl Entry {
@@ -295,6 +323,8 @@ impl Entry {
     /// FR-9: the bookings of a token end when it is revoked.
     fn release_holder(&mut self, token: &str) {
         self.leases.retain(|l| l.holder != token);
+        self.folders.remove(token);
+        self.scopes.remove(token);
     }
     /// FR-9: the bookings of every holder that made no call for five minutes end and their tasks
     /// are stalled, so that their work is not counted.
@@ -641,6 +671,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "leases": entry.leases.iter().map(|l| json!({ "path": l.path, "holder": l.holder, "work": l.work })).collect::<Vec<_>>(),
         "task_paths": entry.task_paths.iter().map(|(w, p)| json!({ "work": w, "paths": p })).collect::<Vec<_>>(),
         "stalled": entry.stalled.iter().collect::<Vec<_>>(),
+        "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -787,6 +818,20 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
         .as_array()
         .map(|items| items.iter().filter_map(Value::as_u64).collect())
         .unwrap_or_default();
+    let folders: BTreeMap<String, String> = v["folders"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some((
+                        x["token"].as_str()?.to_owned(),
+                        x["folder"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let restored = now_ms();
     let last_call: BTreeMap<String, u64> = leases
         .iter()
@@ -848,6 +893,8 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             task_paths,
             stalled,
             last_call,
+            folders,
+            scopes: BTreeMap::new(),
         },
     ))
 }
@@ -889,6 +936,8 @@ pub struct Rooms {
     store: Box<dyn Store>,
     inner: Mutex<Inner>,
     wake: Notify,
+    /// FR-17: told when the seat of a token ends, so that its background jobs end with it.
+    released: Mutex<Option<Released>>,
 }
 
 fn fail(code: &str, message: &str) -> Value {
@@ -910,11 +959,47 @@ impl Rooms {
             store,
             inner: Mutex::new(Inner::default()),
             wake: Notify::new(),
+            released: Mutex::new(None),
         };
         if on {
             rooms.restore();
         }
         rooms
+    }
+    /// FR-17: `f` is told with the token whenever the seat of a token ends: revoked, or its room
+    /// closed, erased or expired.
+    pub fn on_release(&self, f: impl Fn(&str) + Send + Sync + 'static) {
+        *self.released.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+    fn released(&self, token: &str) {
+        let hook = self
+            .released
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(token);
+        }
+    }
+    /// FR-17: the working directory of `token` while it is a member of a room that gave it a
+    /// folder; `None` for everyone else, who share one.
+    pub fn member_scope(&self, token: &str) -> Option<Arc<Mutex<String>>> {
+        if !self.on {
+            return None;
+        }
+        let mut inner = self.lock();
+        for entry in inner.rooms.values_mut() {
+            if let Some(folder) = entry.folders.get(token).cloned() {
+                return Some(
+                    entry
+                        .scopes
+                        .entry(token.to_owned())
+                        .or_insert_with(|| Arc::new(Mutex::new(folder)))
+                        .clone(),
+                );
+            }
+        }
+        None
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
@@ -1073,6 +1158,7 @@ impl Rooms {
                 entry.touched = now;
                 entry.empty_waits.remove(&subject);
                 entry.release_holder(token_id);
+                self.released(token_id);
                 changed.push(number);
             }
         }
@@ -1109,7 +1195,11 @@ impl Rooms {
         let mut erased_any = false;
         for number in due {
             if self.store.remove(number).is_ok() {
-                inner.rooms.remove(&number);
+                if let Some(entry) = inner.rooms.remove(&number) {
+                    for member in entry.members.values() {
+                        self.released(&member.token);
+                    }
+                }
                 inner.invites.retain(|i| i.room != number);
                 inner.stuck.remove(&number);
                 inner.closed_members.remove(&number);
@@ -1168,7 +1258,7 @@ impl Rooms {
                 )
             }),
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
-            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } } }), &["room", "id", "to", "brief"]) }),
+            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
             json!({
@@ -1202,7 +1292,7 @@ impl Rooms {
         tool: &str,
         args: Option<&Map<String, Value>>,
         cancel: &CancellationToken,
-        paths: Option<Result<Vec<String>, String>>,
+        resolved: Resolved,
     ) -> Result<String, String> {
         if !self.on {
             return Err(with_next("OFF: rooms are off (SWARM=off)", NEXT_OFF));
@@ -1239,7 +1329,7 @@ impl Rooms {
             let since = args.get("since").and_then(Value::as_u64);
             return self.call_wait(&who, number, since, cancel).await;
         }
-        self.call_sync(&who, tool, number, args, paths)
+        self.call_sync(&who, tool, number, args, resolved)
     }
 
     fn call_join(
@@ -1426,7 +1516,7 @@ impl Rooms {
         tool: &str,
         number: u64,
         args: &Map<String, Value>,
-        paths: Option<Result<Vec<String>, String>>,
+        resolved: Resolved,
     ) -> Result<String, String> {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
         let mut inner = self.lock();
@@ -1495,9 +1585,12 @@ impl Rooms {
             "room_assign" => {
                 let target = entry.resolve_member(text("to"));
                 match (number_of(args, "id"), target) {
-                    (Some(id), Ok(target)) => match entry.booking(id, args, &paths, &all) {
+                    (Some(id), Ok(target)) => match entry
+                        .booking(id, args, &resolved.paths, &all)
+                        .and_then(|keys| requested_folder(args, &resolved).map(|f| (keys, f)))
+                    {
                         Err(e) => Err(e),
-                        Ok(keys) => {
+                        Ok((keys, folder)) => {
                             let holder = entry
                                 .members
                                 .get(&target)
@@ -1509,6 +1602,10 @@ impl Rooms {
                                 .map(|()| json!({ "ok": true, "id": id }));
                             if res.is_ok() {
                                 entry.book(id, &holder, keys, now);
+                                if let Some(folder) = folder {
+                                    entry.scopes.remove(&holder);
+                                    entry.folders.insert(holder.clone(), folder);
+                                }
                                 entry.bump_event(target);
                                 entry.empty_waits.remove(&actor);
                                 notify = true;
@@ -1904,6 +2001,8 @@ impl Rooms {
                                                 task_paths: BTreeMap::new(),
                                                 stalled: BTreeSet::new(),
                                                 last_call: BTreeMap::new(),
+                                                folders: BTreeMap::new(),
+                                                scopes: BTreeMap::new(),
                                                 members,
                                                 touched: now,
                                                 seq: 0,
@@ -2085,6 +2184,7 @@ impl Rooms {
                             entry.empty_waits.remove(&subject);
                             if let Some(token) = frame["token"].as_str() {
                                 entry.release_holder(token);
+                                self.released(token);
                             }
                             notify = true;
                             json!({ "ok": true })
@@ -2149,6 +2249,9 @@ impl Rooms {
                             inner.closed_members.remove(&room);
                         }
                         let _ = entry.room.close(OWNER);
+                        for member in entry.members.values() {
+                            self.released(&member.token);
+                        }
                     }
                     inner.invites.retain(|i| i.room != room);
                     inner.stuck.remove(&room);

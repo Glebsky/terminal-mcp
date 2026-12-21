@@ -851,6 +851,40 @@ impl ServerHandler for NativeTools {
         args: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // SPEC-021-rooms-2 FR-17: a member of a room that gave it a folder works in that folder.
+        if let Some(rooms) = &self.rooms
+            && let Some(who) = self.who(&context).filter(|who| !who.legacy)
+            && let Some(scope) = rooms.member_scope(&who.id)
+        {
+            return self.in_scope(scope).run_tool(args, context).await;
+        }
+        self.run_tool(args, context).await
+    }
+}
+
+impl NativeTools {
+    /// The same tools with `scope` as the working directory of every call.
+    fn in_scope(&self, scope: Arc<Mutex<String>>) -> Self {
+        Self {
+            files: self.files.clone(),
+            catalog: self.catalog.clone(),
+            scope: scope.clone(),
+            shared: scope,
+            session: self.session.clone(),
+            access: self.access.clone(),
+            principal: self.principal.clone(),
+            rooms: self.rooms.clone(),
+            jobs: self.jobs.clone(),
+            limits: self.limits,
+            approvals: self.approvals.clone(),
+            calls: self.calls.clone(),
+        }
+    }
+    async fn run_tool(
+        &self,
+        args: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
         // A cancel names the request; the server keeps no sessions, so it is found here.
         let key = call_key(self.who(&context).as_ref(), &context.id);
         lock_calls(&self.calls).insert(key.clone(), context.ct.clone());
@@ -868,7 +902,7 @@ impl ServerHandler for NativeTools {
         {
             let who = self.who(&context);
             // FR-8: the paths of a task are resolved as a write by the file layer resolves them.
-            let resolved = if name == "room_assign" {
+            let paths = if name == "room_assign" {
                 args.arguments
                     .as_ref()
                     .and_then(|a| a.get("paths"))
@@ -885,6 +919,22 @@ impl ServerHandler for NativeTools {
             } else {
                 None
             };
+            // FR-17: the folder of the member, as a command would start in it.
+            let folder = if name == "room_assign" {
+                args.arguments
+                    .as_ref()
+                    .and_then(|a| a.get("folder"))
+                    .map(|folder| match folder.as_str() {
+                        Some(folder) => {
+                            let here = held(&self.scope).clone();
+                            self.files.terminal_cwd(folder, &here)
+                        }
+                        None => Err("INVALID: a folder is text".to_owned()),
+                    })
+            } else {
+                None
+            };
+            let resolved = crate::rooms::Resolved { paths, folder };
             let outcome = rooms
                 .call(
                     who.as_ref(),

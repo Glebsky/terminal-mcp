@@ -186,7 +186,11 @@ async fn run() -> Result<(), Failure> {
     };
     // SPEC-016, second slice: background jobs and read_image; every job ends with the server.
     let tools = if files.v2() {
-        tools.with_jobs(std::sync::Arc::new(jobs::Jobs::new(stop.clone())))
+        let jobs = std::sync::Arc::new(jobs::Jobs::new(stop.clone()));
+        // SPEC-021-rooms-2 FR-17: a seat that ends takes the background jobs of its token with it.
+        let ending = jobs.clone();
+        rooms.on_release(move |token| ending.stop_owner(&format!("token:{token}")));
+        tools.with_jobs(jobs)
     } else {
         tools
     };
