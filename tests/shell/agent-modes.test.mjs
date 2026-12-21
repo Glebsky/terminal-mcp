@@ -1,0 +1,79 @@
+// SPEC-021-rooms-2 FR-10, AC7: the three cards of the panel "Agent modes" and what a switch does. The model
+// lives in shell/app/bridge.js without a DOM and is shown as window.agentModes; the script runs here in a bare
+// context like in bridge.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
+
+const source = await fs.readFile(new URL('../../shell/app/bridge.js', import.meta.url), 'utf8');
+
+function modes() {
+  const window = { __TAURI__: { core: { invoke: async () => undefined }, event: { listen: () => Promise.resolve(() => {}) } } };
+  const document = { addEventListener: () => {} };
+  vm.runInContext(source, vm.createContext({ window, document, crypto: globalThis.crypto, Date, Promise, console }));
+  assert.ok(window.agentModes, 'the bridge shows window.agentModes');
+  return window.agentModes;
+}
+
+const ids = (cards) => cards.map((c) => c.id);
+const ALL_READY = { subagents: true, swarm: true, table: true };
+
+test('all three modes are off by default and only the swarm can be switched before steps 4.3 and 4.4', () => {
+  const m = modes();
+  for (const cfg of [undefined, null, {}, { SWARM: 'off' }, { SWARM: '' }, { SWARM: 'maybe' }]) {
+    const state = m.state(cfg);
+    assert.deepEqual(state, { subagents: false, swarm: false, table: false }, JSON.stringify(cfg));
+  }
+  const cards = m.cards(m.state({}));
+  assert.deepEqual(ids(cards), ['subagents', 'swarm', 'table']);
+  assert.deepEqual(cards.map((c) => [c.on, c.soon, c.disabled]), [[false, true, true], [false, false, false], [false, true, true]]);
+});
+
+test('SWARM=on in the settings turns the swarm card on, capitals and spaces do not matter', () => {
+  const m = modes();
+  for (const value of ['on', ' ON ', 'On']) assert.equal(m.state({ SWARM: value }).swarm, true, value);
+  const swarm = m.cards(m.state({ SWARM: 'on' })).find((c) => c.id === 'swarm');
+  assert.equal(swarm.on, true);
+});
+
+test('switching the swarm gives the setting to write, a mode that is not ready is refused', () => {
+  const m = modes();
+  const on = m.toggle(m.state({}), 'swarm', true);
+  assert.equal(on.ok, true);
+  assert.deepEqual(on.warn, []);
+  assert.deepEqual(m.config(on.state), { SWARM: 'on' });
+  const off = m.toggle(on.state, 'swarm', false);
+  assert.deepEqual(m.config(off.state), { SWARM: 'off' });
+  for (const id of ['subagents', 'table']) {
+    const refused = m.toggle(m.state({}), id, true);
+    assert.equal(refused.ok, false, id);
+    assert.deepEqual(refused.state, m.state({}), id);
+  }
+  for (const id of ['', 'nothing', 'constructor', '__proto__']) assert.equal(m.toggle(m.state({}), id, true).ok, false, id);
+});
+
+test('subagents turn the swarm on with them, and turning the swarm off turns them off with a warning first', () => {
+  const m = modes();
+  const sub = m.toggle(m.state({}), 'subagents', true, ALL_READY);
+  assert.equal(sub.ok, true);
+  assert.deepEqual(sub.state, { subagents: true, swarm: true, table: false });
+  assert.deepEqual(sub.warn, []);
+  const off = m.toggle(sub.state, 'swarm', false, ALL_READY);
+  assert.equal(off.ok, true);
+  assert.deepEqual(off.state, { subagents: false, swarm: false, table: false });
+  assert.deepEqual(off.warn, ['subagents']);
+  // Without subagents nothing is warned about.
+  assert.deepEqual(m.toggle({ subagents: false, swarm: true, table: false }, 'swarm', false, ALL_READY).warn, []);
+});
+
+test('the table does not depend on the swarm', () => {
+  const m = modes();
+  const table = m.toggle(m.state({}), 'table', true, ALL_READY);
+  assert.deepEqual(table.state, { subagents: false, swarm: false, table: true });
+  const swarmOff = m.toggle({ subagents: false, swarm: true, table: true }, 'swarm', false, ALL_READY);
+  assert.equal(swarmOff.state.table, true);
+  assert.deepEqual(swarmOff.warn, []);
+  // The card of a mode that is not ready says "soon" and has a dead switch until the step is accepted.
+  assert.deepEqual(m.cards(m.state({}), ALL_READY).map((c) => [c.soon, c.disabled]), [[false, false], [false, false], [false, false]]);
+});
