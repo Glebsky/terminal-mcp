@@ -168,6 +168,7 @@ export class ServerManager {
       MAX_OUTPUT_BYTES: "1048576",
       MAX_FILE_BYTES: "10485760",
       DISABLED_TOOLS: "",
+      SWARM: "off",
     };
 
     try {
@@ -213,6 +214,9 @@ export class ServerManager {
       }
       updated.DISABLED_TOOLS = updated.DISABLED_TOOLS.split(/[;,\s]+/).map(name => name.trim().toLowerCase()).filter(Boolean).join(";");
       if (updated.DISABLED_TOOLS && !/^[a-z0-9_;]+$/.test(updated.DISABLED_TOOLS)) throw new Error("Disabled tools must be tool names separated by semicolons");
+      // SPEC-021-rooms-2 FR-10: the agent rooms are off unless the owner turns them on.
+      updated.SWARM = updated.SWARM.trim().toLowerCase() || "off";
+      if (!["on", "off"].includes(updated.SWARM)) throw new Error("Swarm must be on or off");
       const envPath = this.getEnvPath();
 
       const lines = [
@@ -243,6 +247,7 @@ export class ServerManager {
         `MAX_OUTPUT_BYTES=${updated.MAX_OUTPUT_BYTES}`,
         `MAX_FILE_BYTES=${updated.MAX_FILE_BYTES}`,
         `DISABLED_TOOLS=${updated.DISABLED_TOOLS}`,
+        `SWARM=${updated.SWARM}`,
       ];
 
       // Quote literal values so #, spaces and Windows paths survive dotenv parsing.

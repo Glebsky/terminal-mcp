@@ -15,7 +15,7 @@ const UNREADABLE: &str =
     "Unable to read local configuration. Check the provider name and file permissions.";
 
 /// The keys a save writes, in the order of the file.
-const SAVED: [&str; 27] = [
+const SAVED: [&str; 28] = [
     "MCP_API_KEY",
     "AUTH_METHODS",
     "BASIC_AUTH_USER",
@@ -43,6 +43,7 @@ const SAVED: [&str; 27] = [
     "MAX_OUTPUT_BYTES",
     "MAX_FILE_BYTES",
     "DISABLED_TOOLS",
+    "SWARM",
 ];
 
 /// SPEC-015, third slice: the settings that may be sealed with DPAPI.
@@ -143,6 +144,7 @@ fn defaults(folder: &str, profile: Profile) -> Config {
         ("MAX_OUTPUT_BYTES", text("1048576")),
         ("MAX_FILE_BYTES", text("10485760")),
         ("DISABLED_TOOLS", text("")),
+        ("SWARM", text("off")),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
@@ -390,6 +392,17 @@ pub fn save(folder: &str, profile: Profile, change: &Map<String, Value>) -> Resu
         return fail("Disabled tools must be tool names separated by semicolons");
     }
     set(&mut text, "DISABLED_TOOLS", disabled);
+    // SPEC-021-rooms-2 FR-10: the agent rooms are off unless the owner turns them on.
+    let swarm = js::trim(&get(&text, "SWARM")).to_lowercase();
+    let swarm = if swarm.is_empty() {
+        "off".to_owned()
+    } else {
+        swarm
+    };
+    if swarm != "on" && swarm != "off" {
+        return fail("Swarm must be on or off");
+    }
+    set(&mut text, "SWARM", swarm);
 
     // A value is written in quotes, so that #, spaces and Windows paths survive the next read.
     let mut written = Vec::with_capacity(SAVED.len());

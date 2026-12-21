@@ -87,6 +87,7 @@ export interface EnvConfig {
   MAX_FILE_BYTES: string;
   /** Semicolon-separated MCP tool names hidden from agents. */
   DISABLED_TOOLS: string;
+  SWARM: string;
 }
 
 export interface ElectronAPI {
