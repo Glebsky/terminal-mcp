@@ -39,6 +39,10 @@ impl Sink for Lines {
     fn snapshot(&self, snapshot: &Value) {
         say(&json!({ "event": "snapshot", "snapshot": snapshot }));
     }
+
+    fn history(&self, frame: &Value) {
+        say(&json!({ "event": "history", "frame": frame }));
+    }
 }
 
 fn option(name: &str) -> Option<String> {
@@ -64,6 +68,7 @@ fn answer(manager: &Manager, command: &str, message: &Value) -> Result<Value, St
         "stop" => Ok(manager.stop().to_json()),
         "restart" => Ok(manager.restart().to_json()),
         "getConfig" => manager.config().map(|config| json!(config)),
+        "history" => Ok(json!(manager.history(&message["frame"]))),
         "saveConfig" => Ok(manager
             .save_config(
                 message["config"]
