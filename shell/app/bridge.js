@@ -380,6 +380,9 @@
     ru: { title: 'Комнаты агентов', close: 'Закрыть', open: 'Открыть комнату', goal: 'Цель комнаты', coordinator: 'Координатор', invite: 'Пригласить', role: 'Роль', report: 'Отчёт', accept: 'Принять', closeRoom: 'Закрыть комнату', code: 'Код приглашения: показывается один раз, действует 10 минут. Передайте его агенту.', hide: 'Скрыть', copy: 'Копировать', empty: 'Комнат нет.', notokens: 'Нет живых именных токенов с полным правом: создайте их в «Токенах…».', noserver: 'Сервер не принял команду.', off: 'Комнаты выключены: SWARM=on в настройках (нужен и ACCESS_TOKENS=on).', noreport: 'Отчёта ещё нет.', revoke: 'Отозвать', cancel: 'Отменить', handoff: 'Передать', from: 'Из задачи', to: 'Кому', next: 'Номер следующей', brief: 'Задание', excerpt: 'Выдержка отчёта', review: 'сначала показать мне' },
   };
   RWORDS.uk = RWORDS.ru;
+  // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
+  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Agents (roles)' });
+  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Агенты (роли)' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -387,6 +390,33 @@
   var roomCode = '';
   var roomReport = null;
   var roomWaiting = {};
+  var roomPhrases = [];
+  var modesCfg = null;
+  var modePending = null;
+  // SPEC-021-rooms-2 FR-10: the three modes of agents, their cards and what a switch does. No DOM here;
+  // only the swarm is ready until the steps of the subagents and of the table are accepted.
+  var MODES_READY = { subagents: false, swarm: true, table: false };
+  var MODE_IDS = ['subagents', 'swarm', 'table'];
+  function modeState(cfg) {
+    var v = cfg && typeof cfg.SWARM === 'string' ? cfg.SWARM.trim().toLowerCase() : 'off';
+    return { subagents: false, swarm: v === 'on', table: false };
+  }
+  function modeCards(state, ready) {
+    ready = ready || MODES_READY;
+    return MODE_IDS.map(function (id) { return { id: id, on: !!state[id], soon: !ready[id], disabled: !ready[id] }; });
+  }
+  function modeSwitch(state, id, want, ready) {
+    ready = ready || MODES_READY;
+    if (MODE_IDS.indexOf(id) < 0 || !ready[id]) return { ok: false, state: state, warn: [] };
+    var next = { subagents: state.subagents, swarm: state.swarm, table: state.table };
+    var warn = [];
+    next[id] = !!want;
+    if (id === 'subagents' && want) next.swarm = true;
+    if (id === 'swarm' && !want && state.subagents) { next.subagents = false; warn.push('subagents'); }
+    return { ok: true, state: next, warn: warn };
+  }
+  function modeConfig(state) { return { SWARM: state.swarm ? 'on' : 'off' }; }
+  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -404,6 +434,7 @@
     }, function (error) { delete roomWaiting[id]; roomNote = String(error); drawRooms(); });
   }
   function roomRefresh() {
+    modesLoad();
     roomAsk({ type: 'room:list' }, function (frame) {
       if (frame.ok) roomList = frame.rooms || []; else roomNote = roomFailure(frame);
       drawRooms();
@@ -419,14 +450,90 @@
     roomAsk(frame, function (answer) {
       if (answer.ok) {
         roomNote = '';
-        if (answer.code) roomCode = String(answer.code);
+        if (answer.code && !answer.phrase) roomCode = String(answer.code);
+        if (answer.phrase) {
+          roomPhrases = [{ role: 'coordinator', phrase: String(answer.phrase) }].concat((answer.roles || []).map(function (r) {
+            return { role: String(r.role), phrase: String(r.phrase) };
+          }));
+        }
         if (frame.type === 'room:report') roomReport = { room: frame.room, id: frame.id, body: answer.body };
       } else roomNote = roomFailure(answer);
       roomRefresh();
     });
   }
-  function tokenSelect() {
+  function modesLoad() {
+    var api = window.electronAPI;
+    if (!api || !api.getConfig) return;
+    api.getConfig().then(function (cfg) { modesCfg = cfg; drawRooms(); }, function () {});
+  }
+  function modeApply(plan) {
+    modePending = null;
+    var api = window.electronAPI;
+    api.getConfig().then(function (cfg) {
+      var next = Object.assign({}, cfg, modeConfig(plan.state));
+      return api.saveConfig(next).then(function (res) {
+        if (res && res.success === false) { roomNote = String(res.error || ''); drawRooms(); return undefined; }
+        modesCfg = next;
+        roomNote = rwords().restartNote;
+        drawRooms();
+        return api.restartServer();
+      });
+    }).catch(function (error) { roomNote = String(error); drawRooms(); });
+  }
+  function modeAsk(id, want) {
+    var plan = modeSwitch(modeState(modesCfg), id, want);
+    if (!plan.ok) return;
+    if (plan.warn.length) { modePending = plan; drawRooms(); return; }
+    modeApply(plan);
+  }
+  function drawModes(box, w) {
+    var state = modeState(modesCfg);
+    box.appendChild(element('div', 'font-weight:600;margin-bottom:6px', w.modesTitle));
+    var cards = element('div', 'display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap');
+    modeCards(state).forEach(function (card) {
+      var item = element('div', 'flex:1;min-width:180px;padding:10px;border-radius:8px;background:#2b2d33;' + (card.soon ? 'opacity:.6' : ''));
+      item.appendChild(element('div', 'font-weight:600;margin-bottom:4px', w[card.id]));
+      item.appendChild(element('div', 'margin-bottom:6px;opacity:.85', card.soon ? w.soon : (card.on ? w.modeOn : w.modeOff)));
+      var toggle = element('button', BUTTON, card.on ? w.turnOff : w.turnOn);
+      toggle.disabled = card.disabled || !modesCfg;
+      toggle.onclick = function () { modeAsk(card.id, !card.on); };
+      item.appendChild(toggle);
+      cards.appendChild(item);
+    });
+    box.appendChild(cards);
+    if (modePending) {
+      var ask = element('div', 'margin-bottom:12px;padding:8px;border-radius:6px;background:#3a2f1c');
+      ask.appendChild(element('div', 'margin-bottom:6px', w.warnSub));
+      var yes = element('button', BUTTON, w.confirm);
+      yes.onclick = function () { modeApply(modePending); };
+      var no = element('button', BUTTON, w.cancel);
+      no.onclick = function () { modePending = null; drawRooms(); };
+      ask.appendChild(yes);
+      ask.appendChild(no);
+      box.appendChild(ask);
+    }
+  }
+  function drawPhrases(box, w) {
+    if (!roomPhrases.length) return;
+    var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#26331f');
+    shown.appendChild(element('div', 'margin-bottom:6px', w.phraseTitle));
+    roomPhrases.forEach(function (p) {
+      var line = element('div', 'margin-bottom:8px');
+      line.appendChild(element('div', 'font-weight:600;margin-bottom:2px', p.role));
+      line.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-word;margin-bottom:4px', p.phrase));
+      var copy = element('button', BUTTON, w.phraseCopy);
+      copy.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(p.phrase); };
+      line.appendChild(copy);
+      shown.appendChild(line);
+    });
+    var hide = element('button', BUTTON, w.hide);
+    hide.onclick = function () { roomPhrases = []; drawRooms(); };
+    shown.appendChild(hide);
+    box.appendChild(shown);
+  }
+  function tokenSelect(byPhrase) {
     var select = element('select', FIELD);
+    if (byPhrase) { var none = element('option', '', rwords().byPhrase); none.value = ''; select.appendChild(none); }
     roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });
     return select;
   }
@@ -442,10 +549,12 @@
     var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
     head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
     var close = element('button', BUTTON, w.close);
-    close.onclick = function () { roomsOpen = false; roomCode = ''; roomReport = null; drawRooms(); };
+    close.onclick = function () { roomsOpen = false; roomCode = ''; roomPhrases = []; roomReport = null; drawRooms(); };
     head.appendChild(close);
     box.appendChild(head);
     if (roomNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', roomNote));
+    drawModes(box, w);
+    drawPhrases(box, w);
     if (roomCode) {
       var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#26331f');
       shown.appendChild(element('div', 'margin-bottom:6px', w.code));
@@ -472,13 +581,25 @@
     var goal = element('input', FIELD + ';flex:1;min-width:220px');
     goal.placeholder = w.goal;
     goal.maxLength = 2048;
-    var coordinator = tokenSelect();
+    var coordinator = tokenSelect(true);
+    var count = element('input', FIELD + ';width:70px');
+    count.type = 'number';
+    count.min = '1';
+    count.max = '7';
+    count.value = '2';
+    count.title = w.rolesCount;
     coordinator.title = w.coordinator;
     var open = element('button', BUTTON, w.open);
-    open.disabled = !roomTokens.length;
-    open.onclick = function () { if (goal.value.trim() && coordinator.value) roomDo({ type: 'room:open', goal: goal.value.trim(), coordinator: coordinator.value }); };
+    open.disabled = false;
+    open.onclick = function () {
+      if (!goal.value.trim()) return;
+      var frame = { type: 'room:open', goal: goal.value.trim(), roles: Math.max(1, Math.min(7, Number(count.value) || 2)), lang: String(document.documentElement.lang || 'ru').slice(0, 2) };
+      if (coordinator.value) frame.coordinator = coordinator.value;
+      roomDo(frame);
+    };
     form.appendChild(goal);
     form.appendChild(coordinator);
+    form.appendChild(count);
     form.appendChild(open);
     box.appendChild(form);
     if (!roomList.length) box.appendChild(element('div', 'opacity:.75', w.empty));

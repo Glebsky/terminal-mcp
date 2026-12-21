@@ -13,7 +13,15 @@ function modes() {
   const document = { addEventListener: () => {} };
   vm.runInContext(source, vm.createContext({ window, document, crypto: globalThis.crypto, Date, Promise, console }));
   assert.ok(window.agentModes, 'the bridge shows window.agentModes');
-  return window.agentModes;
+  // What the script builds has the prototypes of its own context: compare plain copies.
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const m = window.agentModes;
+  return {
+    state: (...a) => plain(m.state(...a)),
+    cards: (...a) => plain(m.cards(...a)),
+    toggle: (...a) => plain(m.toggle(...a)),
+    config: (...a) => plain(m.config(...a)),
+  };
 }
 
 const ids = (cards) => cards.map((c) => c.id);
