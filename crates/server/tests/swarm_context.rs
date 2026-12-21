@@ -277,6 +277,49 @@ async fn a_revoked_seat_and_a_closed_room_stop_only_the_jobs_of_their_members() 
     s.stop().await;
 }
 
+/// FR-17: a member whose seat the owner took away (`room:revoke`) is back in the shared folder,
+/// and its background jobs end.
+#[tokio::test]
+async fn a_seat_taken_away_gives_the_shared_folder_back() {
+    let profile = Profile::new("ctx-seat");
+    std::fs::create_dir_all(profile.root.join("ctx-alpha")).unwrap();
+    let mut s = profile.launch(T0, V2, false).await;
+    let coord = s.token("cs-coord").await;
+    let a = s.token("cs-a").await;
+    let (room, code_coord, roles) = s.open_phrases(GOAL, 1).await;
+    join_all(&mut s, code_coord, &coord, &[(&a, &roles[0])]).await;
+    assign(&mut s, &coord, room, 1, &a, "ctx-alpha")
+        .await
+        .expect("A gets its folder");
+    put(&mut s, &a, "in.txt", "in")
+        .await
+        .expect("A writes in its folder");
+    assert_eq!(
+        read_file(&profile, "ctx-alpha/in.txt").as_deref(),
+        Some("in")
+    );
+    start_ticker(&mut s, &a).await;
+    settle(&profile, &["ctx-alpha/tick.txt"]).await;
+
+    let taken = s
+        .control(json!({ "type": "room:revoke", "room": room, "token": a.id }))
+        .await;
+    assert_eq!(taken["ok"], true, "room:revoke: {}", shown(&taken));
+    put(&mut s, &a, "out.txt", "out")
+        .await
+        .expect("A writes after the revoke");
+    assert_eq!(read_file(&profile, "out.txt").as_deref(), Some("out"));
+    assert!(read_file(&profile, "ctx-alpha/out.txt").is_none());
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let ended = lines(&profile, "ctx-alpha/tick.txt");
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert_eq!(
+        lines(&profile, "ctx-alpha/tick.txt"),
+        ended,
+        "the job of the seat still runs"
+    );
+    s.stop().await;
+}
 /// AC13: without a room a token works as it did: one shared folder.
 #[tokio::test]
 async fn without_the_swarm_a_token_keeps_the_shared_folder() {
