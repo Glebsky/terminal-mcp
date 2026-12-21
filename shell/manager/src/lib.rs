@@ -9,6 +9,7 @@ pub mod js;
 pub mod lines;
 pub mod manager;
 pub mod output;
+pub mod rooms;
 pub mod winpath;
 
 pub use config::Profile;

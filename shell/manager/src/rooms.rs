@@ -1,0 +1,161 @@
+//! SPEC-021-rooms-2 FR-10: the lines of the block "Комнаты" in the tray, made from the answer to `room:list`.
+//! Only what the owner may see in the menu: the number of the room, its goal cut short, how many agents
+//! are in and how many seats are free. Never a token, a code or a task text.
+
+use serde_json::Value;
+
+/// A room of the room has 8 agents at most.
+pub const SEATS: usize = 8;
+/// The menu shows this many rooms; the rest is one line "and more".
+pub const SHOWN: usize = 8;
+/// The goal is cut to this many characters.
+pub const GOAL: usize = 24;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomLine {
+    /// The number of the room; `None` for the line "and more".
+    pub room: Option<u64>,
+    pub label: String,
+}
+
+/// The lines of the open rooms of an answer to `room:list`; none for an answer that is not `ok`.
+pub fn tray_lines(answer: &Value) -> Vec<RoomLine> {
+    if answer["ok"] != true {
+        return Vec::new();
+    }
+    let open: Vec<&Value> = answer["rooms"]
+        .as_array()
+        .map(|rooms| rooms.iter().filter(|r| r["closed"] != true).collect())
+        .unwrap_or_default();
+    let mut lines: Vec<RoomLine> = open
+        .iter()
+        .take(SHOWN)
+        .filter_map(|room| line(room))
+        .collect();
+    if open.len() > SHOWN {
+        lines.push(RoomLine {
+            room: None,
+            label: format!("и ещё комнат: {}", open.len() - SHOWN),
+        });
+    }
+    lines
+}
+
+fn line(room: &Value) -> Option<RoomLine> {
+    let number = room["room"].as_u64()?;
+    let members = room["members"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let state = |m: &Value| m["state"].as_str().unwrap_or_default().to_owned();
+    let joined = members.iter().filter(|m| state(m) == "joined").count();
+    let taken = members.iter().filter(|m| state(m) != "revoked").count();
+    let goal: String = room["goal"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let goal = goal.trim();
+    let shown = if goal.chars().count() > GOAL {
+        format!(
+            "{}…",
+            goal.chars().take(GOAL).collect::<String>().trim_end()
+        )
+    } else {
+        goal.to_owned()
+    };
+    Some(RoomLine {
+        room: Some(number),
+        label: format!(
+            "#{number} · {shown} · участников {joined}, свободно {}",
+            SEATS.saturating_sub(taken)
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn room(number: u64, goal: &str, states: &[&str]) -> Value {
+        let members: Vec<Value> = states
+            .iter()
+            .enumerate()
+            .map(|(i, s)| json!({ "name": format!("agent-{i}"), "token": format!("secret-token-{i}"), "role": "role", "state": s }))
+            .collect();
+        json!({ "room": number, "goal": goal, "closed": false, "members": members, "tasks": [], "handoffs": [] })
+    }
+
+    #[test]
+    fn an_answer_that_is_not_ok_or_has_no_rooms_gives_no_lines() {
+        assert!(tray_lines(&json!({ "ok": false, "error": "OFF" })).is_empty());
+        assert!(tray_lines(&json!({ "ok": true, "rooms": [] })).is_empty());
+        assert!(tray_lines(&json!({})).is_empty());
+        assert!(tray_lines(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_room_shows_its_number_its_goal_who_is_in_and_the_free_seats() {
+        let answer = json!({ "ok": true, "rooms": [room(3, "Fix the login", &["joined", "joined", "invited"])] });
+        let lines = tray_lines(&answer);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].room, Some(3));
+        assert_eq!(
+            lines[0].label,
+            "#3 · Fix the login · участников 2, свободно 5"
+        );
+    }
+
+    #[test]
+    fn a_revoked_seat_is_free_again_and_a_closed_room_is_not_shown() {
+        let mut closed = room(2, "Old", &["joined"]);
+        closed["closed"] = json!(true);
+        let answer = json!({ "ok": true, "rooms": [closed, room(4, "G", &["joined", "revoked", "revoked"])] });
+        let lines = tray_lines(&answer);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].label, "#4 · G · участников 1, свободно 7");
+    }
+
+    #[test]
+    fn a_full_room_has_no_free_seats_and_the_count_never_goes_below_zero() {
+        let states = vec!["joined"; 9];
+        let lines = tray_lines(&json!({ "ok": true, "rooms": [room(1, "G", &states)] }));
+        assert!(
+            lines[0].label.ends_with("участников 9, свободно 0"),
+            "{}",
+            lines[0].label
+        );
+    }
+
+    #[test]
+    fn a_long_goal_is_cut_by_characters_and_control_characters_become_spaces() {
+        let goal = "Собрать\u{1b}[31mотчёт по всем тестам\nи выложить в релиз";
+        let lines = tray_lines(&json!({ "ok": true, "rooms": [room(1, goal, &["joined"])] }));
+        let label = &lines[0].label;
+        assert!(label.contains('…'), "{label}");
+        assert!(!label.chars().any(char::is_control), "{label}");
+        let shown = label.split(" · ").nth(1).unwrap();
+        assert_eq!(shown.chars().count(), GOAL + 1, "{shown}");
+    }
+
+    #[test]
+    fn more_rooms_than_the_menu_holds_end_with_one_line_and_more() {
+        let rooms: Vec<Value> = (1..=11).map(|n| room(n, "G", &["joined"])).collect();
+        let lines = tray_lines(&json!({ "ok": true, "rooms": rooms }));
+        assert_eq!(lines.len(), SHOWN + 1);
+        assert_eq!(lines[SHOWN].room, None);
+        assert_eq!(lines[SHOWN].label, "и ещё комнат: 3");
+        assert_eq!(lines[0].room, Some(1));
+    }
+
+    #[test]
+    fn no_token_and_no_task_text_reaches_a_line() {
+        let mut r = room(1, "G", &["joined", "joined"]);
+        r["tasks"] = json!([{ "id": 1, "to": "agent-0", "phase": "assigned" }]);
+        let lines = tray_lines(&json!({ "ok": true, "rooms": [r] }));
+        let all: String = lines.iter().map(|l| l.label.clone()).collect();
+        assert!(!all.contains("secret") && !all.contains("agent-0"), "{all}");
+    }
+}
