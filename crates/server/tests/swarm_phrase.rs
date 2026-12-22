@@ -203,3 +203,63 @@ async fn a_chat_on_the_owner_key_waits_for_its_task_with_its_personal_number() {
     );
     s.stop().await;
 }
+
+/// FR-10: a code reads like words, `amber-fox-4821`, and a chat may type it in capitals or with spaces around it.
+#[tokio::test]
+async fn a_code_is_made_of_two_words_and_four_digits() {
+    let profile = Profile::new("phrase-readable");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, code_coord, code, _) = open(&mut s, json!({})).await;
+    for one in [&code_coord, &code] {
+        let parts: Vec<&str> = one.split('-').collect();
+        assert_eq!(parts.len(), 3, "{one}");
+        assert!(parts[0].chars().all(|c| c.is_ascii_lowercase()) && parts[0].len() >= 3, "{one}");
+        assert!(parts[1].chars().all(|c| c.is_ascii_lowercase()) && parts[1].len() >= 3, "{one}");
+        assert!(parts[2].len() == 4 && parts[2].chars().all(|c| c.is_ascii_digit()), "{one}");
+    }
+    assert_ne!(code_coord, code);
+    let shouted = format!("  {}  ", code_coord.to_uppercase());
+    s.call(&me, "room_join", json!({ "code": shouted }))
+        .await
+        .expect("capitals and spaces around the code do not matter");
+    s.stop().await;
+}
+
+/// FR-11: a chat names itself after the code, `<code> ClickUp`; the same name twice becomes `ClickUp 2`; with no
+/// name it is `Чат`; a name is plain text of 24 signs at most.
+#[tokio::test]
+async fn a_chat_names_itself_after_the_code() {
+    let profile = Profile::new("phrase-names");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, code_coord, code, _) = open(&mut s, json!({})).await;
+    let coordinator = s
+        .call(&me, "room_join", json!({ "code": format!("{code_coord} Claude") }))
+        .await
+        .expect("the coordinator joins");
+    let pc = personal_of(&coordinator);
+    for label in ["ClickUp", "ClickUp", "", "<b>Cursor</b> with a very long tail that goes on and on"] {
+        s.call(&me, "room_join", json!({ "code": format!("{code} {label}") }))
+            .await
+            .expect("a member joins");
+    }
+    let board = s
+        .call(&me, "room_board", json!({ "room": pc }))
+        .await
+        .expect("the coordinator reads the board");
+    let json_part = board.lines().next().expect("a card");
+    let card: Value = serde_json::from_str(json_part).expect("json");
+    let names: Vec<String> = card["members"]
+        .as_array()
+        .expect("members")
+        .iter()
+        .map(|m| m["name"].as_str().expect("name").to_owned())
+        .collect();
+    assert_eq!(names[0], "ClickUp", "{names:?}");
+    assert_eq!(names[1], "ClickUp 2", "{names:?}");
+    assert_eq!(names[2], "Чат", "{names:?}");
+    assert!(names[3].chars().count() <= 24 && !names[3].contains('<'), "{names:?}");
+    assert!(names[3].starts_with("bCursorb") || names[3].starts_with("Cursor"), "{names:?}");
+    s.stop().await;
+}
