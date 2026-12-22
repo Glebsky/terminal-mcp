@@ -381,8 +381,8 @@
   };
   RWORDS.uk = RWORDS.ru;
   // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
-  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Agents (roles)', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.' });
-  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Агенты (роли)', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.' });
+  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Agents (roles)', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.', membersLabel: 'Members (one phrase for everyone)', coordLabel: 'Coordinator', free: 'Free roles', names: 'Role names, comma separated (optional)' });
+  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Агенты (роли)', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -419,7 +419,36 @@
   function modeConfig(state) { return state.swarm ? { SWARM: 'on', ACCESS_TOKENS: 'on' } : { SWARM: 'off' }; }
   // A room cannot be opened while the swarm is off; a config that is not loaded yet does not block it.
   function modeCanOpen(cfg) { return !cfg || modeState(cfg).swarm; }
-  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen } });
+  // SPEC-021-rooms-3 FR-2, FR-4: the frame that opens a room and the card of a room as lines of words. No DOM.
+  var ROOM_TEXT = {
+    ru: { member: 'Участник', coordinator: 'Координатор', invited: 'ждёт входа', joined: 'в комнате', revoked: 'отозван' },
+    en: { member: 'Member', coordinator: 'Coordinator', invited: 'waiting to join', joined: 'joined', revoked: 'revoked' }
+  };
+  function roomText(lang) { return ROOM_TEXT[String(lang || 'en').slice(0, 2).toLowerCase()] || ROOM_TEXT.en; }
+  function roomFrame(goal, namesText, count, lang, coordinator) {
+    var names = String(namesText || '').split(',').map(function (n) { return n.trim(); }).filter(Boolean).slice(0, 7);
+    if (!names.length) {
+      var n = parseInt(count, 10);
+      var total = isNaN(n) ? 2 : Math.max(1, Math.min(7, n));
+      for (var i = 1; i <= total; i++) names.push(roomText(lang).member + ' ' + i);
+    }
+    var frame = { type: 'room:open', goal: String(goal || '').trim(), shared: true, lang: lang, roles: names };
+    if (coordinator) frame.coordinator = coordinator;
+    return frame;
+  }
+  function roomLines(room, lang) {
+    var w = roomText(lang);
+    room = room || {};
+    return {
+      members: (room.members || []).map(function (m) {
+        var role = m.role === 'coordinator' ? w.coordinator : String(m.role);
+        return (m.name ? String(m.name) + ' · ' + role : role) + ' · ' + (w[m.state] || String(m.state));
+      }),
+      free: (room.free || []).map(String),
+      tasks: (room.tasks || []).map(function (t) { return '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase); })
+    };
+  }
+  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -457,7 +486,7 @@
         roomNote = '';
         if (answer.code && !answer.phrase) roomCode = String(answer.code);
         if (answer.phrase) {
-          roomPhrases = [{ role: 'coordinator', phrase: String(answer.phrase) }].concat((answer.roles || []).map(function (r) {
+          roomPhrases = [{ role: rwords().coordLabel, phrase: String(answer.phrase) }].concat(answer.members && answer.members.phrase ? [{ role: rwords().membersLabel, phrase: String(answer.members.phrase) }] : [], (answer.roles || []).map(function (r) {
             return { role: String(r.role), phrase: String(r.phrase) };
           }));
         }
@@ -581,7 +610,6 @@
       rep.appendChild(hideReport);
       box.appendChild(rep);
     }
-    if (!roomTokens.length) box.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.notokens));
     var canOpen = modeCanOpen(modesCfg);
     if (!canOpen) box.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.off));
     var form = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px');
@@ -589,6 +617,9 @@
     goal.placeholder = w.goal;
     goal.maxLength = 2048;
     var coordinator = tokenSelect(true);
+    var names = element('input', FIELD + ';flex:1;min-width:180px');
+    names.placeholder = w.names;
+    names.maxLength = 300;
     var count = element('input', FIELD + ';width:70px');
     count.type = 'number';
     count.min = '1';
@@ -601,11 +632,10 @@
     if (!canOpen) open.style.opacity = '.5';
     open.onclick = function () {
       if (!goal.value.trim()) return;
-      var frame = { type: 'room:open', goal: goal.value.trim(), roles: Math.max(1, Math.min(7, Number(count.value) || 2)), lang: String(document.documentElement.lang || 'ru').slice(0, 2) };
-      if (coordinator.value) frame.coordinator = coordinator.value;
-      roomDo(frame);
+      roomDo(roomFrame(goal.value, names.value, count.value, String(document.documentElement.lang || 'ru').slice(0, 2), coordinator.value));
     };
     form.appendChild(goal);
+    form.appendChild(names);
     form.appendChild(coordinator);
     form.appendChild(count);
     form.appendChild(open);
@@ -615,9 +645,10 @@
       var card = element('div', 'border-top:1px solid #333;padding:10px 0');
       card.appendChild(element('div', 'font-weight:600;margin-bottom:6px;word-break:break-word', '#' + room.room + ' · ' + String(room.goal || '')));
       // SPEC-021: a member's seat is revoked; a pending handoff is cancelled; a task is handed off.
-      (room.members || []).forEach(function (m) {
+      var lines = roomLines(room, String(document.documentElement.lang || 'ru'));
+      (room.members || []).forEach(function (m, at) {
         var seat = element('div', 'display:flex;gap:6px;align-items:center;opacity:.9');
-        seat.appendChild(element('div', 'flex:1', String(m.name) + ' · ' + String(m.role) + ' · ' + String(m.state)));
+        seat.appendChild(element('div', 'flex:1', lines.members[at]));
         if (m.token && m.state !== 'revoked' && !room.closed) {
           var revoke = element('button', BUTTON, w.revoke);
           revoke.onclick = function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); };
@@ -625,6 +656,7 @@
         }
         card.appendChild(seat);
       });
+      if (lines.free.length) card.appendChild(element('div', 'opacity:.8;margin-top:4px', w.free + ': ' + lines.free.join(', ')));
       (room.handoffs || []).forEach(function (h) {
         var pass = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px;opacity:.9');
         pass.appendChild(element('div', 'flex:1', '#' + h.source + ' ↪ #' + h.next + ' → ' + String(h.to) + ' · ' + String(h.state)));
@@ -694,9 +726,7 @@
       invite.onclick = function () { if (who.value && role.value.trim()) roomDo({ type: 'room:invite', room: room.room, token: who.value, role: role.value.trim() }); };
       var shut = element('button', BUTTON, w.closeRoom);
       shut.onclick = function () { roomDo({ type: 'room:close', room: room.room }); };
-      row.appendChild(who);
-      row.appendChild(role);
-      row.appendChild(invite);
+      if (canInvite(roomTokens)) { row.appendChild(who); row.appendChild(role); row.appendChild(invite); }
       row.appendChild(shut);
       card.appendChild(row);
       box.appendChild(card);

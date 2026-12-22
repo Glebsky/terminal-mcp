@@ -189,7 +189,9 @@ mod forwarded_frames {
         });
         let sent = Manager::history_frame(&frame).expect("room:open is forwarded");
         assert_eq!(sent["shared"], true, "the shared flag reaches the server");
-        let names = sent["roles"].as_array().expect("the role names reach the server");
+        let names = sent["roles"]
+            .as_array()
+            .expect("the role names reach the server");
         assert_eq!(names[0], "Тестировщик");
         assert_eq!(names[1], "Ревьюер");
         assert!(names.iter().all(|n| n.is_string()), "only text is a name");
