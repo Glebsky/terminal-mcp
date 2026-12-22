@@ -765,6 +765,16 @@
       roomRefresh();
     };
     document.body.appendChild(open);
+    // The tokens panel too: a member of a room needs a named token, and the tray menu is easy to miss.
+    var tokens = element('button', 'position:fixed;right:14px;bottom:52px;z-index:2147483000;' + BUTTON, twords().title);
+    tokens.onclick = function () {
+      tokensOpen = true;
+      tokenNote = '';
+      tokenSecret = '';
+      drawTokens();
+      tokenAsk({ type: 'token:list' });
+    };
+    document.body.appendChild(tokens);
   }
   roomsButton();
 
