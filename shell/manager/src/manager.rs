@@ -843,7 +843,7 @@ mod tests {
     /// that thread waited for the state of the manager, which the reading thread still held. An answer goes to the
     /// sink with the state free.
     #[test]
-    fn a_history_answer_reaches_the_sink_with_the_state_free() {
+    fn an_answer_and_a_snapshot_reach_the_sink_with_the_state_free() {
         use std::sync::OnceLock;
         struct Calling {
             manager: Arc<OnceLock<Manager>>,
@@ -852,8 +852,15 @@ mod tests {
         impl Sink for Calling {
             fn status(&self, _: &Value) {}
             fn log(&self, _: &LogEntry) {}
-            fn snapshot(&self, _: &Value) {}
+            fn snapshot(&self, _: &Value) {
+                self.call();
+            }
             fn history(&self, _: &Value) {
+                self.call();
+            }
+        }
+        impl Calling {
+            fn call(&self) {
                 let manager = self.manager.get().expect("set before the answer").clone();
                 let (done, wait) = std::sync::mpsc::channel();
                 thread::spawn(move || {
@@ -879,15 +886,20 @@ mod tests {
             Box::new(sink),
         );
         cell.set(manager.clone()).ok();
-        manager
-            .inner
-            .stdout("[CTL] {\"type\":\"room:result\",\"request_id\":\"r1\"}\n");
-        let seen = *lock(&reached);
+        // The tray asks for the rooms from the sink of the monitor too: both calls are passed on with the state free.
+        for frame in [
+            r#"[CTL] {"type":"room:result","request_id":"r1"}"#,
+            r#"[CTL] {"type":"monitor:snapshot","snapshot":{"sampledAt":1,"recentClients":[],"operations":[]}}"#,
+        ] {
+            *lock(&reached) = None;
+            manager.inner.stdout(&format!("{frame}\n"));
+            let seen = *lock(&reached);
+            assert_eq!(
+                seen,
+                Some(true),
+                "the sink is called with the state of the manager held: {frame}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&folder);
-        assert_eq!(
-            seen,
-            Some(true),
-            "the sink is called with the state of the manager held"
-        );
     }
 }
