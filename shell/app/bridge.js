@@ -382,7 +382,9 @@
   RWORDS.uk = RWORDS.ru;
   // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
   Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Limit of agents (empty: no limit)', noLimit: 'any number of chats', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.', membersLabel: 'Members (one phrase for everyone)', coordLabel: 'Coordinator', free: 'Free roles', names: 'Role names, comma separated (optional)' });
-  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Лимит агентов (пусто: без лимита)', noLimit: 'любое число чатов', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
+  Object.assign(RWORDS.ru, { helpTitle: 'Как пользоваться', help: ['1. Включи «Рой агентов» и нажми «Открыть комнату».', '2. Фразу координатора вставь в один чат, фразу участников в остальные.', '3. Задачи ставь координатору обычными словами: он раздаст их участникам.', '4. Для проверки впиши команды: сервер сам проверит результат участника.'], guide: 'Подробно: docs/ROOMS.md в папке проекта.', dockTip: 'Чаты вместе работают над одной задачей' });
+Object.assign(RWORDS.en, { helpTitle: 'How to use it', help: ['1. Turn on the agent swarm and press Open a room.', '2. Paste the coordinator phrase in one chat, the members phrase in the others.', '3. Give tasks to the coordinator in plain words: it hands them to the members.', '4. For checks, add commands: the server checks the result of a member itself.'], guide: 'More: docs/ROOMS.md in the project folder.', dockTip: 'Chats work together on one task' });
+Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Лимит агентов (пусто: без лимита)', noLimit: 'любое число чатов', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
 Object.assign(RWORDS.en, { checks: 'Check commands, one per line (optional): the server runs them after each report' });
 Object.assign(RWORDS.ru, { checks: 'Команды проверки, по одной в строке (необязательно): сервер запускает их после каждого отчёта' });
 if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевірки, по одній в рядку (необов’язково): сервер запускає їх після кожного звіту' });
@@ -453,7 +455,10 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       tasks: (room.tasks || []).map(function (t) { return '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase); })
     };
   }
-  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale } });
+  function roomsHelp(lang) {
+    var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
+    return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -551,6 +556,11 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
   }
   function drawModes(box, w) {
     var state = modeState(modesCfg);
+    var help = element('details', 'margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)', '');
+    help.appendChild(element('summary', 'cursor:pointer;font-weight:600', w.helpTitle));
+    w.help.forEach(function (step) { help.appendChild(element('div', 'margin-top:4px;opacity:.9', step)); });
+    help.appendChild(element('div', 'margin-top:6px;opacity:.7;font-size:12px', w.guide));
+    box.appendChild(help);
     box.appendChild(element('div', 'font-weight:600;margin-bottom:6px', w.modesTitle));
     var cards = element('div', 'display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap');
     modeCards(state).forEach(function (card) {
@@ -789,9 +799,26 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
   });
 
   // SPEC-021-rooms-2 FR-10: the panel is reachable from the window too, not only from the tray menu.
+  // The window button of the rooms and of the tokens: one dock in the colours of the app icon (navy, mint, green dot).
+  var ROOMS_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6" fill="#71DEB1" stroke="none"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6.6 7.4l3.6 3.2M17.4 7.4l-3.6 3.2M12 14.6v3.4"/></svg>';
+  var KEY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></svg>';
+  var DOCK = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;gap:6px;padding:6px;border-radius:14px;background:hsl(222 50% 11% / .86);border:1px solid hsl(var(--border, 217 27% 31%) / .8);box-shadow:0 8px 24px rgba(0,0,0,.35);backdrop-filter:blur(8px)';
+  var DOCK_BUTTON = 'display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;border-radius:10px;border:1px solid hsl(var(--primary, 187 72% 71%) / .38);background:hsl(var(--primary, 187 72% 71%) / .10);color:hsl(var(--primary, 187 72% 71%));font:600 13px system-ui,sans-serif;cursor:pointer';
+  function dockButton(icon, label, tip) {
+    var b = element('button', DOCK_BUTTON, '');
+    var i = element('span', 'display:inline-flex', '');
+    i.innerHTML = icon;
+    b.appendChild(i);
+    b.appendChild(document.createTextNode(label));
+    if (tip) b.title = tip;
+    b.onmouseenter = function () { b.style.background = 'hsl(var(--primary, 187 72% 71%) / .2)'; };
+    b.onmouseleave = function () { b.style.background = 'hsl(var(--primary, 187 72% 71%) / .10)'; };
+    return b;
+  }
   function roomsButton() {
     if (!document.body) { document.addEventListener('DOMContentLoaded', roomsButton, { once: true }); return; }
-    var open = element('button', 'position:fixed;right:14px;bottom:14px;z-index:2147483000;' + BUTTON, rwords().title);
+    var dock = element('div', DOCK, '');
+    var open = dockButton(ROOMS_ICON, rwords().title, rwords().dockTip);
     open.onclick = function () {
       roomsOpen = true;
       roomNote = '';
@@ -801,9 +828,9 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       roomRefresh();
       roomWatch();
     };
-    document.body.appendChild(open);
+    dock.appendChild(open);
     // The tokens panel too: a member of a room needs a named token, and the tray menu is easy to miss.
-    var tokens = element('button', 'position:fixed;right:14px;bottom:52px;z-index:2147483000;' + BUTTON, twords().title);
+    var tokens = dockButton(KEY_ICON, twords().title, '');
     tokens.onclick = function () {
       tokensOpen = true;
       tokenNote = '';
@@ -811,7 +838,8 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       drawTokens();
       tokenAsk({ type: 'token:list' });
     };
-    document.body.appendChild(tokens);
+    dock.appendChild(tokens);
+    document.body.appendChild(dock);
   }
   roomsButton();
 
