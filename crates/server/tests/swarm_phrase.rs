@@ -349,3 +349,32 @@ async fn a_member_is_told_which_paths_the_others_hold_without_their_briefs() {
     );
     s.stop().await;
 }
+
+/// SPEC-021-rooms-3 FR-14 (AC13): the rooms need no named tokens. With `ACCESS_TOKENS=off` the server still starts
+/// with `SWARM=on`, and chats on the owner key take seats, hear their tasks and answer.
+#[tokio::test]
+async fn the_rooms_work_with_the_named_tokens_off() {
+    let profile = Profile::new("phrase-no-tokens");
+    let mut s = profile.launch(T0, &[("ACCESS_TOKENS", "off")], false).await;
+    let me = owner(&profile);
+    let (_, code_coord, code, _) = open(&mut s, json!({})).await;
+    let coordinator = s
+        .call(&me, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator joins without tokens");
+    let member = s
+        .call(&me, "room_join", json!({ "code": code }))
+        .await
+        .expect("a member joins without tokens");
+    let (pc, pm) = (personal_of(&coordinator), personal_of(&member));
+    s.call(&me, "room_assign", json!({ "room": pc, "id": 1, "to": "m2", "brief": "no tokens brief" }))
+        .await
+        .expect("the coordinator hands out a task");
+    let heard = s
+        .call(&me, "room_wait", json!({ "room": pm }))
+        .await
+        .expect("the member hears the task");
+    assert!(heard.contains("no tokens brief"), "{heard}");
+    s.call(&me, "room_ack", json!({ "room": pm, "id": 1 })).await.expect("the member confirms");
+    s.stop().await;
+}
