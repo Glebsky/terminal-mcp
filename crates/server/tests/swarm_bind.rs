@@ -67,18 +67,22 @@ fn shown(value: &Value) -> Value {
     }
 }
 
-/// Checks a 128-bit `room_<32 lowercase hex>` invitation code without printing the code on failure.
+/// Checks the shape of an invitation code (SPEC-021-rooms-3 FR-10): two lowercase words and four digits, like
+/// `amber-fox-4821`, without printing the code on failure.
 fn assert_code_shape(code: &str, label: &str) {
-    let valid = code.strip_prefix("room_").is_some_and(|rest| {
-        rest.len() == 32 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    });
+    let parts: Vec<&str> = code.split('-').collect();
+    let valid = parts.len() == 3
+        && parts[..2]
+            .iter()
+            .all(|w| w.len() >= 3 && w.bytes().all(|b| b.is_ascii_lowercase()))
+        && parts[2].len() == 4
+        && parts[2].bytes().all(|b| b.is_ascii_digit());
     assert!(
         valid,
-        "{label}: expected room_<32 lowercase hex> (len={})",
+        "{label}: expected <word>-<word>-<4 digits> (len={})",
         code.len()
     );
 }
-
 /// FR-2, AC12: a pasteable phrase names `room_join`, the one-time code, `next:`, `room_wait` and
 /// `CLOSED`, and never carries the room goal or a task brief. Never prints the phrase or code.
 fn assert_phrase(phrase: &str, code: &str, label: &str) {

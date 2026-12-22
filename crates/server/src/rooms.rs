@@ -165,36 +165,107 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     if tag.starts_with("en") {
         if is_coord {
             format!(
-                "Join the agent room as the coordinator: call room_join right now with code {code}. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+                "Join the agent room as the coordinator: call room_join right now with code {code} (add the name of your service after a space, for example '{code} ClickUp'). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
             )
         } else {
             format!(
-                "Join the agent room for role \"{role}\": call room_join right now with code {code}. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+                "Join the agent room for role \"{role}\": call room_join right now with code {code} (add the name of your service after a space, for example '{code} ClickUp'). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
             )
         }
     } else if tag.starts_with("uk") {
         if is_coord {
             format!(
-                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code}. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл назву свого сервісу, наприклад «{code} ClickUp»). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
             )
         } else {
             format!(
-                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code}. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code} (допиши через пробіл назву свого сервісу, наприклад «{code} ClickUp»). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
             )
         }
     } else if is_coord {
         format!(
-            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code}. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел название своего сервиса, например «{code} ClickUp»). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     } else {
         format!(
-            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code}. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code} (допиши через пробел название своего сервиса, например «{code} ClickUp»). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     }
 }
 
 /// The phrase for every member of a room: one shared code, the seat is the next free role (SPEC-021-rooms-3 FR-1).
 /// Never receives the room goal.
+/// SPEC-021-rooms-3 FR-10: the words a code is made of. A code is typed by a human, read aloud and pasted into a
+/// chat, so it is two plain words and four digits: `amber-fox-4821`. The MCP is guarded by the key already.
+const CODE_ADJECTIVES: &[&str] = &[
+    "amber", "bold", "brave", "bright", "calm", "clever", "cosmic", "crisp", "dusty", "eager",
+    "fancy", "fast", "fresh", "gentle", "giant", "golden", "happy", "humble", "icy", "jolly",
+    "keen", "kind", "lively", "lucky", "lunar", "mellow", "merry", "mighty", "misty", "noble",
+    "odd", "plain", "polar", "proud", "quick", "quiet", "rapid", "rusty", "shiny", "silent",
+    "silver", "smart", "snowy", "solar", "steady", "sunny", "swift", "tidy", "tiny", "vivid",
+    "warm", "wild", "wise", "witty", "young", "zesty", "arctic", "cedar", "coral", "ivory",
+    "olive", "pearl", "scarlet", "stormy",
+];
+const CODE_ANIMALS: &[&str] = &[
+    "fox", "otter", "owl", "wolf", "bear", "hawk", "lynx", "seal", "crane", "heron", "falcon",
+    "badger", "beaver", "bison", "camel", "cobra", "dolphin", "eagle", "ferret", "gecko", "gopher",
+    "hare", "ibis", "jaguar", "koala", "lemur", "lion", "lizard", "moose", "newt", "ocelot",
+    "orca", "panda", "parrot", "pelican", "puffin", "quail", "rabbit", "raven", "robin", "salmon",
+    "shark", "sparrow", "squid", "stork", "swan", "tiger", "toucan", "turtle", "walrus", "weasel",
+    "whale", "wombat", "yak", "zebra", "mole", "mouse", "llama", "finch", "goose", "horse", "moth",
+    "panther", "viper",
+];
+
+fn readable_code(random: [u8; 4]) -> String {
+    let digits = u16::from_le_bytes([random[2], random[3]]) % 10_000;
+    format!(
+        "{}-{}-{digits:04}",
+        CODE_ADJECTIVES[usize::from(random[0]) % CODE_ADJECTIVES.len()],
+        CODE_ANIMALS[usize::from(random[1]) % CODE_ANIMALS.len()],
+    )
+}
+
+/// SPEC-021-rooms-3 FR-10, FR-11: what a chat passes as `code` is the code, typed in any case with spaces around it,
+/// and after a space the name of the service the chat works in. Returns the code and the rest.
+fn split_code(raw: &str) -> (String, String) {
+    let mut parts = raw.split_whitespace();
+    let code = parts.next().unwrap_or_default().to_lowercase();
+    (code, parts.collect::<Vec<_>>().join(" "))
+}
+
+/// The name a chat gave itself: letters, digits, spaces and `-._`, at most 24 signs; `Чат` when nothing is left.
+fn sanitize_label(raw: &str) -> String {
+    let kept: String = raw
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_'))
+        .collect();
+    let name: String = kept
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(24)
+        .collect();
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        "Чат".to_owned()
+    } else {
+        name
+    }
+}
+
+/// The same name twice in one room is told apart by a number: `ClickUp`, `ClickUp 2`.
+fn unique_name<'a>(taken: impl Iterator<Item = &'a str>, base: &str) -> String {
+    let taken: Vec<&str> = taken.collect();
+    if !taken.contains(&base) {
+        return base.to_owned();
+    }
+    (2u32..)
+        .map(|n| format!("{base} {n}"))
+        .find(|candidate| !taken.contains(&candidate.as_str()))
+        .expect("numbers do not run out")
+}
+
 /// The id under which a seat of a chat on the owner key is kept: the hash of its handle.
 fn handle_subject(raw: &str) -> String {
     format!("h:{}", &digest(raw)[..40])
@@ -222,15 +293,15 @@ fn members_phrase(code: &str, lang: &str) -> String {
     let tag = lang.trim().to_ascii_lowercase();
     if tag.starts_with("en") {
         format!(
-            "Join the agent room as a member: call room_join right now with code {code}; the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+            "Join the agent room as a member: call room_join right now with code {code} (add the name of your service after a space, for example '{code} ClickUp'); the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
         )
     } else if tag.starts_with("uk") {
         format!(
-            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code}; вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code} (допиши через пробіл назву свого сервісу, наприклад «{code} ClickUp»); вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
         )
     } else {
         format!(
-            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code}; свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code} (допиши через пробел название своего сервиса, например «{code} ClickUp»); свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     }
 }
@@ -804,15 +875,20 @@ impl Inner {
         now: u64,
         ttl: u64,
     ) -> Option<(String, u64)> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).ok()?;
-        let code = format!(
-            "room_{}",
-            random
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        );
+        let mut code = String::new();
+        for _ in 0..16 {
+            let mut random = [0u8; 4];
+            getrandom::fill(&mut random).ok()?;
+            let candidate = readable_code(random);
+            let hash = digest(&candidate);
+            if !self.invites.iter().any(|i| i.hash == hash) {
+                code = candidate;
+                break;
+            }
+        }
+        if code.is_empty() {
+            return None;
+        }
         self.invites.retain(|i| !i.used && i.expires > now);
         let expires = now + ttl;
         self.invites.push(Invite {
@@ -1746,6 +1822,20 @@ impl Rooms {
                 }
             }
         }
+        let raw_code = args.get("code").and_then(Value::as_str).unwrap_or_default();
+        let (code, label) = split_code(raw_code);
+        let coded: Map<String, Value>;
+        if args.contains_key("code") {
+            let mut copy = args.clone();
+            copy.insert("code".to_owned(), json!(code));
+            coded = copy;
+            args = &coded;
+        }
+        if fresh.is_some()
+            && let Some(seat) = pre.as_mut()
+        {
+            seat.name = sanitize_label(&label);
+        }
         let answer = self.call_join_inner(who, args, pre.as_ref(), fresh.is_some());
         self.flush_invites();
         match (answer, fresh.or(held)) {
@@ -1917,6 +2007,11 @@ impl Rooms {
         }
         let (bound, joined, coordinator, next, already, role) = {
             let entry = inner.rooms.get_mut(&room_number).expect("room checked");
+            let seat_name = if fresh {
+                unique_name(entry.members.values().map(|m| m.name.as_str()), &who.name)
+            } else {
+                who.name.clone()
+            };
             // A token that sits in the room already keeps its seat when it uses the shared code again.
             let already = matches!(target, InviteTarget::Open(_) | InviteTarget::Any { .. })
                 && entry.room.seat_state(actor) == Some(SeatState::Joined);
@@ -1952,7 +2047,7 @@ impl Rooms {
                             actor,
                             Member {
                                 token: who.id.clone(),
-                                name: who.name.clone(),
+                                name: seat_name.clone(),
                                 id,
                             },
                         );
@@ -1973,7 +2068,7 @@ impl Rooms {
                             actor,
                             Member {
                                 token: who.id.clone(),
-                                name: who.name.clone(),
+                                name: seat_name.clone(),
                                 id,
                             },
                         );
