@@ -409,6 +409,11 @@ impl Manager {
             let names: Vec<&str> = names.iter().filter_map(Value::as_str).take(7).collect();
             command["roles"] = json!(names);
         }
+        // SPEC-021-rooms-4: the check commands of the owner (text only, five at most).
+        if let Some(checks) = frame["checks"].as_array() {
+            let checks: Vec<&str> = checks.iter().filter_map(Value::as_str).take(5).collect();
+            command["checks"] = json!(checks);
+        }
         for key in [
             "limit_per_min",
             "expires_in_days",

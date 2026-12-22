@@ -66,9 +66,13 @@ async fn finished(s: &mut Server, me: &Agent, pc: u64, pm: u64, body: &str) {
     s.call(me, "room_ack", json!({ "room": pm, "id": 1 }))
         .await
         .expect("ack");
-    s.call(me, "room_report", json!({ "room": pm, "id": 1, "body": body }))
-        .await
-        .expect("report");
+    s.call(
+        me,
+        "room_report",
+        json!({ "room": pm, "id": 1, "body": body }),
+    )
+    .await
+    .expect("report");
 }
 
 /// The board of the coordinator once task 1 shows `check` with the state `want`.
@@ -97,12 +101,18 @@ async fn the_server_checks_the_result_and_shows_only_the_state() {
     let (_, pc, pm) = seated(&mut s, &me, json!({ "checks": ["exit 1"] })).await;
     finished(&mut s, &me, pc, pm, "all green, 24 of 24 tests report-31ab").await;
     let board = board_with(&mut s, &me, pc, "failed").await;
-    assert!(!board.contains("report-31ab"), "no text of the report: {board}");
+    assert!(
+        !board.contains("report-31ab"),
+        "no text of the report: {board}"
+    );
     let own = s
         .call(&me, "room_board", json!({ "room": pm }))
         .await
         .expect("the board of the member");
-    assert!(own.contains("\"check\":\"failed\""), "the member sees it too: {own}");
+    assert!(
+        own.contains("\"check\":\"failed\""),
+        "the member sees it too: {own}"
+    );
 
     let (_, pc, pm) = seated(&mut s, &me, json!({ "checks": ["exit 0", "exit 0"] })).await;
     finished(&mut s, &me, pc, pm, "done").await;
@@ -124,7 +134,10 @@ async fn no_commands_no_check_and_the_output_is_never_shown() {
         .call(&me, "room_board", json!({ "room": pc }))
         .await
         .expect("board");
-    assert!(!board.contains("\"check\""), "no commands, no check: {board}");
+    assert!(
+        !board.contains("\"check\""),
+        "no commands, no check: {board}"
+    );
 
     let (_, pc, pm) = seated(
         &mut s,

@@ -212,10 +212,15 @@ mod forwarded_frames {
             "checks": ["cargo test", 7, "npm run lint", "a", "b", "c", "d"]
         });
         let sent = Manager::history_frame(&frame).expect("room:open is forwarded");
-        let checks = sent["checks"].as_array().expect("the commands reach the server");
+        let checks = sent["checks"]
+            .as_array()
+            .expect("the commands reach the server");
         assert_eq!(checks[0], "cargo test");
         assert_eq!(checks[1], "npm run lint");
-        assert!(checks.iter().all(|c| c.is_string()), "only text is a command");
+        assert!(
+            checks.iter().all(|c| c.is_string()),
+            "only text is a command"
+        );
         assert!(checks.len() <= 5, "at most five commands");
     }
 

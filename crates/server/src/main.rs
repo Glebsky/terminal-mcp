@@ -2,6 +2,7 @@
 mod access;
 mod approval;
 mod browser;
+mod checks;
 mod cimd;
 mod command_risk;
 mod control;
@@ -179,6 +180,12 @@ async fn run() -> Result<(), Failure> {
         Box::new(room_store::Folder::new(room_store::default_dir())),
     ));
     rooms.start_sweeper();
+    // SPEC-021-rooms-4: the commands of the owner check every report; the rooms hear only how a check ended.
+    rooms.on_check(checks::runner(
+        files.clone(),
+        std::sync::Arc::downgrade(&rooms),
+        stop.clone(),
+    ));
     let tools = if settings.gate.swarm {
         tools.with_rooms(rooms.clone())
     } else {

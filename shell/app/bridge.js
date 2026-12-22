@@ -383,6 +383,9 @@
   // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
   Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Limit of agents (empty: no limit)', noLimit: 'any number of chats', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.', membersLabel: 'Members (one phrase for everyone)', coordLabel: 'Coordinator', free: 'Free roles', names: 'Role names, comma separated (optional)' });
   Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Лимит агентов (пусто: без лимита)', noLimit: 'любое число чатов', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
+Object.assign(RWORDS.en, { checks: 'Check commands, one per line (optional): the server runs them after each report' });
+Object.assign(RWORDS.ru, { checks: 'Команды проверки, по одной в строке (необязательно): сервер запускает их после каждого отчёта' });
+if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевірки, по одній в рядку (необов’язково): сервер запускає їх після кожного звіту' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -425,7 +428,7 @@
     en: { member: 'Member', coordinator: 'Coordinator', invited: 'waiting to join', joined: 'joined', revoked: 'revoked' }
   };
   function roomText(lang) { return ROOM_TEXT[String(lang || 'en').slice(0, 2).toLowerCase()] || ROOM_TEXT.en; }
-  function roomFrame(goal, namesText, count, lang, coordinator) {
+  function roomFrame(goal, namesText, count, lang, coordinator, checksText) {
     var names = String(namesText || '').split(',').map(function (n) { return n.trim(); }).filter(Boolean).slice(0, 7);
     var frame = { type: 'room:open', goal: String(goal || '').trim(), shared: true, lang: lang };
     if (names.length) {
@@ -434,6 +437,8 @@
       var n = parseInt(count, 10);
       if (n > 0) frame.seats = Math.min(63, n);
     }
+    var checks = String(checksText || '').split('\n').map(function (c) { return c.trim(); }).filter(Boolean).slice(0, 5).map(function (c) { return c.slice(0, 512); });
+    if (checks.length) frame.checks = checks;
     if (coordinator) frame.coordinator = coordinator;
     return frame;
   }  function roomLines(room, lang) {
@@ -644,7 +649,10 @@
     var names = element('input', FIELD + ';flex:1;min-width:180px');
     names.placeholder = w.names;
     names.maxLength = 300;
-    var count = element('input', FIELD + ';width:150px');
+    var checks = element('textarea', FIELD + ';flex-basis:100%;min-height:54px;resize:vertical');
+    checks.placeholder = w.checks;
+    checks.title = w.checks;
+    checks.maxLength = 3000;    var count = element('input', FIELD + ';width:150px');
     count.type = 'number';
     count.min = '1';
     count.max = '63';
@@ -657,10 +665,11 @@
     if (!canOpen) open.style.opacity = '.5';
     open.onclick = function () {
       if (!goal.value.trim()) return;
-      roomDo(roomFrame(goal.value, names.value, count.value, String(document.documentElement.lang || 'ru').slice(0, 2), coordinator.value));
+      roomDo(roomFrame(goal.value, names.value, count.value, String(document.documentElement.lang || 'ru').slice(0, 2), coordinator.value, checks.value));
     };
     form.appendChild(goal);
     form.appendChild(names);
+    form.appendChild(checks);
     form.appendChild(coordinator);
     form.appendChild(count);
     form.appendChild(open);

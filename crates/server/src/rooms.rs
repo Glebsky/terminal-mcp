@@ -461,6 +461,10 @@ struct Entry {
     scopes: BTreeMap<String, Arc<Mutex<String>>>,
     /// FR-18: tasks with `after` that the model does not know yet; kept on disk.
     pending: BTreeMap<u64, Pending>,
+    /// SPEC-021-rooms-4 FR-1: the commands of the owner that check every report; kept on disk.
+    checks: Vec<String>,
+    /// The state of the check of each reported task: running, passed, failed or not_run; kept on disk.
+    check_state: BTreeMap<u64, String>,
 }
 
 /// A task given with `after`: it goes to the model, and its text to the holder, when the tasks it
@@ -783,12 +787,16 @@ impl Entry {
             .inbox(actor)?
             .into_iter()
             .map(|item| {
-                json!({
+                let mut row = json!({
                     "id": item.id.0,
                     "brief": item.brief,
                     "phase": phase(item.phase),
                     "from_excerpt": item.origin.map(|o| o.excerpt),
-                })
+                });
+                if let Some(state) = self.check_state.get(&item.id.0) {
+                    row["check"] = json!(state);
+                }
+                row
             })
             .collect())
     }
@@ -990,6 +998,8 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "leases": entry.leases.iter().map(|l| json!({ "path": l.path, "holder": l.holder, "work": l.work })).collect::<Vec<_>>(),
         "task_paths": entry.task_paths.iter().map(|(w, p)| json!({ "work": w, "paths": p })).collect::<Vec<_>>(),
         "stalled": entry.stalled.iter().collect::<Vec<_>>(),
+        "checks": entry.checks,
+        "check_state": entry.check_state.iter().map(|(id, s)| (id.to_string(), json!(s))).collect::<Map<String, Value>>(),
         "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked })).collect::<Vec<_>>(),
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
         "model": {
@@ -1138,6 +1148,31 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
         .as_array()
         .map(|items| items.iter().filter_map(Value::as_u64).collect())
         .unwrap_or_default();
+    let checks: Vec<String> = v["checks"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    // A check that was running when the server stopped did not end: it is not_run, never passed.
+    let check_state: BTreeMap<u64, String> = v["check_state"]
+        .as_object()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|(id, s)| {
+                    let state = match s.as_str()? {
+                        "running" => "not_run",
+                        other => other,
+                    };
+                    Some((id.parse().ok()?, state.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let folders: BTreeMap<String, String> = v["folders"]
         .as_array()
         .map(|items| {
@@ -1239,6 +1274,8 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             folders,
             scopes: BTreeMap::new(),
             pending,
+            checks,
+            check_state,
         },
     ))
 }
@@ -1274,6 +1311,41 @@ fn parse_open_roles(raw: Option<&Value>) -> Result<Vec<String>, Value> {
     }
 }
 
+/// SPEC-021-rooms-4 FR-2: one report to check: the commands of the owner, and the folder of the member.
+#[derive(Clone)]
+pub struct CheckJob {
+    pub room: u64,
+    pub id: u64,
+    pub commands: Vec<String>,
+    pub folder: Option<String>,
+}
+
+type Checker = Arc<dyn Fn(CheckJob) + Send + Sync>;
+
+const CHECKS: usize = 5;
+const CHECK_CHARS: usize = 512;
+
+/// SPEC-021-rooms-4 FR-1: at most 5 commands of 1 to 512 characters, none empty.
+fn parse_checks(raw: Option<&Value>) -> Result<Vec<String>, Value> {
+    match raw {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) if items.len() <= CHECKS => items
+            .iter()
+            .map(|v| match v.as_str().map(str::trim) {
+                Some(c) if !c.is_empty() && c.chars().count() <= CHECK_CHARS => Ok(c.to_owned()),
+                _ => Err(fail(
+                    "INVALID",
+                    "A check is a command of 1 to 512 characters",
+                )),
+            })
+            .collect(),
+        Some(_) => Err(fail(
+            "INVALID",
+            "checks must be a list of at most 5 commands",
+        )),
+    }
+}
+
 pub struct Rooms {
     on: bool,
     access: Arc<Access>,
@@ -1282,6 +1354,8 @@ pub struct Rooms {
     wake: Notify,
     /// FR-17: told when the seat of a token ends, so that its background jobs end with it.
     released: Mutex<Option<Released>>,
+    /// SPEC-021-rooms-4 FR-2: told with every report that has checks to run.
+    checker: Mutex<Option<Checker>>,
 }
 
 fn fail(code: &str, message: &str) -> Value {
@@ -1304,6 +1378,7 @@ impl Rooms {
             inner: Mutex::new(Inner::default()),
             wake: Notify::new(),
             released: Mutex::new(None),
+            checker: Mutex::new(None),
         };
         if on {
             rooms.restore();
@@ -1314,6 +1389,49 @@ impl Rooms {
     /// closed, erased or expired.
     pub fn on_release(&self, f: impl Fn(&str) + Send + Sync + 'static) {
         *self.released.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+    /// SPEC-021-rooms-4 FR-2: `f` runs the commands of a report and tells `finish_check` how it ended.
+    pub fn on_check(&self, f: impl Fn(CheckJob) + Send + Sync + 'static) {
+        *self.checker.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f));
+    }
+    fn start_check(&self, job: CheckJob) {
+        let hook = self
+            .checker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match hook {
+            Some(run) => run(job),
+            None => self.finish_check(job.room, job.id, "not_run"),
+        }
+    }
+    /// SPEC-021-rooms-4 FR-3: the check of task `id` ended with `state`; the coordinator and the holder are woken.
+    /// Only the state is kept, never the output of a command.
+    pub fn finish_check(&self, room: u64, id: u64, state: &str) {
+        let mut inner = self.lock();
+        let Some(entry) = inner.rooms.get_mut(&room) else {
+            return;
+        };
+        if entry.check_state.get(&id).map(String::as_str) != Some("running") {
+            return;
+        }
+        entry.check_state.insert(id, state.to_owned());
+        let coordinator = entry.coordinator;
+        entry.bump_event(coordinator);
+        let holder = entry
+            .room
+            .snapshot()
+            .work
+            .iter()
+            .find(|w| w.item.id.0 == id)
+            .map(|w| w.recipient);
+        if let Some(holder) = holder {
+            entry.bump_event(holder);
+        }
+        let _ = self.keep(&inner, room, "check");
+        drop(inner);
+        self.note("ROOM_CHECK", room, "server", state);
+        self.wake.notify_waiters();
     }
     fn released(&self, token: &str) {
         let hook = self
@@ -2197,6 +2315,7 @@ impl Rooms {
             return Err(with_next(&format!("{code}: {message}"), next));
         };
         let mut notify = false;
+        let mut job: Option<CheckJob> = None;
         let answer = match tool {
             "room_board" => entry.room.goal(actor).map(str::to_owned).and_then(|goal| {
                 let tasks = entry.tasks_json(actor)?;
@@ -2213,6 +2332,9 @@ impl Rooms {
                                 .filter(|t| t.recipient == *s)
                                 .map(|t| {
                                     let mut row = json!({ "id": t.id.0, "phase": phase(t.phase) });
+                                    if let Some(state) = entry.check_state.get(&t.id.0) {
+                                        row["check"] = json!(state);
+                                    }
                                     if entry.stalled.contains(&t.id.0) {
                                         row["stalled"] = json!(true);
                                     }
@@ -2332,6 +2454,15 @@ impl Rooms {
                             }
                         }
                         notify = true;
+                        if !entry.checks.is_empty() {
+                            entry.check_state.insert(id, "running".to_owned());
+                            job = Some(CheckJob {
+                                room: number,
+                                id,
+                                commands: entry.checks.clone(),
+                                folder: entry.folders.get(&who.id).cloned(),
+                            });
+                        }
                     }
                     res
                 }
@@ -2348,6 +2479,9 @@ impl Rooms {
         drop(inner);
         if notify {
             self.wake.notify_waiters();
+        }
+        if let Some(job) = job {
+            self.start_check(job);
         }
         match answer {
             Ok(mut value) => {
@@ -2631,6 +2765,10 @@ impl Rooms {
                 json!({ "ok": true, "rooms": rooms })
             }
             "room:open" => {
+                let checks = match parse_checks(frame.get("checks")) {
+                    Ok(checks) => checks,
+                    Err(err) => return self.finish_owner(inner, kind, room, err, false),
+                };
                 let roles = match parse_open_roles(frame.get("roles")) {
                     Ok(roles) => roles,
                     Err(err) => return self.finish_owner(inner, kind, room, err, false),
@@ -2758,6 +2896,8 @@ impl Rooms {
                                                 member_events: BTreeMap::new(),
                                                 seen_seq: BTreeMap::new(),
                                                 empty_waits: BTreeMap::new(),
+                                                checks,
+                                                check_state: BTreeMap::new(),
                                             },
                                         );
                                         let phrase = phrase_for(&code, "coordinator", text("lang"));
