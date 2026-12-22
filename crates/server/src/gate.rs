@@ -575,13 +575,21 @@ fn base64(text: &str) -> Vec<u8> {
     out
 }
 
-/// The key in an `Authorization` header: after `Bearer`.
+/// The key in an `Authorization` header: the word `Bearer` is optional (and may be doubled), since clients put the
+/// bare key there, and a header of another scheme is no key.
 fn bearer_value(authorization: &str) -> &str {
-    authorization
-        .split_once(' ')
-        .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
-        .map(|(_, v)| v.trim_start())
-        .unwrap_or("")
+    let mut rest = authorization.trim();
+    while let Some((word, tail)) = rest.split_once(char::is_whitespace) {
+        if !word.eq_ignore_ascii_case("bearer") {
+            return "";
+        }
+        rest = tail.trim_start();
+    }
+    if rest.eq_ignore_ascii_case("bearer") {
+        ""
+    } else {
+        rest
+    }
 }
 
 impl Gate {
