@@ -396,7 +396,8 @@ Object.assign(RWORDS.en, { helpTitle: 'How to use it', help: ['1. Turn on the ag
 Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Лимит агентов (пусто: без лимита)', noLimit: 'любое число чатов', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
 Object.assign(RWORDS.en, { checks: 'Check commands, one per line (optional): the server runs them after each report' });
 Object.assign(RWORDS.ru, { checks: 'Команды проверки, по одной в строке (необязательно): сервер запускает их после каждого отчёта' });
-if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевірки, по одній в рядку (необов’язково): сервер запускає їх після кожного звіту' });
+Object.assign(RWORDS.en, { phraseTitle: 'Phrases for the chats. Copy them as many times as you need: they work while the room is open.', phraseCopied: 'Copied', handoffTitle: 'Pass a part of a report to another member (optional)', handoffHelp: 'Takes a piece of one member report and gives it to another as a new task. Pick the source task, who gets it, the number of the new task, what to do, and the exact quote from the report.', brief: 'What the receiver must do', excerpt: 'Quote from the report to pass on (exactly as in the report)', review: 'Show it to me first, before it is sent' });
+Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копируйте сколько угодно раз: они работают, пока комната открыта.', phraseCopied: 'Скопировано', handoffTitle: 'Передать часть отчёта другому участнику (необязательно)', handoffHelp: 'Берёт кусок отчёта одного участника и отдаёт другому как новую задачу. Выберите задачу-источник, кому передать, номер новой задачи, что нужно сделать и точную цитату из отчёта.', brief: 'Что должен сделать получатель', excerpt: 'Цитата из отчёта, которую передать (точно, как в отчёте)', review: 'Сначала показать мне, потом отправить' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -535,6 +536,7 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
           roomPhrases = [{ role: rwords().coordLabel, phrase: String(answer.phrase) }].concat(answer.members && answer.members.phrase ? [{ role: rwords().membersLabel, phrase: String(answer.members.phrase) }] : [], (answer.roles || []).map(function (r) {
             return { role: String(r.role), phrase: String(r.phrase) };
           }));
+          if (answer.room) savePhrases(answer.room, roomPhrases);
         }
         if (frame.type === 'room:report') roomReport = { room: frame.room, id: frame.id, body: answer.body };
       } else roomNote = roomFailure(answer);
@@ -598,25 +600,42 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       box.appendChild(ask);
     }
   }
-  function drawPhrases(box, w) {
-    if (!roomPhrases.length) return;
-    var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(113,222,177,.12)');
-    shown.appendChild(element('div', 'margin-bottom:6px', w.phraseTitle));
-    roomPhrases.forEach(function (p) {
-      var line = element('div', 'margin-bottom:8px');
-      line.appendChild(element('div', 'font-weight:600;margin-bottom:2px', p.role));
-      line.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-word;margin-bottom:4px', p.phrase));
-      var copy = element('button', BUTTON, w.phraseCopy);
-      copy.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(p.phrase); };
-      line.appendChild(copy);
-      shown.appendChild(line);
-    });
-    var hide = element('button', BUTTON, w.hide);
-    hide.onclick = function () { roomPhrases = []; drawRooms(); };
-    shown.appendChild(hide);
-    box.appendChild(shown);
+  // The phrases of an open room stay on this computer, so they can be copied again and again (the server keeps only
+  // hashes of the codes, never the codes).
+  var PHRASE_KEY = 'mcp.roomPhrases';
+  function loadPhrases() {
+    try { return JSON.parse(localStorage.getItem(PHRASE_KEY) || '{}') || {}; } catch (e) { return {}; }
   }
-  function tokenSelect(byPhrase) {
+  function savePhrases(room, list) {
+    try { var all = loadPhrases(); all[String(room)] = list; localStorage.setItem(PHRASE_KEY, JSON.stringify(all)); } catch (e) { /* no storage: the phrases are shown for this session only */ }
+  }
+  function drawPhrases(box, w) {
+    var saved = loadPhrases();
+    var groups = [];
+    roomList.forEach(function (room) {
+      var list = saved[String(room.room)];
+      if (list && list.length) groups.push({ room: room.room, list: list });
+    });
+    if (!groups.length && roomPhrases.length) groups.push({ room: '', list: roomPhrases });
+    groups.forEach(function (g) {
+      var shown = element('div', 'margin-bottom:10px;padding:10px;border-radius:12px;background:rgba(113,222,177,.12);border:1px solid rgba(113,222,177,.25)');
+      shown.appendChild(element('div', 'margin-bottom:6px;font-weight:600', (g.room ? '#' + g.room + ' · ' : '') + w.phraseTitle));
+      g.list.forEach(function (p) {
+        var line = element('div', 'margin-bottom:8px');
+        line.appendChild(element('div', 'font-weight:600;margin-bottom:2px', p.role));
+        line.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-word;margin-bottom:4px', p.phrase));
+        var copy = element('button', BUTTON, w.phraseCopy);
+        copy.onclick = function () {
+          if (navigator.clipboard) navigator.clipboard.writeText(p.phrase);
+          copy.textContent = w.phraseCopied;
+          setTimeout(function () { copy.textContent = w.phraseCopy; }, 1500);
+        };
+        line.appendChild(copy);
+        shown.appendChild(line);
+      });
+      box.appendChild(shown);
+    });
+  }  function tokenSelect(byPhrase) {
     var select = element('select', FIELD);
     if (byPhrase) { var none = element('option', '', rwords().byPhrase); none.value = ''; select.appendChild(none); }
     roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });
@@ -754,10 +773,10 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
         next.min = '1';
         next.title = w.next;
         next.value = String(top + 1);
-        var brief = element('input', FIELD + ';flex:1;min-width:160px');
+        var brief = element('textarea', FIELD + ';flex:1;min-width:220px;min-height:54px;resize:vertical');
         brief.placeholder = w.brief;
         brief.maxLength = 4096;
-        var excerpt = element('input', FIELD + ';flex:1;min-width:160px');
+        var excerpt = element('textarea', FIELD + ';flex:1;min-width:220px;min-height:54px;resize:vertical');
         excerpt.placeholder = w.excerpt;
         excerpt.maxLength = 4096;
         var review = element('input', '');
@@ -772,7 +791,11 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
           roomDo({ type: 'room:handoff', room: room.room, source: Number(source.value), next: n, to: target.value, brief: brief.value.trim(), excerpt: excerpt.value.trim(), review: review.checked });
         };
         [source, target, next, brief, excerpt, reviewLabel, send].forEach(function (x) { hand.appendChild(x); });
-        card.appendChild(hand);
+        var extra = element('details', 'margin-top:8px');
+        extra.appendChild(element('summary', 'cursor:pointer;opacity:.85', w.handoffTitle));
+        extra.appendChild(element('div', 'opacity:.7;font-size:12px;margin:4px 0 6px', w.handoffHelp));
+        extra.appendChild(hand);
+        card.appendChild(extra);
       }
       var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px');
       var who = tokenSelect();
