@@ -22,6 +22,9 @@ function modes() {
     toggle: (...a) => plain(m.toggle(...a)),
     config: (...a) => plain(m.config(...a)),
     canOpen: (...a) => m.canOpen(...a),
+    roomLines: (...a) => plain(m.roomLines(...a)),
+    roomFrame: (...a) => plain(m.roomFrame(...a)),
+    canInvite: (...a) => m.canInvite(...a),
   };
 }
 
@@ -94,4 +97,37 @@ test('a room cannot be opened while the swarm is off, and a config that is not l
   for (const cfg of [{}, { SWARM: 'off' }, { SWARM: '' }, { SWARM: 'maybe' }]) assert.equal(m.canOpen(cfg), false, JSON.stringify(cfg));
   for (const cfg of [{ SWARM: 'on' }, { SWARM: ' ON ' }]) assert.equal(m.canOpen(cfg), true, JSON.stringify(cfg));
   for (const cfg of [undefined, null]) assert.equal(m.canOpen(cfg), true, String(cfg));
+});
+// SPEC-021-rooms-3 AC3 (FR-2, FR-4): what the panel asks the server and how a room card reads.
+test('the panel opens a room with one shared phrase, the role names the owner typed or numbered members', () => {
+  const m = modes();
+  assert.deepEqual(m.roomFrame('  build  ', '', 3, 'ru'), {
+    type: 'room:open', goal: 'build', shared: true, lang: 'ru', roles: ['Участник 1', 'Участник 2', 'Участник 3'],
+  });
+  assert.deepEqual(m.roomFrame('g', ' Тестировщик , Ревьюер,, ', 5, 'ru').roles, ['Тестировщик', 'Ревьюер'], 'names win over the count');
+  assert.deepEqual(m.roomFrame('g', '', 2, 'en').roles, ['Member 1', 'Member 2']);
+  assert.equal(m.roomFrame('g', '', 99, 'en').roles.length, 7, 'seven at most');
+  assert.equal(m.roomFrame('g', '', 0, 'en').roles.length, 1, 'one at least');
+  assert.equal(m.roomFrame('g', 'a,b,c,d,e,f,g,h,i', 2, 'en').roles.length, 7, 'seven names at most');
+  assert.equal(m.roomFrame('g', '', 2, 'en', 'tok-1').coordinator, 'tok-1');
+  assert.equal('coordinator' in m.roomFrame('g', '', 2, 'en'), false, 'no coordinator token: the coordinator comes by phrase');
+});
+
+test('a room card lists the members, the free roles and the tasks in words, and the invitation needs live named tokens', () => {
+  const m = modes();
+  const room = {
+    members: [{ name: 'sf-a', role: 'Тестировщик', state: 'joined' }, { name: '', role: 'coordinator', state: 'invited' }],
+    free: ['Ревьюер', 'Автор'],
+    tasks: [{ id: 1, to: 'sf-a', phase: 'assigned' }],
+  };
+  assert.deepEqual(m.roomLines(room, 'ru'), {
+    members: ['sf-a · Тестировщик · в комнате', 'Координатор · ждёт входа'],
+    free: ['Ревьюер', 'Автор'],
+    tasks: ['#1 → sf-a · assigned'],
+  });
+  assert.deepEqual(m.roomLines(room, 'en').members, ['sf-a · Тестировщик · joined', 'Coordinator · waiting to join']);
+  assert.deepEqual(m.roomLines({}, 'ru'), { members: [], free: [], tasks: [] });
+  assert.equal(m.canInvite([]), false);
+  assert.equal(m.canInvite(undefined), false);
+  assert.equal(m.canInvite([{ id: 'x' }]), true);
 });
