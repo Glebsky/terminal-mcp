@@ -833,4 +833,44 @@ mod tests {
         );
         assert_eq!(Outcome::ok().to_json(), json!({ "success": true }));
     }
+    /// A live run: the panel never got an answer. The window gave the answer to its main thread and waited, and
+    /// that thread waited for the state of the manager, which the reading thread still held. An answer goes to the
+    /// sink with the state free.
+    #[test]
+    fn a_history_answer_reaches_the_sink_with_the_state_free() {
+        use std::sync::OnceLock;
+        struct Calling {
+            manager: Arc<OnceLock<Manager>>,
+            reached: Arc<Mutex<Option<bool>>>,
+        }
+        impl Sink for Calling {
+            fn status(&self, _: &Value) {}
+            fn log(&self, _: &LogEntry) {}
+            fn snapshot(&self, _: &Value) {}
+            fn history(&self, _: &Value) {
+                let manager = self.manager.get().expect("set before the answer").clone();
+                let (done, wait) = std::sync::mpsc::channel();
+                thread::spawn(move || {
+                    manager.status();
+                    let _ = done.send(());
+                });
+                *lock(&self.reached) = Some(wait.recv_timeout(Duration::from_secs(2)).is_ok());
+            }
+        }
+        let folder = std::env::temp_dir().join(format!("mgr-sink-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (cell, reached) = (Arc::new(OnceLock::new()), Arc::new(Mutex::new(None)));
+        let sink = Calling { manager: Arc::clone(&cell), reached: Arc::clone(&reached) };
+        let manager = Manager::new(
+            Engine::Native { program: PathBuf::from("none") },
+            folder.to_string_lossy().into_owned(),
+            Profile { port: 31999 },
+            Box::new(sink),
+        );
+        cell.set(manager.clone()).ok();
+        manager.inner.stdout("[CTL] {\"type\":\"room:result\",\"request_id\":\"r1\"}\n");
+        let seen = *lock(&reached);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(seen, Some(true), "the sink is called with the state of the manager held");
+    }
 }
