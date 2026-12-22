@@ -1,5 +1,5 @@
 //! SPEC-021-rooms-3 FR-8, FR-9 and AC7, AC8: one phrase works in any chat, with no token to make. A chat that
-//! connects with the owner key takes a seat with the phrase and is given a `member` handle that it passes in
+//! connects with the owner key takes a seat with the phrase and is given a personal room number that it passes in
 //! every room call; the phrase of the members has no limit unless the owner sets one; a handle is no key.
 //!
 //! Run: `cargo test --locked -p mcp-terminal-server --test swarm_phrase`.
@@ -19,13 +19,20 @@ fn owner(profile: &Profile) -> Agent {
     }
 }
 
-/// The `member` handle a join answer hands out.
-fn handle_of(text: &str) -> String {
-    text.lines()
-        .find_map(|line| line.trim().strip_prefix("member: "))
-        .unwrap_or_else(|| panic!("no member handle in: {text}"))
-        .trim()
-        .to_owned()
+/// The personal room number a join answer hands out: a long number that stands for the seat of that chat. It
+/// goes where every room tool wants `room`, so a client that knows no other parameter can pass it.
+fn personal_of(text: &str) -> u64 {
+    let line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with('{'))
+        .unwrap_or_else(|| panic!("no card in: {text}"));
+    let card: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+    let room = card["room"].as_u64().expect("a room number");
+    assert!(
+        room >= 1_000_000_000_000,
+        "a personal number, not the room: {text}"
+    );
+    room
 }
 
 async fn open(s: &mut Server, extra: Value) -> (u64, String, String, Value) {
@@ -74,36 +81,43 @@ async fn chats_on_the_owner_key_take_seats_with_one_phrase_and_each_has_its_own_
         .call(&me, "room_join", json!({ "code": code }))
         .await
         .expect("a second chat takes a second seat");
-    let (hc, h1, h2) = (
-        handle_of(&coordinator),
-        handle_of(&first),
-        handle_of(&second),
+    let (pc, p1, p2) = (
+        personal_of(&coordinator),
+        personal_of(&first),
+        personal_of(&second),
     );
-    assert!(h1 != h2 && h1 != hc, "every chat has a handle of its own");
+    assert!(p1 != p2 && p1 != pc, "every chat has a number of its own");
     assert!(first.contains("Участник 1"), "the first seat: {first}");
     assert!(second.contains("Участник 2"), "the second seat: {second}");
+    assert!(
+        first.contains(&p1.to_string()),
+        "the answer tells the chat which number to pass: {first}"
+    );
 
     let own = s
-        .call(&me, "room_board", json!({ "room": room, "member": h1 }))
+        .call(&me, "room_board", json!({ "room": p1 }))
         .await
-        .expect("a chat sees its own board with its handle");
+        .expect("a chat sees its own board with its personal number");
     assert!(own.contains(GOAL), "the goal on the board: {own}");
+    assert!(
+        own.contains(&p1.to_string()) && !own.contains(&format!("\"room\":{room},")),
+        "the board speaks of the personal number, not of the room: {own}"
+    );
     let bare = s.call(&me, "room_board", json!({ "room": room })).await;
-    assert!(bare.is_err(), "no handle, no seat: {bare:?}");
+    assert!(
+        bare.is_err(),
+        "the number of the room itself opens nothing to the owner key: {bare:?}"
+    );
     let made_up = s
-        .call(
-            &me,
-            "room_board",
-            json!({ "room": room, "member": "h-00000000000000000000000000000000" }),
-        )
+        .call(&me, "room_board", json!({ "room": 1_000_000_000_001u64 }))
         .await;
     assert!(
         made_up.is_err(),
-        "a made-up handle opens nothing: {made_up:?}"
+        "a made-up number opens nothing: {made_up:?}"
     );
 
     let board = s
-        .call(&me, "room_board", json!({ "room": room, "member": hc }))
+        .call(&me, "room_board", json!({ "room": pc }))
         .await
         .expect("the coordinator sees the room");
     assert!(
@@ -112,9 +126,9 @@ async fn chats_on_the_owner_key_take_seats_with_one_phrase_and_each_has_its_own_
     );
 
     let back = s
-        .call(&me, "room_join", json!({ "room": room, "member": h2 }))
+        .call(&me, "room_join", json!({ "room": p2 }))
         .await
-        .expect("a chat that lost its context comes back by the room and its handle");
+        .expect("a chat that lost its context comes back by its personal number");
     assert!(back.contains("Участник 2"), "the same seat: {back}");
     s.stop().await;
 }
