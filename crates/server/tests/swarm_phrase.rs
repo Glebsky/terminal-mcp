@@ -1,0 +1,148 @@
+//! SPEC-021-rooms-3 FR-8, FR-9 and AC7, AC8: one phrase works in any chat, with no token to make. A chat that
+//! connects with the owner key takes a seat with the phrase and is given a `member` handle that it passes in
+//! every room call; the phrase of the members has no limit unless the owner sets one; a handle is no key.
+//!
+//! Run: `cargo test --locked -p mcp-terminal-server --test swarm_phrase`.
+
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+
+const GOAL: &str = "Проверить фразу без токенов goal-77ab";
+
+fn owner(profile: &Profile) -> Agent {
+    Agent {
+        id: "owner".to_owned(),
+        name: "owner key".to_owned(),
+        secret: profile.key.clone(),
+    }
+}
+
+/// The `member` handle a join answer hands out.
+fn handle_of(text: &str) -> String {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("member: "))
+        .unwrap_or_else(|| panic!("no member handle in: {text}"))
+        .trim()
+        .to_owned()
+}
+
+async fn open(s: &mut Server, extra: Value) -> (u64, String, String, Value) {
+    let mut frame = json!({ "type": "room:open", "goal": GOAL, "shared": true, "lang": "ru" });
+    for (key, value) in extra.as_object().expect("an object") {
+        frame[key] = value.clone();
+    }
+    let opened = s.control(frame).await;
+    assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
+    let room = opened["room"].as_u64().expect("room number");
+    let coord = opened["code"]
+        .as_str()
+        .expect("coordinator code")
+        .to_owned();
+    let code = opened["members"]["code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no shared code: {}", shown(&opened)))
+        .to_owned();
+    (room, coord, code, opened)
+}
+
+/// AC7 (FR-8): the owner key sits in a room. Every chat that pastes the phrase gets a seat of its own and a
+/// `member` handle; with its own handle it sees its seat, with no handle or a made-up one it is turned away,
+/// and a chat that lost its context comes back with the handle and the room number.
+#[tokio::test]
+async fn chats_on_the_owner_key_take_seats_with_one_phrase_and_each_has_its_own_handle() {
+    let profile = Profile::new("phrase");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (room, code_coord, code, opened) = open(&mut s, json!({})).await;
+    assert!(
+        opened["members"]["seats"].is_null(),
+        "no limit unless the owner sets one: {}",
+        shown(&opened)
+    );
+
+    let coordinator = s
+        .call(&me, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator phrase works on the owner key");
+    let first = s
+        .call(&me, "room_join", json!({ "code": code }))
+        .await
+        .expect("the phrase of the members works on the owner key");
+    let second = s
+        .call(&me, "room_join", json!({ "code": code }))
+        .await
+        .expect("a second chat takes a second seat");
+    let (hc, h1, h2) = (
+        handle_of(&coordinator),
+        handle_of(&first),
+        handle_of(&second),
+    );
+    assert!(h1 != h2 && h1 != hc, "every chat has a handle of its own");
+    assert!(first.contains("Участник 1"), "the first seat: {first}");
+    assert!(second.contains("Участник 2"), "the second seat: {second}");
+
+    let own = s
+        .call(&me, "room_board", json!({ "room": room, "member": h1 }))
+        .await
+        .expect("a chat sees its own board with its handle");
+    assert!(own.contains(GOAL), "the goal on the board: {own}");
+    let bare = s.call(&me, "room_board", json!({ "room": room })).await;
+    assert!(bare.is_err(), "no handle, no seat: {bare:?}");
+    let made_up = s
+        .call(
+            &me,
+            "room_board",
+            json!({ "room": room, "member": "h-00000000000000000000000000000000" }),
+        )
+        .await;
+    assert!(
+        made_up.is_err(),
+        "a made-up handle opens nothing: {made_up:?}"
+    );
+
+    let board = s
+        .call(&me, "room_board", json!({ "room": room, "member": hc }))
+        .await
+        .expect("the coordinator sees the room");
+    assert!(
+        board.matches("Участник").count() >= 2,
+        "the coordinator sees both members: {board}"
+    );
+
+    let back = s
+        .call(&me, "room_join", json!({ "room": room, "member": h2 }))
+        .await
+        .expect("a chat that lost its context comes back by the room and its handle");
+    assert!(back.contains("Участник 2"), "the same seat: {back}");
+    s.stop().await;
+}
+
+/// AC8 (FR-9): the phrase of the members has no limit by default, and a limit set by the owner is kept.
+#[tokio::test]
+async fn the_phrase_of_the_members_has_no_limit_unless_the_owner_sets_one() {
+    let profile = Profile::new("phrase-limit");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, _, code, _) = open(&mut s, json!({})).await;
+    for n in 1..=12 {
+        s.call(&me, "room_join", json!({ "code": code }))
+            .await
+            .unwrap_or_else(|e| panic!("chat {n} takes a seat: {e}"));
+    }
+
+    let (_, _, limited, opened) = open(&mut s, json!({ "seats": 2 })).await;
+    assert_eq!(opened["members"]["limit"], 2, "{}", shown(&opened));
+    for n in 1..=2 {
+        s.call(&me, "room_join", json!({ "code": limited }))
+            .await
+            .unwrap_or_else(|e| panic!("chat {n} of the limited room: {e}"));
+    }
+    let third = s.call(&me, "room_join", json!({ "code": limited })).await;
+    assert!(
+        third.is_err_and(|e| e.starts_with("INVITE_INVALID")),
+        "the third chat is over the limit"
+    );
+    s.stop().await;
+}
