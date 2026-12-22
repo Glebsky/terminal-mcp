@@ -634,6 +634,12 @@ impl Inner {
     }
 
     fn apply(&self, event: Event) {
+        // The answer to a question of the window needs no state, and the window's sink may wait for another thread
+        // that waits for the state: it is passed on before the state is taken.
+        if let Event::HistoryResult(frame) = &event {
+            self.sink.history(frame);
+            return;
+        }
         let mut state = lock(&self.state);
         match event {
             Event::Ready => {
@@ -672,7 +678,7 @@ impl Inner {
                     self.sink.approval(&frame);
                 }
             }
-            Event::HistoryResult(frame) => self.sink.history(&frame),
+            Event::HistoryResult(_) => {}
             Event::ApprovalClosed { id, outcome } => {
                 state.approvals.retain(|(waiting, _)| *waiting != id);
                 self.sink
@@ -860,17 +866,28 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("mgr-sink-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (cell, reached) = (Arc::new(OnceLock::new()), Arc::new(Mutex::new(None)));
-        let sink = Calling { manager: Arc::clone(&cell), reached: Arc::clone(&reached) };
+        let sink = Calling {
+            manager: Arc::clone(&cell),
+            reached: Arc::clone(&reached),
+        };
         let manager = Manager::new(
-            Engine::Native { program: PathBuf::from("none") },
+            Engine::Native {
+                program: PathBuf::from("none"),
+            },
             folder.to_string_lossy().into_owned(),
             Profile { port: 31999 },
             Box::new(sink),
         );
         cell.set(manager.clone()).ok();
-        manager.inner.stdout("[CTL] {\"type\":\"room:result\",\"request_id\":\"r1\"}\n");
+        manager
+            .inner
+            .stdout("[CTL] {\"type\":\"room:result\",\"request_id\":\"r1\"}\n");
         let seen = *lock(&reached);
         let _ = std::fs::remove_dir_all(&folder);
-        assert_eq!(seen, Some(true), "the sink is called with the state of the manager held");
+        assert_eq!(
+            seen,
+            Some(true),
+            "the sink is called with the state of the manager held"
+        );
     }
 }
