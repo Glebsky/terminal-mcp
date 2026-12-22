@@ -448,7 +448,7 @@
       tasks: (room.tasks || []).map(function (t) { return '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase); })
     };
   }
-  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite } });
+  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -479,6 +479,30 @@
       });
       drawRooms();
     });
+  }
+  // SPEC-021-rooms-3 FR-4: while the panel is open it asks for the rooms every two seconds, so a chat that took a
+  // seat shows up at once. The panel is drawn anew only when the list is out of date, and not while the owner has
+  // typed something into it: a redraw would throw the text away.
+  var roomTimer = null;
+  var roomDirty = false;
+  function roomBusy() {
+    var panel = document.getElementById('mcp-rooms');
+    if (!panel) return false;
+    var fields = panel.querySelectorAll('input,textarea');
+    for (var i = 0; i < fields.length; i += 1) if (String(fields[i].value || '') !== '' && fields[i].type !== 'checkbox') return true;
+    return false;
+  }
+  function roomWatch() {
+    if (roomTimer || typeof setInterval !== 'function') return;
+    roomTimer = setInterval(function () {
+      if (!roomsOpen) { clearInterval(roomTimer); roomTimer = null; return; }
+      roomAsk({ type: 'room:list' }, function (frame) {
+        if (!frame.ok) return;
+        var fresh = frame.rooms || [];
+        if (roomsStale(roomList, fresh)) { roomList = fresh; roomDirty = true; }
+        if (roomDirty && roomsOpen && !roomBusy()) { roomDirty = false; drawRooms(); }
+      });
+    }, 2000);
   }
   function roomDo(frame) {
     roomAsk(frame, function (answer) {
@@ -752,6 +776,7 @@
     roomReport = null;
     drawRooms();
     roomRefresh();
+    roomWatch();
   });
 
   // SPEC-021-rooms-2 FR-10: the panel is reachable from the window too, not only from the tray menu.
@@ -765,6 +790,7 @@
       roomReport = null;
       drawRooms();
       roomRefresh();
+      roomWatch();
     };
     document.body.appendChild(open);
     // The tokens panel too: a member of a room needs a named token, and the tray menu is easy to miss.
