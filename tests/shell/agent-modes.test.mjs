@@ -21,6 +21,7 @@ function modes() {
     cards: (...a) => plain(m.cards(...a)),
     toggle: (...a) => plain(m.toggle(...a)),
     config: (...a) => plain(m.config(...a)),
+    canOpen: (...a) => m.canOpen(...a),
   };
 }
 
@@ -85,4 +86,12 @@ test('the table does not depend on the swarm', () => {
   assert.deepEqual(swarmOff.warn, []);
   // The card of a mode that is not ready says "soon" and has a dead switch until the step is accepted.
   assert.deepEqual(m.cards(m.state({}), ALL_READY).map((c) => [c.soon, c.disabled]), [[false, false], [false, false], [false, false]]);
+});
+
+test('a room cannot be opened while the swarm is off, and a config that is not loaded yet does not block it', () => {
+  const m = modes();
+  // A live run: the swarm was off, the button looked alive and nothing happened. The panel must say so instead.
+  for (const cfg of [{}, { SWARM: 'off' }, { SWARM: '' }, { SWARM: 'maybe' }]) assert.equal(m.canOpen(cfg), false, JSON.stringify(cfg));
+  for (const cfg of [{ SWARM: 'on' }, { SWARM: ' ON ' }]) assert.equal(m.canOpen(cfg), true, JSON.stringify(cfg));
+  for (const cfg of [undefined, null]) assert.equal(m.canOpen(cfg), true, String(cfg));
 });
