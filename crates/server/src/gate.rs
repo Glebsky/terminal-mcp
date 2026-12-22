@@ -575,6 +575,15 @@ fn base64(text: &str) -> Vec<u8> {
     out
 }
 
+/// The key in an `Authorization` header: after `Bearer`.
+fn bearer_value(authorization: &str) -> &str {
+    authorization
+        .split_once(' ')
+        .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
+        .map(|(_, v)| v.trim_start())
+        .unwrap_or("")
+}
+
 impl Gate {
     /// Whether the request carries a way in that is turned on.
     fn admits(&self, h: &axum::http::HeaderMap, query: Option<&str>) -> bool {
@@ -586,11 +595,7 @@ impl Gate {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         if self.methods.bearer {
-            let bearer = authorization
-                .split_once(' ')
-                .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
-                .map(|(_, v)| v.trim_start())
-                .unwrap_or("");
+            let bearer = bearer_value(authorization);
             let alt = h
                 .get("x-api-key")
                 .and_then(|v| v.to_str().ok())
@@ -646,11 +651,7 @@ impl Gate {
                 .get(header::AUTHORIZATION)
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
-            let bearer = authorization
-                .split_once(' ')
-                .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
-                .map(|(_, v)| v.trim_start())
-                .unwrap_or("");
+            let bearer = bearer_value(authorization);
             let alt = h
                 .get("x-api-key")
                 .and_then(|v| v.to_str().ok())
@@ -807,6 +808,24 @@ mod tests {
             (Some("99999999999999999999999999"), usize::MAX),
         ] {
             assert_eq!(stream_limit(raw), expected, "{raw:?}");
+        }
+    }
+    #[test]
+    fn the_key_is_read_with_or_without_the_word_bearer() {
+        // A live run: a client sent the bare key in `Authorization` and was refused with no word of why.
+        for (header, key) in [
+            ("Bearer abc", "abc"),
+            ("bearer   abc", "abc"),
+            ("abc", "abc"),
+            ("  abc  ", "abc"),
+            ("Bearer Bearer abc", "abc"),
+            ("bearer BEARER abc", "abc"),
+            ("Basic abc", ""),
+            ("Bearer ", ""),
+            ("Bearer", ""),
+            ("", ""),
+        ] {
+            assert_eq!(super::bearer_value(header), key, "{header:?}");
         }
     }
 }
