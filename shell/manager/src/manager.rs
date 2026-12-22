@@ -634,11 +634,21 @@ impl Inner {
     }
 
     fn apply(&self, event: Event) {
-        // The answer to a question of the window needs no state, and the window's sink may wait for another thread
-        // that waits for the state: it is passed on before the state is taken.
-        if let Event::HistoryResult(frame) = &event {
-            self.sink.history(frame);
-            return;
+        // The sink of the window may call the manager back (the tray asks for the rooms with every snapshot) or wait
+        // for a thread that does: an answer and a snapshot are passed on before the state is taken.
+        match &event {
+            Event::HistoryResult(frame) => {
+                self.sink.history(frame);
+                return;
+            }
+            Event::Snapshot(snapshot) => {
+                let monitoring = lock(&self.state).monitoring;
+                if monitoring {
+                    self.sink.snapshot(snapshot);
+                }
+                return;
+            }
+            _ => {}
         }
         let mut state = lock(&self.state);
         match event {
@@ -664,11 +674,7 @@ impl Inner {
                 status.tunnel_error = error;
                 self.sink.status(&status.to_json());
             }
-            Event::Snapshot(snapshot) => {
-                if state.monitoring {
-                    self.sink.snapshot(&snapshot);
-                }
-            }
+            Event::Snapshot(_) => {}
             Event::Approval(frame) => {
                 let id = frame["id"].as_str().unwrap_or_default().to_owned();
                 if let Some(generation) = state.child.as_ref().map(|child| child.generation)
