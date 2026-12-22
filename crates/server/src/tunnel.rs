@@ -1022,7 +1022,7 @@ async fn ngrok_once(
 }
 
 /// The arguments of the `ngrok` program for one tunnel to `target`.
-fn ngrok_args(target: &str, domain: &str, _token: &str) -> Vec<String> {
+fn ngrok_args(target: &str, domain: &str, token: &str) -> Vec<String> {
     let mut args: Vec<String> = [
         "http",
         &format!("http://{target}"),
@@ -1037,6 +1037,12 @@ fn ngrok_args(target: &str, domain: &str, _token: &str) -> Vec<String> {
     if !domain.is_empty() {
         args.push("--domain".into());
         args.push(domain.to_owned());
+    }
+    // The program does not read `NGROK_AUTHTOKEN` from its environment (the library does): without the argument it
+    // used its own saved token, which may belong to another account than the domain (ERR_NGROK_320).
+    if !token.is_empty() {
+        args.push("--authtoken".into());
+        args.push(token.to_owned());
     }
     args
 }
