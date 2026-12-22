@@ -99,20 +99,19 @@ test('a room cannot be opened while the swarm is off, and a config that is not l
   for (const cfg of [undefined, null]) assert.equal(m.canOpen(cfg), true, String(cfg));
 });
 // SPEC-021-rooms-3 AC3 (FR-2, FR-4): what the panel asks the server and how a room card reads.
-test('the panel opens a room with one shared phrase, the role names the owner typed or numbered members', () => {
+test('the panel opens a room with one phrase for any number of chats: no limit unless the owner sets one, names only when typed', () => {
   const m = modes();
-  assert.deepEqual(m.roomFrame('  build  ', '', 3, 'ru'), {
-    type: 'room:open', goal: 'build', shared: true, lang: 'ru', roles: ['Участник 1', 'Участник 2', 'Участник 3'],
-  });
-  assert.deepEqual(m.roomFrame('g', ' Тестировщик , Ревьюер,, ', 5, 'ru').roles, ['Тестировщик', 'Ревьюер'], 'names win over the count');
-  assert.deepEqual(m.roomFrame('g', '', 2, 'en').roles, ['Member 1', 'Member 2']);
-  assert.equal(m.roomFrame('g', '', 99, 'en').roles.length, 7, 'seven at most');
-  assert.equal(m.roomFrame('g', '', 0, 'en').roles.length, 1, 'one at least');
-  assert.equal(m.roomFrame('g', 'a,b,c,d,e,f,g,h,i', 2, 'en').roles.length, 7, 'seven names at most');
-  assert.equal(m.roomFrame('g', '', 2, 'en', 'tok-1').coordinator, 'tok-1');
-  assert.equal('coordinator' in m.roomFrame('g', '', 2, 'en'), false, 'no coordinator token: the coordinator comes by phrase');
+  assert.deepEqual(m.roomFrame('  build  ', '', '', 'ru'), { type: 'room:open', goal: 'build', shared: true, lang: 'ru' }, 'no number and no names: no limit');
+  assert.equal(m.roomFrame('g', '', 3, 'ru').seats, 3, 'a number is a limit');
+  for (const none of [0, '0', '', 'many', -2]) assert.equal('seats' in m.roomFrame('g', '', none, 'ru'), false, `${none} is no limit`);
+  assert.equal(m.roomFrame('g', '', 500, 'en').seats, 63, 'at most 63 chats beside the coordinator');
+  const named = m.roomFrame('g', ' Тестировщик , Ревьюер,, ', 5, 'ru');
+  assert.deepEqual(named.roles, ['Тестировщик', 'Ревьюер'], 'names win over the number');
+  assert.equal('seats' in named, false);
+  assert.equal(m.roomFrame('g', 'a,b,c,d,e,f,g,h,i', '', 'en').roles.length, 7, 'seven names at most');
+  assert.equal(m.roomFrame('g', '', '', 'en', 'tok-1').coordinator, 'tok-1');
+  assert.equal('coordinator' in m.roomFrame('g', '', '', 'en'), false, 'no coordinator token: the coordinator comes by phrase');
 });
-
 test('a room card lists the members, the free roles and the tasks in words, and the invitation needs live named tokens', () => {
   const m = modes();
   const room = {
