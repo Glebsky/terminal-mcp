@@ -381,8 +381,8 @@
   };
   RWORDS.uk = RWORDS.ru;
   // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
-  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Agents (roles)' });
-  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Агенты (роли)' });
+  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Agents (roles)', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.' });
+  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Агенты (роли)', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -417,7 +417,9 @@
   }
   // The rooms need the named tokens, or the server stops at start: the switch writes both.
   function modeConfig(state) { return state.swarm ? { SWARM: 'on', ACCESS_TOKENS: 'on' } : { SWARM: 'off' }; }
-  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig } });
+  // A room cannot be opened while the swarm is off; a config that is not loaded yet does not block it.
+  function modeCanOpen(cfg) { return !cfg || modeState(cfg).swarm; }
+  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -430,6 +432,8 @@
     var id = 'rm-' + asked;
     frame.request_id = id;
     roomWaiting[id] = then;
+    // A server that restarts never answers: say so instead of staying silent.
+    if (typeof setTimeout === 'function') setTimeout(function () { if (roomWaiting[id]) { delete roomWaiting[id]; roomNote = rwords().noanswer; drawRooms(); } }, 10000);
     invoke('history_command', { frame: frame }).then(function (sent) {
       if (!sent) { delete roomWaiting[id]; roomNote = rwords().noserver; drawRooms(); }
     }, function (error) { delete roomWaiting[id]; roomNote = String(error); drawRooms(); });
@@ -578,6 +582,8 @@
       box.appendChild(rep);
     }
     if (!roomTokens.length) box.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.notokens));
+    var canOpen = modeCanOpen(modesCfg);
+    if (!canOpen) box.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.off));
     var form = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px');
     var goal = element('input', FIELD + ';flex:1;min-width:220px');
     goal.placeholder = w.goal;
@@ -591,7 +597,8 @@
     count.title = w.rolesCount;
     coordinator.title = w.coordinator;
     var open = element('button', BUTTON, w.open);
-    open.disabled = false;
+    open.disabled = !canOpen;
+    if (!canOpen) open.style.opacity = '.5';
     open.onclick = function () {
       if (!goal.value.trim()) return;
       var frame = { type: 'room:open', goal: goal.value.trim(), roles: Math.max(1, Math.min(7, Number(count.value) || 2)), lang: String(document.documentElement.lang || 'ru').slice(0, 2) };
