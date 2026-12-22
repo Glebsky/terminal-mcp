@@ -25,6 +25,7 @@ function modes() {
     roomLines: (...a) => plain(m.roomLines(...a)),
     roomFrame: (...a) => plain(m.roomFrame(...a)),
     canInvite: (...a) => m.canInvite(...a),
+    roomsStale: (...a) => m.roomsStale(...a),
   };
 }
 
@@ -129,4 +130,15 @@ test('a room card lists the members, the free roles and the tasks in words, and 
   assert.equal(m.canInvite([]), false);
   assert.equal(m.canInvite(undefined), false);
   assert.equal(m.canInvite([{ id: 'x' }]), true);
+});
+
+// SPEC-021-rooms-3 FR-4: an open panel does not wait for the owner to reopen it: it asks for the rooms by itself
+// and redraws only when what it shows is out of date, so that a goal being typed is not lost to a redraw.
+test('the panel redraws when a chat took a seat, and not when nothing changed', () => {
+  const m = modes();
+  const room = { room: 7, goal: 'g', members: [{ name: 'ClickUp', role: 'Участник 1' }] };
+  assert.equal(m.roomsStale([room], [room]), false, 'the same rooms: no redraw');
+  assert.equal(m.roomsStale([], []), false);
+  assert.equal(m.roomsStale([room], [{ ...room, members: [...room.members, { name: 'Claude', role: 'Участник 2' }] }]), true, 'a new chat in the room');
+  assert.equal(m.roomsStale([room], []), true, 'a closed room');
 });
