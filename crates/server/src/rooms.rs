@@ -43,6 +43,9 @@ const ROOMS: usize = 16;
 /// FR-4, FR-1: an invitation lives ten minutes and is used once.
 const INVITE_MS: u64 = 10 * 60 * 1000;
 /// SPEC-021-rooms-3 FR-5: the codes of room:open live until the room closes, a day at most.
+/// The personal room numbers of the chats on the owner key (SPEC-021-rooms-3 FR-8) lie far above any room number.
+const PERSONAL_MIN: u64 = 1_000_000_000_000;
+const PERSONAL_MAX: u64 = 9_000_000_000_000_000;
 const OPEN_INVITE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
 const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -195,6 +198,16 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
 /// The id under which a seat of a chat on the owner key is kept: the hash of its handle.
 fn handle_subject(raw: &str) -> String {
     format!("h:{}", &digest(raw)[..40])
+}
+
+/// The card of an answer speaks of the personal number of a chat on the owner key, not of the room.
+fn personalize(text: &str, personal: u64) -> String {
+    let Some(at) = text.find("\"room\":") else {
+        return text.to_owned();
+    };
+    let start = at + "\"room\":".len();
+    let digits = text[start..].bytes().take_while(u8::is_ascii_digit).count();
+    format!("{}{personal}{}", &text[..start], &text[start + digits..])
 }
 
 fn member_label(lang: &str) -> &'static str {
@@ -1530,7 +1543,7 @@ impl Rooms {
         };
         let room = json!({ "type": "integer", "minimum": 1, "description": "The room number from room_join" });
         let id = json!({ "type": "integer", "minimum": 1, "description": "The task number; the same number on a retry changes nothing" });
-        let mut tools = vec![
+        let tools = vec![
             json!({
                 "name": "room_join",
                 "description": "Join an agent room with a one-time invitation code (`code`), or recover your existing seat and role card after context loss by passing `room` without a code.",
@@ -1558,54 +1571,36 @@ impl Rooms {
                 )
             }),
         ];
-        let member = json!({
-            "type": "string",
-            "maxLength": 80,
-            "description": "Your member handle from room_join, when your connection has no token of its own"
-        });
-        for tool in &mut tools {
-            tool["inputSchema"]["properties"]["member"] = member.clone();
-        }
         tools
     }
 
-    /// SPEC-021-rooms-3 FR-8: a chat on the owner key is known by the `member` handle that `room_join` gave it.
-    /// The seat is kept under the hash of the handle, never under the handle itself.
-    fn handle_principal(&self, handle: &str) -> Option<Principal> {
-        let raw = handle.strip_prefix("h-")?;
-        if raw.len() != 32 || !raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    /// SPEC-021-rooms-3 FR-8: a chat on the owner key is known by the personal room number that `room_join` gave it:
+    /// a long number that goes where every tool wants `room`. The seat is kept under the hash of the number, never
+    /// under the number itself. Returns the seat and the room it is in.
+    fn personal_seat(&self, personal: u64) -> Option<(Principal, u64)> {
+        if !(PERSONAL_MIN..PERSONAL_MAX).contains(&personal) {
             return None;
         }
-        let id = handle_subject(raw);
-        let known = self.lock().subjects.contains_key(&id);
-        known.then(|| Principal {
-            id,
-            name: "chat".to_owned(),
-            read_only: false,
-            legacy: false,
-            oauth: false,
-        })
-    }
-
-    /// Who calls a room tool: a named or OAuth token as before, or a chat on the owner key by its handle.
-    fn resolve(
-        &self,
-        who: Option<&Principal>,
-        args: &Map<String, Value>,
-    ) -> Result<Principal, String> {
-        if let Some(w) = who.filter(|w| w.legacy && !w.read_only) {
-            return args
-                .get("member")
-                .and_then(Value::as_str)
-                .and_then(|handle| self.handle_principal(handle))
-                .ok_or_else(|| {
-                    format!(
-                        "DENIED: {} needs the member handle that room_join gave: pass member=... in every room call",
-                        w.name
-                    )
-                });
+        let id = handle_subject(&personal.to_string());
+        let inner = self.lock();
+        if !inner.subjects.contains_key(&id) {
+            return None;
         }
-        self.member(who)
+        let room = inner
+            .rooms
+            .iter()
+            .find(|(_, entry)| entry.members.values().any(|m| m.token == id))
+            .map(|(number, _)| *number)?;
+        Some((
+            Principal {
+                id,
+                name: format!("chat-{}", personal % 10_000),
+                read_only: false,
+                legacy: false,
+                oauth: false,
+            },
+            room,
+        ))
     }
 
     /// FR-1, FR-16: only a live named or OAuth token with the full right takes part.
@@ -1635,18 +1630,62 @@ impl Rooms {
         if tool == "room_join" {
             return self.call_join(who, args);
         }
-        let who = match self.resolve(who, args) {
-            Ok(who) => who,
-            Err(text) => {
-                self.note(
-                    "ROOM_REFUSED",
-                    0,
-                    who.map_or("-", |w| w.name.as_str()),
-                    tool,
-                );
-                return Err(with_next(&text, NEXT_DENIED));
+        // SPEC-021-rooms-3 FR-8: a chat on the owner key passes the personal number of its seat as `room`.
+        let owner_chat = who.filter(|w| w.legacy && !w.read_only);
+        let personal = owner_chat
+            .and_then(|_| number_of(args, "room"))
+            .and_then(|p| self.personal_seat(p).map(|(seat, real)| (p, real, seat)));
+        let swapped: Map<String, Value>;
+        let (who, args, shown) = match (personal, owner_chat) {
+            (Some((p, real, seat)), _) => {
+                let mut copy = args.clone();
+                copy.insert("room".to_owned(), json!(real));
+                swapped = copy;
+                (seat, &swapped, Some((p, real)))
             }
+            (None, Some(w)) => {
+                self.note("ROOM_REFUSED", 0, &w.name, tool);
+                return Err(with_next(
+                    &format!(
+                        "DENIED: {} must pass the personal room number that room_join gave it as room in every room call",
+                        w.name
+                    ),
+                    NEXT_DENIED,
+                ));
+            }
+            (None, None) => match self.member(who) {
+                Ok(who) => (who, args, None),
+                Err(text) => {
+                    self.note(
+                        "ROOM_REFUSED",
+                        0,
+                        who.map_or("-", |w| w.name.as_str()),
+                        tool,
+                    );
+                    return Err(with_next(&text, NEXT_DENIED));
+                }
+            },
         };
+        let reply = self.call_for(&who, tool, args, cancel, resolved).await;
+        match shown {
+            Some((p, real)) => {
+                let (from, to) = (format!("\"room\":{real}"), format!("\"room\":{p}"));
+                reply
+                    .map(|text| text.replace(&from, &to))
+                    .map_err(|text| text.replace(&from, &to))
+            }
+            None => reply,
+        }
+    }
+
+    async fn call_for(
+        &self,
+        who: &Principal,
+        tool: &str,
+        args: &Map<String, Value>,
+        cancel: &CancellationToken,
+        resolved: Resolved,
+    ) -> Result<String, String> {
         if !TOOLS.contains(&tool) {
             return Err(with_next(
                 "INVALID: Empty or too long text, or a wrong value",
@@ -1660,46 +1699,61 @@ impl Rooms {
         };
         if tool == "room_wait" {
             let since = args.get("since").and_then(Value::as_u64);
-            return self.call_wait(&who, number, since, cancel).await;
+            return self.call_wait(who, number, since, cancel).await;
         }
-        self.call_sync(&who, tool, number, args, resolved)
+        self.call_sync(who, tool, number, args, resolved)
     }
-
     fn call_join(
         &self,
         who: Option<&Principal>,
         args: &Map<String, Value>,
     ) -> Result<String, String> {
-        // SPEC-021-rooms-3 FR-8: a chat on the owner key gets a seat of its own under a new handle, or comes back
-        // under the handle it holds.
-        let mut fresh: Option<String> = None;
-        let pre = who.filter(|w| w.legacy && !w.read_only).and_then(|_| {
-            let held = args
-                .get("member")
-                .and_then(Value::as_str)
-                .and_then(|handle| self.handle_principal(handle));
-            if held.is_some() {
-                return held;
+        // SPEC-021-rooms-3 FR-8: a chat on the owner key gets a seat of its own under a personal room number, or
+        // comes back under the number it holds.
+        let swapped: Map<String, Value>;
+        let mut args = args;
+        let mut held: Option<u64> = None;
+        let mut fresh: Option<u64> = None;
+        let mut pre: Option<Principal> = None;
+        if who.is_some_and(|w| w.legacy && !w.read_only) {
+            if let Some((personal, real, seat)) = number_of(args, "room")
+                .and_then(|p| self.personal_seat(p).map(|(seat, real)| (p, real, seat)))
+            {
+                let mut copy = args.clone();
+                copy.insert("room".to_owned(), json!(real));
+                swapped = copy;
+                args = &swapped;
+                held = Some(personal);
+                pre = Some(seat);
+            } else {
+                let mut random = [0u8; 8];
+                if getrandom::fill(&mut random).is_ok() {
+                    let personal =
+                        PERSONAL_MIN + u64::from_le_bytes(random) % (PERSONAL_MAX - PERSONAL_MIN);
+                    pre = Some(Principal {
+                        id: handle_subject(&personal.to_string()),
+                        name: format!("chat-{}", personal % 10_000),
+                        read_only: false,
+                        legacy: false,
+                        oauth: false,
+                    });
+                    fresh = Some(personal);
+                }
             }
-            let mut random = [0u8; 16];
-            getrandom::fill(&mut random).ok()?;
-            let raw: String = random.iter().map(|b| format!("{b:02x}")).collect();
-            let principal = Principal {
-                id: handle_subject(&raw),
-                name: format!("chat-{}", &raw[..4]),
-                read_only: false,
-                legacy: false,
-                oauth: false,
-            };
-            fresh = Some(format!("h-{raw}"));
-            Some(principal)
-        });
+        }
         let answer = self.call_join_inner(who, args, pre.as_ref(), fresh.is_some());
         self.flush_invites();
-        match (answer, fresh) {
-            (Ok(text), Some(handle)) => Ok(format!(
-                "member: {handle}\n(передавай member=\"{handle}\" в каждом вызове room_*: без него сервер тебя не узнает, а после потери контекста вернись через room_join с room и member)\n{text}"
-            )),
+        match (answer, fresh.or(held)) {
+            (Ok(text), Some(personal)) => {
+                let card = personalize(&text, personal);
+                if fresh.is_some() {
+                    Ok(format!(
+                        "Твоё место: передавай room={personal} во всех вызовах room_* (это твой личный номер, не номер комнаты); с ним же вернёшься через room_join, если потеряешь контекст\n{card}"
+                    ))
+                } else {
+                    Ok(card)
+                }
+            }
             (other, _) => other,
         }
     }
