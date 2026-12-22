@@ -42,6 +42,8 @@ const AGENTS: usize = 8;
 const ROOMS: usize = 16;
 /// FR-4, FR-1: an invitation lives ten minutes and is used once.
 const INVITE_MS: u64 = 10 * 60 * 1000;
+/// SPEC-021-rooms-3 FR-5: the codes of room:open live until the room closes, a day at most.
+const OPEN_INVITE_MS: u64 = 24 * 60 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
 const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-9: a holder that makes no call for five minutes loses its bookings.
@@ -754,7 +756,13 @@ impl Inner {
     }
     /// A one-time 128-bit code for `target` in `room`; only its SHA-256 hash is kept, and only in
     /// memory.
-    fn make_invite(&mut self, room: u64, target: InviteTarget, now: u64) -> Option<(String, u64)> {
+    fn make_invite(
+        &mut self,
+        room: u64,
+        target: InviteTarget,
+        now: u64,
+        ttl: u64,
+    ) -> Option<(String, u64)> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).ok()?;
         let code = format!(
@@ -765,7 +773,7 @@ impl Inner {
                 .collect::<String>()
         );
         self.invites.retain(|i| !i.used && i.expires > now);
-        let expires = now + INVITE_MS;
+        let expires = now + ttl;
         self.invites.push(Invite {
             hash: digest(&code),
             room,
@@ -2214,7 +2222,12 @@ impl Rooms {
                                 Err(e) => model(e),
                                 Ok(built) => {
                                     let number = inner.next_room + 1;
-                                    let coord_inv = inner.make_invite(number, coord_target, now);
+                                    let coord_inv = inner.make_invite(
+                                        number,
+                                        coord_target,
+                                        now,
+                                        OPEN_INVITE_MS,
+                                    );
                                     let mut role_items = Vec::with_capacity(roles.len());
                                     let mut all_ok = coord_inv.is_some();
                                     let shared = frame.get("shared").and_then(Value::as_bool)
@@ -2226,6 +2239,7 @@ impl Rooms {
                                             number,
                                             InviteTarget::Open(roles.clone()),
                                             now,
+                                            OPEN_INVITE_MS,
                                         ) {
                                             Some((c, mins)) => {
                                                 members_item = json!({
@@ -2243,6 +2257,7 @@ impl Rooms {
                                             number,
                                             InviteTarget::Role(role.clone()),
                                             now,
+                                            OPEN_INVITE_MS,
                                         ) {
                                             let p = phrase_for(&c, role, text("lang"));
                                             role_items.push(json!({
@@ -2313,8 +2328,12 @@ impl Rooms {
                                 fail("LIMIT", "The room has 8 agents already")
                             }
                             Some(_) => {
-                                match inner.make_invite(room, InviteTarget::Role(role.clone()), now)
-                                {
+                                match inner.make_invite(
+                                    room,
+                                    InviteTarget::Role(role.clone()),
+                                    now,
+                                    INVITE_MS,
+                                ) {
                                     Some((code, mins)) => {
                                         let phrase = phrase_for(&code, &role, text("lang"));
                                         json!({
@@ -2373,7 +2392,12 @@ impl Rooms {
                             match invited {
                                 Err(value) => value,
                                 Ok(_) => {
-                                    match inner.make_invite(room, InviteTarget::Bound(token), now) {
+                                    match inner.make_invite(
+                                        room,
+                                        InviteTarget::Bound(token),
+                                        now,
+                                        INVITE_MS,
+                                    ) {
                                         Some((code, mins)) => {
                                             let phrase = phrase_for(&code, &role, text("lang"));
                                             json!({
