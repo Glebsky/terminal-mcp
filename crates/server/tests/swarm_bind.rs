@@ -456,7 +456,7 @@ impl Server {
         assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
         assert_eq!(
             opened["expires_in_minutes"],
-            10,
+            1440,
             "room:open remaining minutes: {}",
             shown(&opened)
         );
@@ -489,7 +489,7 @@ impl Server {
             );
             assert_eq!(
                 item["expires_in_minutes"],
-                10,
+                1440,
                 "role #{i} remaining minutes: {}",
                 shown(item)
             );

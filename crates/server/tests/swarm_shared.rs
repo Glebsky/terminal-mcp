@@ -164,3 +164,38 @@ async fn the_room_list_shows_the_roles_that_are_still_free() {
     assert_eq!(free(&listed), json!([]), "all taken: {}", shown(&listed));
     s.stop().await;
 }
+
+/// AC4 (FR-5): the codes of `room:open` outlive ten minutes: a millisecond before a day they still bind, and at a
+/// day they are refused.
+#[tokio::test]
+async fn the_codes_of_an_open_room_live_a_day_and_not_ten_minutes() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let profile = Profile::new("shared-day");
+    let mut s = profile.launch(T0, &[], false).await;
+    let coord = s.token("day-coord").await;
+    let a = s.token("day-a").await;
+    let b = s.token("day-b").await;
+    let (_room, code_coord, code, opened) = open_shared(&mut s).await;
+    assert_eq!(
+        opened["expires_in_minutes"],
+        1440,
+        "the remaining minutes: {}",
+        shown(&opened)
+    );
+    profile.set_clock(T0 + 11 * 60 * 1000);
+    s.call(&coord, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator joins after ten minutes");
+    profile.set_clock(T0 + DAY - 1);
+    s.call(&a, "room_join", json!({ "code": code }))
+        .await
+        .expect("a millisecond before a day the shared code binds");
+    profile.set_clock(T0 + DAY);
+    let late = s.call(&b, "room_join", json!({ "code": code })).await;
+    assert!(
+        late.as_ref()
+            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
+        "at a day the code is refused: {late:?}"
+    );
+    s.stop().await;
+}
