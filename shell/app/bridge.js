@@ -630,8 +630,8 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
     var w = rwords();
     var veil = element('div', 'display:flex;flex-direction:column;gap:12px;min-height:0;flex:1;overflow:auto;font:13px system-ui,sans-serif;color:#e6edf7');
     veil.id = 'mcp-rooms';
-    var box = element('div', 'padding:18px');
-    box.className = 'relative overflow-hidden rounded-2xl liquid-glass-card border border-white/10';
+    var box = element('div', 'padding:18px;flex:none');
+    box.className = 'relative rounded-2xl liquid-glass-card border border-white/10';
     var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
     head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
     var close = element('button', BUTTON, w.close);
