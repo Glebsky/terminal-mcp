@@ -26,6 +26,7 @@ function modes() {
     roomFrame: (...a) => plain(m.roomFrame(...a)),
     canInvite: (...a) => m.canInvite(...a),
     roomsStale: (...a) => m.roomsStale(...a),
+    roomsHelp: (...a) => plain(m.roomsHelp(...a)),
   };
 }
 
@@ -150,4 +151,18 @@ test('the panel sends the check commands of the owner, one per line', () => {
   assert.equal('checks' in m.roomFrame('g', '', '', 'ru', '', ' \n '), false, 'an empty field sends no field');
   assert.equal('checks' in m.roomFrame('g', '', '', 'ru'), false, 'no argument sends no field');
   assert.equal(m.roomFrame('g', '', '', 'ru', '', ['a', 'b', 'c', 'd', 'e', 'f', 'g'].join('\n')).checks.length, 5, 'five at most');
+});
+
+// The rooms button explains itself in a few lines and says where the full guide is.
+test('the rooms help is short, in the language of the window, and names the guide', () => {
+  const m = modes();
+  for (const lang of ['ru', 'en']) {
+    const help = m.roomsHelp(lang);
+    assert.ok(help.title.length > 0, `${lang}: a title`);
+    assert.equal(help.steps.length, 4, `${lang}: four short steps`);
+    assert.ok(help.steps.every((s) => s.length > 10 && s.length < 140), `${lang}: each step is one short line`);
+    assert.ok(help.guide.includes('docs/ROOMS.md'), `${lang}: where to read more`);
+  }
+  assert.notEqual(m.roomsHelp('ru').title, m.roomsHelp('en').title);
+  assert.deepEqual(m.roomsHelp('xx'), m.roomsHelp('ru'), 'an unknown language falls back to Russian');
 });
