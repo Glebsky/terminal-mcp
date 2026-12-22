@@ -160,3 +160,46 @@ async fn the_phrase_of_the_members_has_no_limit_unless_the_owner_sets_one() {
     );
     s.stop().await;
 }
+
+/// AC7 (FR-8): a chat on the owner key hears the tasks of the coordinator. The coordinator hands a task to a role
+/// and the member waits with its personal number: it is woken with the task, not turned away.
+#[tokio::test]
+async fn a_chat_on_the_owner_key_waits_for_its_task_with_its_personal_number() {
+    let profile = Profile::new("phrase-wait");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, code_coord, code, _) = open(&mut s, json!({})).await;
+    let coordinator = s
+        .call(&me, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator joins");
+    let member = s
+        .call(&me, "room_join", json!({ "code": code }))
+        .await
+        .expect("a member joins");
+    let (pc, pm) = (personal_of(&coordinator), personal_of(&member));
+
+    let given = s
+        .call(
+            &me,
+            "room_assign",
+            json!({ "room": pc, "id": 1, "to": "m2", "brief": "say hello brief-31cd" }),
+        )
+        .await
+        .expect("the coordinator hands out a task");
+    assert!(given.contains("\"ok\":true"), "{given}");
+
+    let heard = s
+        .call(&me, "room_wait", json!({ "room": pm }))
+        .await
+        .expect("the member waits with its personal number and hears the task");
+    assert!(
+        heard.contains("brief-31cd"),
+        "the task reaches the member: {heard}"
+    );
+    assert!(
+        heard.contains(&pm.to_string()),
+        "the answer speaks of the personal number: {heard}"
+    );
+    s.stop().await;
+}

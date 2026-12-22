@@ -1603,6 +1603,11 @@ impl Rooms {
         ))
     }
 
+    /// A seat of a chat on the owner key (FR-8) is no access token and cannot be revoked as one: it lives as
+    /// long as its room does. Every other seat lives as long as its token.
+    fn alive(&self, who: &Principal) -> bool {
+        who.id.starts_with("h:") || self.access.still(&who.id)
+    }
     /// FR-1, FR-16: only a live named or OAuth token with the full right takes part.
     fn member(&self, who: Option<&Principal>) -> Result<Principal, String> {
         match who {
@@ -2273,7 +2278,7 @@ impl Rooms {
             tokio::pin!(notified);
             notified.as_mut().enable();
 
-            if !self.access.still(&who.id) {
+            if !self.alive(who) {
                 self.note("ROOM_WAIT", number, &who.name, "DENIED");
                 return Err(with_next("DENIED: Not allowed in this room", NEXT_DENIED));
             }
@@ -2346,7 +2351,7 @@ impl Rooms {
     }
 
     fn finish_empty_wait(&self, who: &Principal, number: u64) -> Result<String, String> {
-        if !self.access.still(&who.id) {
+        if !self.alive(who) {
             self.note("ROOM_WAIT", number, &who.name, "DENIED");
             return Err(with_next("DENIED: Not allowed in this room", NEXT_DENIED));
         }
