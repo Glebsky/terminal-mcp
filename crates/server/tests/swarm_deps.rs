@@ -222,3 +222,78 @@ async fn a_lost_predecessor_blocks_the_tasks_after_it() {
     );
     s.stop().await;
 }
+
+/// SPEC-021-rooms-4 FR-8 (AC7): a task with `after` may book paths. It does not clash with the task it
+/// waits for, a stranger still does, and the path is booked for its holder when it starts.
+#[tokio::test]
+async fn a_task_after_another_books_its_paths_when_it_starts() {
+    let profile = Profile::new("deps-paths");
+    let mut s = profile.launch(T0, &[], false).await;
+    let coord = s.token("dp-coord").await;
+    let a = s.token("dp-a").await;
+    let b = s.token("dp-b").await;
+    let (room, code_coord, roles) = s.open_phrases(GOAL, 2).await;
+    join_all(
+        &mut s,
+        code_coord,
+        &coord,
+        &[(&a, &roles[0]), (&b, &roles[1])],
+    )
+    .await;
+    let path = json!(["deps-seq/shared.txt"]);
+    s.call(
+        &coord,
+        "room_assign",
+        json!({ "room": room, "id": 1, "to": a.name, "brief": FIRST, "paths": path }),
+    )
+    .await
+    .expect("task 1 books the path");
+    let waits = s
+        .call(
+            &coord,
+            "room_assign",
+            json!({ "room": room, "id": 2, "to": b.name, "brief": SECOND, "after": [1], "paths": path }),
+        )
+        .await
+        .expect("a task after another may want the same path");
+    assert!(waits.contains("waiting"), "{waits}");
+    let stranger = s
+        .call(
+            &coord,
+            "room_assign",
+            json!({ "room": room, "id": 3, "to": b.name, "brief": SECOND, "paths": path }),
+        )
+        .await;
+    assert!(
+        stranger.as_ref().is_err_and(|e| e.starts_with("CONFLICT")),
+        "{stranger:?}"
+    );
+
+    s.call(&a, "room_ack", json!({ "room": room, "id": 1 }))
+        .await
+        .expect("A acks");
+    s.call(
+        &a,
+        "room_report",
+        json!({ "room": room, "id": 1, "body": "done" }),
+    )
+    .await
+    .expect("A reports");
+    let accepted = s
+        .control(json!({ "type": "room:accept", "room": room, "id": 1 }))
+        .await;
+    assert_eq!(accepted["ok"], true, "room:accept: {}", shown(&accepted));
+    assert_eq!(phase(&mut s, &coord, room, 2).await, "assigned");
+    let again = s
+        .call(
+            &coord,
+            "room_assign",
+            json!({ "room": room, "id": 4, "to": a.name, "brief": FIRST, "paths": path }),
+        )
+        .await;
+    assert!(
+        again.as_ref().is_err_and(|e| e.starts_with("CONFLICT")),
+        "booked for B now: {again:?}"
+    );
+    s.stop().await;
+}
