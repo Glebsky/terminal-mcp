@@ -198,6 +198,14 @@ mod forwarded_frames {
         assert!(names.len() <= 7, "at most seven names");
     }
     #[test]
+    fn room_open_keeps_the_limit_of_seats() {
+        let frame = json!({ "type": "room:open", "request_id": "r4", "goal": "g", "shared": true, "seats": 5 });
+        let sent = Manager::history_frame(&frame).expect("room:open is forwarded");
+        assert_eq!(sent["seats"], 5, "the limit of seats reaches the server");
+        assert_eq!(sent["shared"], true);
+    }
+
+    #[test]
     fn roles_must_be_a_number_and_unknown_commands_do_not_pass() {
         let text = json!({ "type": "room:open", "request_id": "r2", "goal": "g", "roles": "3" });
         assert!(

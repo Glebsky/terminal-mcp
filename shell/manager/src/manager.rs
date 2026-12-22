@@ -414,6 +414,7 @@ impl Manager {
             "expires_in_days",
             "room",
             "roles",
+            "seats",
             "source",
             "next",
             "id",

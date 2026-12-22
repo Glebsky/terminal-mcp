@@ -38,12 +38,12 @@ const OWNER: Subject = Subject(0);
 /// claims it (SPEC-021-rooms-2 FR-13).
 const UNBOUND_COORDINATOR: Subject = Subject(u64::MAX);
 /// FR-7, FR-12: agents in one room, the coordinator included, and rooms at once.
-const AGENTS: usize = 8;
+const AGENTS: usize = 64;
 const ROOMS: usize = 16;
 /// FR-4, FR-1: an invitation lives ten minutes and is used once.
 const INVITE_MS: u64 = 10 * 60 * 1000;
 /// SPEC-021-rooms-3 FR-5: the codes of room:open live until the room closes, a day at most.
-const OPEN_INVITE_MS: u64 = 24 * 60 * 60 * 1000;
+const OPEN_INVITE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-4: a room without events for seven days is erased.
 const IDLE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// SPEC-021-rooms-2 FR-9: a holder that makes no call for five minutes loses its bookings.
@@ -192,6 +192,19 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
 
 /// The phrase for every member of a room: one shared code, the seat is the next free role (SPEC-021-rooms-3 FR-1).
 /// Never receives the room goal.
+/// The id under which a seat of a chat on the owner key is kept: the hash of its handle.
+fn handle_subject(raw: &str) -> String {
+    format!("h:{}", &digest(raw)[..40])
+}
+
+fn member_label(lang: &str) -> &'static str {
+    match lang {
+        "ru" => "Участник",
+        "uk" => "Учасник",
+        _ => "Member",
+    }
+}
+
 fn members_phrase(code: &str, lang: &str) -> String {
     let tag = lang.trim().to_ascii_lowercase();
     if tag.starts_with("en") {
@@ -707,6 +720,13 @@ enum InviteTarget {
     Role(String),
     /// One shared code for several seats (SPEC-021-rooms-3 FR-1): the role names that are still free, in order.
     Open(Vec<String>),
+    /// SPEC-021-rooms-3 FR-9: one code for as many chats as the owner allows (no limit by default); every chat
+    /// takes the next role `label N`.
+    Any {
+        label: String,
+        taken: u64,
+        limit: Option<u64>,
+    },
 }
 
 struct Invite {
@@ -1119,14 +1139,14 @@ fn parse_open_roles(raw: Option<&Value>) -> Result<Vec<String>, Value> {
         Some(v) if v.is_u64() => {
             let count = usize::try_from(v.as_u64().unwrap_or(0)).unwrap_or(AGENTS);
             if 1usize.saturating_add(count) > AGENTS {
-                Err(fail("LIMIT", "The room has 8 agents already"))
+                Err(fail("LIMIT", "The room has 64 agents already"))
             } else {
                 Ok((1..=count).map(|i| format!("role-{i}")).collect())
             }
         }
         Some(Value::Array(items)) => {
             if 1usize.saturating_add(items.len()) > AGENTS {
-                return Err(fail("LIMIT", "The room has 8 agents already"));
+                return Err(fail("LIMIT", "The room has 64 agents already"));
             }
             let mut out = Vec::with_capacity(items.len());
             for item in items {
@@ -1292,6 +1312,11 @@ impl Rooms {
             let target = match t["kind"].as_str() {
                 Some("bound") => text("token").map(InviteTarget::Bound),
                 Some("coordinator") => Some(InviteTarget::Coordinator),
+                Some("any") => Some(InviteTarget::Any {
+                    label: t["label"].as_str().unwrap_or("Member").to_owned(),
+                    taken: t["taken"].as_u64().unwrap_or(0),
+                    limit: t["limit"].as_u64(),
+                }),
                 Some("role") => text("role").map(InviteTarget::Role),
                 Some("open") => t["roles"].as_array().map(|roles| {
                     InviteTarget::Open(
@@ -1505,7 +1530,7 @@ impl Rooms {
         };
         let room = json!({ "type": "integer", "minimum": 1, "description": "The room number from room_join" });
         let id = json!({ "type": "integer", "minimum": 1, "description": "The task number; the same number on a retry changes nothing" });
-        vec![
+        let mut tools = vec![
             json!({
                 "name": "room_join",
                 "description": "Join an agent room with a one-time invitation code (`code`), or recover your existing seat and role card after context loss by passing `room` without a code.",
@@ -1532,7 +1557,55 @@ impl Rooms {
                     &["room"],
                 )
             }),
-        ]
+        ];
+        let member = json!({
+            "type": "string",
+            "maxLength": 80,
+            "description": "Your member handle from room_join, when your connection has no token of its own"
+        });
+        for tool in &mut tools {
+            tool["inputSchema"]["properties"]["member"] = member.clone();
+        }
+        tools
+    }
+
+    /// SPEC-021-rooms-3 FR-8: a chat on the owner key is known by the `member` handle that `room_join` gave it.
+    /// The seat is kept under the hash of the handle, never under the handle itself.
+    fn handle_principal(&self, handle: &str) -> Option<Principal> {
+        let raw = handle.strip_prefix("h-")?;
+        if raw.len() != 32 || !raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return None;
+        }
+        let id = handle_subject(raw);
+        let known = self.lock().subjects.contains_key(&id);
+        known.then(|| Principal {
+            id,
+            name: "chat".to_owned(),
+            read_only: false,
+            legacy: false,
+            oauth: false,
+        })
+    }
+
+    /// Who calls a room tool: a named or OAuth token as before, or a chat on the owner key by its handle.
+    fn resolve(
+        &self,
+        who: Option<&Principal>,
+        args: &Map<String, Value>,
+    ) -> Result<Principal, String> {
+        if let Some(w) = who.filter(|w| w.legacy && !w.read_only) {
+            return args
+                .get("member")
+                .and_then(Value::as_str)
+                .and_then(|handle| self.handle_principal(handle))
+                .ok_or_else(|| {
+                    format!(
+                        "DENIED: {} needs the member handle that room_join gave: pass member=... in every room call",
+                        w.name
+                    )
+                });
+        }
+        self.member(who)
     }
 
     /// FR-1, FR-16: only a live named or OAuth token with the full right takes part.
@@ -1562,7 +1635,7 @@ impl Rooms {
         if tool == "room_join" {
             return self.call_join(who, args);
         }
-        let who = match self.member(who) {
+        let who = match self.resolve(who, args) {
             Ok(who) => who,
             Err(text) => {
                 self.note(
@@ -1597,9 +1670,38 @@ impl Rooms {
         who: Option<&Principal>,
         args: &Map<String, Value>,
     ) -> Result<String, String> {
-        let answer = self.call_join_inner(who, args);
+        // SPEC-021-rooms-3 FR-8: a chat on the owner key gets a seat of its own under a new handle, or comes back
+        // under the handle it holds.
+        let mut fresh: Option<String> = None;
+        let pre = who.filter(|w| w.legacy && !w.read_only).and_then(|_| {
+            let held = args
+                .get("member")
+                .and_then(Value::as_str)
+                .and_then(|handle| self.handle_principal(handle));
+            if held.is_some() {
+                return held;
+            }
+            let mut random = [0u8; 16];
+            getrandom::fill(&mut random).ok()?;
+            let raw: String = random.iter().map(|b| format!("{b:02x}")).collect();
+            let principal = Principal {
+                id: handle_subject(&raw),
+                name: format!("chat-{}", &raw[..4]),
+                read_only: false,
+                legacy: false,
+                oauth: false,
+            };
+            fresh = Some(format!("h-{raw}"));
+            Some(principal)
+        });
+        let answer = self.call_join_inner(who, args, pre.as_ref(), fresh.is_some());
         self.flush_invites();
-        answer
+        match (answer, fresh) {
+            (Ok(text), Some(handle)) => Ok(format!(
+                "member: {handle}\n(передавай member=\"{handle}\" в каждом вызове room_*: без него сервер тебя не узнает, а после потери контекста вернись через room_join с room и member)\n{text}"
+            )),
+            (other, _) => other,
+        }
     }
 
     /// SPEC-021-rooms-3 FR-6: the hashes of the codes of `room:open` that are still good, with the room they open
@@ -1615,6 +1717,13 @@ impl Rooms {
                     InviteTarget::Coordinator => json!({ "kind": "coordinator" }),
                     InviteTarget::Role(role) => json!({ "kind": "role", "role": role }),
                     InviteTarget::Open(roles) => json!({ "kind": "open", "roles": roles }),
+                    InviteTarget::Any {
+                        label,
+                        taken,
+                        limit,
+                    } => {
+                        json!({ "kind": "any", "label": label, "taken": taken, "limit": limit })
+                    }
                 };
                 json!({ "hash": i.hash, "room": i.room, "expires": i.expires, "target": target })
             })
@@ -1636,10 +1745,12 @@ impl Rooms {
         &self,
         who: Option<&Principal>,
         args: &Map<String, Value>,
+        pre: Option<&Principal>,
+        fresh: bool,
     ) -> Result<String, String> {
         // FR-1, FR-7: tokens without `full` and `MCP_API_KEY` receive the same `INVITE_INVALID`
         // refusal as an unknown, used or expired code, without touching the roster or invite.
-        let Ok(who) = self.member(who) else {
+        let Ok(who) = pre.cloned().map_or_else(|| self.member(who), Ok) else {
             let blocked = who.is_some_and(|w| w.legacy || w.read_only);
             let outcome = if blocked {
                 "TOKEN_NOT_ALLOWED"
@@ -1661,6 +1772,10 @@ impl Rooms {
         let code_arg = args.get("code").and_then(Value::as_str).unwrap_or_default();
         // FR-7: without `code`, a token already occupying a role in `room` recovers its role card.
         if code_arg.is_empty() {
+            if fresh {
+                self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
+                return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
+            }
             let Some(room_number) = number_of(args, "room") else {
                 self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
                 return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
@@ -1721,9 +1836,10 @@ impl Rooms {
                 && i.expires > now
                 && match &i.target {
                     InviteTarget::Bound(expected) => expected == &who.id,
-                    InviteTarget::Coordinator | InviteTarget::Role(_) | InviteTarget::Open(_) => {
-                        true
-                    }
+                    InviteTarget::Coordinator
+                    | InviteTarget::Role(_)
+                    | InviteTarget::Open(_)
+                    | InviteTarget::Any { .. } => true,
                 }
         });
         let Some(idx) = idx else {
@@ -1740,10 +1856,10 @@ impl Rooms {
             self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
             return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
         }
-        let (bound, joined, coordinator, next, already) = {
+        let (bound, joined, coordinator, next, already, role) = {
             let entry = inner.rooms.get_mut(&room_number).expect("room checked");
             // A token that sits in the room already keeps its seat when it uses the shared code again.
-            let already = matches!(target, InviteTarget::Open(_))
+            let already = matches!(target, InviteTarget::Open(_) | InviteTarget::Any { .. })
                 && entry.room.seat_state(actor) == Some(SeatState::Joined);
             let target = match target {
                 InviteTarget::Open(left) if !already => {
@@ -1751,11 +1867,22 @@ impl Rooms {
                         InviteTarget::Role(role.clone())
                     })
                 }
+                InviteTarget::Any {
+                    label,
+                    taken,
+                    limit,
+                } if !already => {
+                    if limit.is_some_and(|l| taken >= l) {
+                        InviteTarget::Open(Vec::new())
+                    } else {
+                        InviteTarget::Role(format!("{label} {}", taken + 1))
+                    }
+                }
                 other => other,
             };
             let (bound, outcome) = match target {
-                InviteTarget::Open(_) if already => (false, Ok(())),
-                InviteTarget::Open(_) => (false, Err(Error::Denied)),
+                InviteTarget::Open(_) | InviteTarget::Any { .. } if already => (false, Ok(())),
+                InviteTarget::Open(_) | InviteTarget::Any { .. } => (false, Err(Error::Denied)),
                 InviteTarget::Bound(_) => (false, entry.room.join(actor)),
                 InviteTarget::Coordinator => {
                     let res = entry.room.bind_coordinator(OWNER, actor);
@@ -1801,7 +1928,14 @@ impl Rooms {
                 entry.empty_waits.remove(&actor);
             }
             let next = entry.next_for(actor);
-            (bound, joined, entry.coordinator == actor, next, already)
+            (
+                bound,
+                joined,
+                entry.coordinator == actor,
+                next,
+                already,
+                entry.room.seat_role(actor).unwrap_or_default().to_owned(),
+            )
         };
         if joined.is_ok() {
             let invite = &mut inner.invites[idx];
@@ -1812,6 +1946,12 @@ impl Rooms {
                     }
                     let empty = left.is_empty();
                     invite.used = empty;
+                }
+                InviteTarget::Any { taken, limit, .. } => {
+                    if !already {
+                        *taken += 1;
+                    }
+                    invite.used = limit.is_some_and(|l| *taken >= l);
                 }
                 _ => invite.used = true,
             }
@@ -1824,8 +1964,7 @@ impl Rooms {
                     self.note("ROOM_BIND", room_number, &who.name, "ok");
                 }
                 self.note("ROOM_JOIN", room_number, &who.name, "ok");
-                let mut answer =
-                    json!({ "room": room_number, "goal": goal, "coordinator": coordinator });
+                let mut answer = json!({ "room": room_number, "goal": goal, "coordinator": coordinator, "role": role });
                 if !saved {
                     answer["warning"] = json!(UNSAVED);
                 }
@@ -2269,7 +2408,7 @@ impl Rooms {
                                 "role": m.role,
                                 "state": seat(m.state),
                             })).collect::<Vec<_>>(),
-                            "free": inner.invites.iter().filter(|i| i.room == *number && !i.used && i.expires > now).flat_map(|i| match &i.target {
+                            "more": inner.invites.iter().any(|i| i.room == *number && !i.used && i.expires > now && matches!(i.target, InviteTarget::Any { .. })), "free": inner.invites.iter().filter(|i| i.room == *number && !i.used && i.expires > now).flat_map(|i| match &i.target {
                                 InviteTarget::Open(left) => left.clone(),
                                 InviteTarget::Role(role) => vec![role.clone()],
                                 _ => Vec::new(),
@@ -2340,22 +2479,31 @@ impl Rooms {
                                     );
                                     let mut role_items = Vec::with_capacity(roles.len());
                                     let mut all_ok = coord_inv.is_some();
-                                    let shared = frame.get("shared").and_then(Value::as_bool)
-                                        == Some(true)
-                                        && !roles.is_empty();
+                                    let shared =
+                                        frame.get("shared").and_then(Value::as_bool) == Some(true);
+                                    let seats = frame
+                                        .get("seats")
+                                        .and_then(Value::as_u64)
+                                        .filter(|n| *n > 0);
                                     let mut members_item = Value::Null;
                                     if shared {
-                                        match inner.make_invite(
-                                            number,
-                                            InviteTarget::Open(roles.clone()),
-                                            now,
-                                            OPEN_INVITE_MS,
-                                        ) {
+                                        let target = if roles.is_empty() {
+                                            InviteTarget::Any {
+                                                label: member_label(text("lang")).to_owned(),
+                                                taken: 0,
+                                                limit: seats,
+                                            }
+                                        } else {
+                                            InviteTarget::Open(roles.clone())
+                                        };
+                                        match inner.make_invite(number, target, now, OPEN_INVITE_MS)
+                                        {
                                             Some((c, mins)) => {
                                                 members_item = json!({
                                                     "code": c,
                                                     "phrase": members_phrase(&c, text("lang")),
-                                                    "seats": roles,
+                                                    "seats": if roles.is_empty() { Value::Null } else { json!(roles) },
+                                                    "limit": if roles.is_empty() { json!(seats) } else { json!(roles.len()) },
                                                     "expires_in_minutes": mins,
                                                 });
                                             }
@@ -2435,7 +2583,7 @@ impl Rooms {
                         None | Some(Value::Null) => match inner.rooms.get(&room) {
                             None => fail("NOT_FOUND", "No such room"),
                             Some(entry) if entry.room.seat_count() + pending >= AGENTS => {
-                                fail("LIMIT", "The room has 8 agents already")
+                                fail("LIMIT", "The room has 64 agents already")
                             }
                             Some(_) => {
                                 match inner.make_invite(
@@ -2480,7 +2628,7 @@ impl Rooms {
                                     if !entry.members.contains_key(&subject)
                                         && entry.room.seat_count() + pending >= AGENTS =>
                                 {
-                                    Err(fail("LIMIT", "The room has 8 agents already"))
+                                    Err(fail("LIMIT", "The room has 64 agents already"))
                                 }
                                 Ok(entry) => entry
                                     .room

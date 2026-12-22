@@ -381,8 +381,8 @@
   };
   RWORDS.uk = RWORDS.ru;
   // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
-  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Agents (roles)', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.', membersLabel: 'Members (one phrase for everyone)', coordLabel: 'Coordinator', free: 'Free roles', names: 'Role names, comma separated (optional)' });
-  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Агенты (роли)', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
+  Object.assign(RWORDS.en, { modesTitle: 'Agent modes', subagents: 'Subagents', swarm: 'Agent swarm', table: 'Table', soon: 'soon', modeOn: 'On', modeOff: 'Off', turnOn: 'Turn on', turnOff: 'Turn off', warnSub: 'Turning the swarm off turns the subagents off too.', confirm: 'Confirm', restartNote: 'Saved. The server restarts to apply it.', phraseTitle: 'Phrase for the chat: shown once. Paste it into any chat of an agent and nothing else is needed.', phraseCopy: 'Copy the phrase', byPhrase: 'Coordinator by phrase', rolesCount: 'Limit of agents (empty: no limit)', noLimit: 'any number of chats', noanswer: 'The server did not answer. It may be restarting: try again in a few seconds.', membersLabel: 'Members (one phrase for everyone)', coordLabel: 'Coordinator', free: 'Free roles', names: 'Role names, comma separated (optional)' });
+  Object.assign(RWORDS.ru, { modesTitle: 'Агентные режимы', subagents: 'Субагенты', swarm: 'Рой агентов', table: 'Стол', soon: 'скоро', modeOn: 'Включен', modeOff: 'Выключен', turnOn: 'Включить', turnOff: 'Выключить', warnSub: 'Выключение роя выключит и субагентов.', confirm: 'Подтвердить', restartNote: 'Сохранено. Сервер перезапускается, чтобы применить.', phraseTitle: 'Фраза для чата: показана один раз. Вставьте её в любой чат агента, больше ничего не нужно.', phraseCopy: 'Скопировать фразу', byPhrase: 'Координатор по фразе', rolesCount: 'Лимит агентов (пусто: без лимита)', noLimit: 'любое число чатов', noanswer: 'Сервер не ответил. Возможно, он перезапускается: попробуйте через несколько секунд.', membersLabel: 'Участники (одна фраза на всех)', coordLabel: 'Координатор', free: 'Свободные роли', names: 'Имена ролей через запятую (необязательно)' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -427,16 +427,16 @@
   function roomText(lang) { return ROOM_TEXT[String(lang || 'en').slice(0, 2).toLowerCase()] || ROOM_TEXT.en; }
   function roomFrame(goal, namesText, count, lang, coordinator) {
     var names = String(namesText || '').split(',').map(function (n) { return n.trim(); }).filter(Boolean).slice(0, 7);
-    if (!names.length) {
+    var frame = { type: 'room:open', goal: String(goal || '').trim(), shared: true, lang: lang };
+    if (names.length) {
+      frame.roles = names;
+    } else {
       var n = parseInt(count, 10);
-      var total = isNaN(n) ? 2 : Math.max(1, Math.min(7, n));
-      for (var i = 1; i <= total; i++) names.push(roomText(lang).member + ' ' + i);
+      if (n > 0) frame.seats = Math.min(63, n);
     }
-    var frame = { type: 'room:open', goal: String(goal || '').trim(), shared: true, lang: lang, roles: names };
     if (coordinator) frame.coordinator = coordinator;
     return frame;
-  }
-  function roomLines(room, lang) {
+  }  function roomLines(room, lang) {
     var w = roomText(lang);
     room = room || {};
     return {
@@ -620,12 +620,13 @@
     var names = element('input', FIELD + ';flex:1;min-width:180px');
     names.placeholder = w.names;
     names.maxLength = 300;
-    var count = element('input', FIELD + ';width:70px');
+    var count = element('input', FIELD + ';width:150px');
     count.type = 'number';
     count.min = '1';
-    count.max = '7';
-    count.value = '2';
+    count.max = '63';
+    count.value = '';
     count.title = w.rolesCount;
+    count.placeholder = w.rolesCount;
     coordinator.title = w.coordinator;
     var open = element('button', BUTTON, w.open);
     open.disabled = !canOpen;
@@ -656,7 +657,8 @@
         }
         card.appendChild(seat);
       });
-      if (lines.free.length) card.appendChild(element('div', 'opacity:.8;margin-top:4px', w.free + ': ' + lines.free.join(', ')));
+      var freeText = lines.free.concat(room.more ? [w.noLimit] : []);
+      if (freeText.length) card.appendChild(element('div', 'opacity:.8;margin-top:4px', w.free + ': ' + freeText.join(', ')));
       (room.handoffs || []).forEach(function (h) {
         var pass = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px;opacity:.9');
         pass.appendChild(element('div', 'flex:1', '#' + h.source + ' ↪ #' + h.next + ' → ' + String(h.to) + ' · ' + String(h.state)));

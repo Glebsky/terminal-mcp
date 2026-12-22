@@ -456,7 +456,7 @@ impl Server {
         assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
         assert_eq!(
             opened["expires_in_minutes"],
-            1440,
+            10080,
             "room:open remaining minutes: {}",
             shown(&opened)
         );
@@ -489,7 +489,7 @@ impl Server {
             );
             assert_eq!(
                 item["expires_in_minutes"],
-                1440,
+                10080,
                 "role #{i} remaining minutes: {}",
                 shown(item)
             );
@@ -763,13 +763,17 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
     );
     let legacy_key = profile.key.clone();
     let legacy_try = s
-        .call_secret(&legacy_key, "room_join", json!({ "code": qa.code }))
+        .call_secret(
+            &legacy_key,
+            "room_join",
+            json!({ "code": "room_11111111111111111111111111111111" }),
+        )
         .await;
     assert!(
         legacy_try
             .as_ref()
-            .is_err_and(|e| e.starts_with("TOKEN_NOT_ALLOWED")),
-        "legacy MCP_API_KEY must be told it cannot sit in a room: {legacy_try:?}"
+            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
+        "the owner key with a code that is not good gets INVITE_INVALID: {legacy_try:?}"
     );
     let unknown_code = "room_00000000000000000000000000000000";
     let unknown_try = s
@@ -885,9 +889,9 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
         "race loser must not appear in room:list"
     );
 
-    // 3 seats are now taken (coordinator, QA, Docs); 5 more invites reach 8, the 9th hits LIMIT.
+    // 3 seats are now taken (coordinator, QA, Docs); 61 more invites reach 64, the 65th hits LIMIT.
     let mut extra_codes = Vec::new();
-    for i in 0..5 {
+    for i in 0..61 {
         let extra = s.invite_role(room, &format!("extra-{i}")).await;
         extra_codes.push(extra.code);
     }
@@ -897,7 +901,7 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
     assert_eq!(
         ninth["ok"],
         false,
-        "9th invite must fail: {}",
+        "65th invite must fail: {}",
         shown(&ninth)
     );
     assert_eq!(
