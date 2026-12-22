@@ -475,12 +475,22 @@ struct Pending {
     brief: String,
     after: Vec<u64>,
     blocked: bool,
+    /// The booking keys and the folder the task takes when it starts (rooms-4 FR-8).
+    keys: Vec<String>,
+    folder: Option<String>,
 }
 
 impl Entry {
     /// FR-18: `room_assign` with `after`: the task waits, or starts at once when everything before it
-    /// is accepted. Paths and folders are not given with `after` in this slice.
-    fn defer(&mut self, actor: Subject, args: &Map<String, Value>) -> Result<Value, Error> {
+    /// is accepted. Its paths and folder are booked when it starts (SPEC-021-rooms-4 FR-8).
+    fn defer(
+        &mut self,
+        actor: Subject,
+        args: &Map<String, Value>,
+        resolved: &Resolved,
+        all: &[(u64, Lease)],
+        number: u64,
+    ) -> Result<Value, Error> {
         if actor != self.coordinator {
             return Err(Error::Denied);
         }
@@ -491,7 +501,7 @@ impl Entry {
             .get("brief")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if brief.is_empty() || args.contains_key("paths") || args.contains_key("folder") {
+        if brief.is_empty() {
             return Err(Error::Invalid);
         }
         let list = args
@@ -517,6 +527,14 @@ impl Entry {
         if self.reaches(&after, id) {
             return Err(Error::Cycle);
         }
+        // Its own predecessors hold the paths until they are accepted: that is no clash.
+        let free: Vec<(u64, Lease)> = all
+            .iter()
+            .filter(|(room, l)| !(*room == number && after.contains(&l.work)))
+            .cloned()
+            .collect();
+        let keys = self.booking(id, args, &resolved.paths, &free)?;
+        let folder = requested_folder(args, resolved)?;
         self.pending.insert(
             id,
             Pending {
@@ -524,6 +542,8 @@ impl Entry {
                 brief: brief.to_owned(),
                 after,
                 blocked: false,
+                keys,
+                folder,
             },
         );
         self.settle();
@@ -587,7 +607,7 @@ impl Entry {
                     step = Some((*id, false));
                     break;
                 }
-                if p.after.iter().all(|d| accepted.contains(d)) {
+                if p.after.iter().all(|d| accepted.contains(d)) && self.free_for(*id, &p.keys) {
                     step = Some((*id, true));
                     break;
                 }
@@ -604,6 +624,16 @@ impl Entry {
                         .assign(self.coordinator, WorkId(id), target, &p.brief)
                         .is_ok()
                     {
+                        let holder = self
+                            .members
+                            .get(&target)
+                            .map(|m| m.token.clone())
+                            .unwrap_or_default();
+                        self.book(id, &holder, p.keys.clone(), now_ms());
+                        if let Some(folder) = p.folder.clone() {
+                            self.scopes.remove(&holder);
+                            self.folders.insert(holder, folder);
+                        }
                         self.bump_event(target);
                     } else {
                         self.pending.insert(id, Pending { blocked: true, ..p });
@@ -613,6 +643,13 @@ impl Entry {
                 p.blocked = true;
             }
         }
+    }
+    /// Whether no other task of this room holds a path the task `id` wants.
+    fn free_for(&self, id: u64, keys: &[String]) -> bool {
+        !self
+            .leases
+            .iter()
+            .any(|l| l.work != id && keys.iter().any(|k| overlaps(k, &l.path)))
     }
     /// FR-9: the booking of a task ends when its report is handed in.
     fn release_work(&mut self, work: u64) {
@@ -1011,7 +1048,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "stalled": entry.stalled.iter().collect::<Vec<_>>(),
         "checks": entry.checks,
         "check_state": entry.check_state.iter().map(|(id, s)| (id.to_string(), json!(s))).collect::<Map<String, Value>>(),
-        "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked })).collect::<Vec<_>>(),
+        "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked, "keys": p.keys, "folder": p.folder })).collect::<Vec<_>>(),
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
         "model": {
             "owner": s.owner.0,
@@ -1215,6 +1252,15 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                                 .filter_map(Value::as_u64)
                                 .collect(),
                             blocked: x["blocked"].as_bool().unwrap_or(false),
+                            keys: x["keys"]
+                                .as_array()
+                                .map(|k| {
+                                    k.iter()
+                                        .filter_map(|v| v.as_str().map(str::to_owned))
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                            folder: x["folder"].as_str().map(str::to_owned),
                         },
                     ))
                 })
@@ -2376,7 +2422,7 @@ impl Rooms {
                     .and_then(Value::as_array)
                     .is_some_and(|a| !a.is_empty()) =>
             {
-                let res = entry.defer(actor, args);
+                let res = entry.defer(actor, args, &resolved, &all, number);
                 if res.is_ok() {
                     entry.empty_waits.remove(&actor);
                     notify = true;
