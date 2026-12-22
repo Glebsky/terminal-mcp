@@ -99,6 +99,17 @@ const NEXT_DENIED: &str = "next: доступ к комнате запрещён
 const NEXT_CLOSED: &str = "next: комната закрыта, остановись";
 const NEXT_KEEPALIVE: &str = "next: новых событий пока нет, продолжить ожидание через room_wait";
 const NEXT_PARK_LIMIT: &str = "next: долго нет событий, завершить ход";
+/// SPEC-021-rooms-4 FR-10: a coordinator with no task yet waits for the task of the human, written in its own chat.
+const NEXT_COORD_IDLE: &str = "next: скажи человеку в этом чате, что ты в комнате и ждёшь его задачу, и заверши ход (участники ждут сами, room_wait сейчас не нужен); получив задачу, прочитай room_board, раздай её участникам через room_assign и жди событий через room_wait";
+
+/// SPEC-021-rooms-4 FR-9: the name of a room whose owner left the goal empty.
+fn room_name(number: u64, lang: &str) -> String {
+    match lang {
+        "en" => format!("Room {number}"),
+        "uk" => format!("Кімната {number}"),
+        _ => format!("Комната {number}"),
+    }
+}
 const NEXT_CHECK: &str = "next: проверить аргументы или состояние комнаты через room_board";
 
 fn with_next(body: &str, next: &str) -> String {
@@ -186,7 +197,7 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     if tag.starts_with("en") {
         if is_coord {
             format!(
-                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another). Then follow the next: line on every step: tell the human in this chat that you are in the room and wait for their task; when it comes, split it between the members with room_assign and call room_wait until it answers CLOSED."
             )
         } else {
             format!(
@@ -196,7 +207,7 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     } else if tag.starts_with("uk") {
         if is_coord {
             format!(
-                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший). Далі на кожному кроці дотримуйся рядка next: скажи людині в цьому чаті, що ти в кімнаті, і чекай її задачу; отримавши, роздай частини учасникам через room_assign і викликай room_wait до відповіді CLOSED."
             )
         } else {
             format!(
@@ -205,7 +216,7 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
         }
     } else if is_coord {
         format!(
-            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой). Дальше на каждом шаге следуй строке next: скажи человеку в этом чате, что ты в комнате, и жди его задачу; получив её, раздай части участникам через room_assign и вызывай room_wait до ответа CLOSED."
         )
     } else {
         format!(
@@ -864,6 +875,13 @@ impl Entry {
             );
         }
         if self.coordinator == actor {
+            if self
+                .room
+                .progress(actor)
+                .is_ok_and(|tasks| tasks.is_empty())
+            {
+                return NEXT_COORD_IDLE.to_owned();
+            }
             "next: раздать задания через room_assign или ждать события через room_wait".to_owned()
         } else {
             "next: ждать задание через room_wait".to_owned()
@@ -2876,7 +2894,11 @@ impl Rooms {
                                     InviteTarget::Coordinator,
                                 ),
                             };
-                            match Room::open(OWNER, coord_subject, text("goal")) {
+                            let goal_text = match text("goal").trim() {
+                                "" => room_name(inner.next_room + 1, text("lang")),
+                                named => named.to_owned(),
+                            };
+                            match Room::open(OWNER, coord_subject, &goal_text) {
                                 Err(e) => model(e),
                                 Ok(built) => {
                                     let number = inner.next_room + 1;
@@ -2944,7 +2966,7 @@ impl Rooms {
                                             number,
                                             Entry {
                                                 room: built,
-                                                goal: text("goal").trim().to_owned(),
+                                                goal: goal_text.clone(),
                                                 coordinator: coord_subject,
                                                 next_member: members.len() as u64 + 1,
                                                 leases: Vec::new(),

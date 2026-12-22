@@ -385,8 +385,8 @@
   // SPEC-021: the rooms of agents, opened from the tray. The owner opens, invites, reads, accepts and
   // closes; an invitation code is shown once here and kept nowhere.
   var RWORDS = {
-    en: { title: 'Agent rooms', close: 'Close', open: 'Open a room', goal: 'Goal of the room', coordinator: 'Coordinator', invite: 'Invite', role: 'Role', report: 'Report', accept: 'Accept', closeRoom: 'Close the room', code: 'Invitation code: shown once, valid 10 minutes. Give it to the agent.', hide: 'Hide', copy: 'Copy', empty: 'No rooms.', notokens: 'No live named tokens with the full right: create them in Tokens.', noserver: 'The server did not take the command.', off: 'Rooms are off: SWARM=on in the settings (ACCESS_TOKENS=on as well).', noreport: 'No report yet.', revoke: 'Revoke', cancel: 'Cancel', handoff: 'Hand off', from: 'From task', to: 'To', next: 'Next task no.', brief: 'Brief', excerpt: 'Excerpt of the report', review: 'show me first' },
-    ru: { title: 'Комнаты агентов', close: 'Закрыть', open: 'Открыть комнату', goal: 'Цель комнаты', coordinator: 'Координатор', invite: 'Пригласить', role: 'Роль', report: 'Отчёт', accept: 'Принять', closeRoom: 'Закрыть комнату', code: 'Код приглашения: показывается один раз, действует 10 минут. Передайте его агенту.', hide: 'Скрыть', copy: 'Копировать', empty: 'Комнат нет.', notokens: 'Нет живых именных токенов с полным правом: создайте их в «Токенах…».', noserver: 'Сервер не принял команду.', off: 'Комнаты выключены: SWARM=on в настройках (нужен и ACCESS_TOKENS=on).', noreport: 'Отчёта ещё нет.', revoke: 'Отозвать', cancel: 'Отменить', handoff: 'Передать', from: 'Из задачи', to: 'Кому', next: 'Номер следующей', brief: 'Задание', excerpt: 'Выдержка отчёта', review: 'сначала показать мне' },
+    en: { title: 'Agent rooms', close: 'Close', open: 'Open a room', goal: 'Name of the room (optional)', coordinator: 'Coordinator', invite: 'Invite', role: 'Role', report: 'Report', accept: 'Accept', closeRoom: 'Close the room', code: 'Invitation code: shown once, valid 10 minutes. Give it to the agent.', hide: 'Hide', copy: 'Copy', empty: 'No rooms.', notokens: 'No live named tokens with the full right: create them in Tokens.', noserver: 'The server did not take the command.', off: 'Rooms are off: set SWARM=on in the settings.', noreport: 'No report yet.', revoke: 'Revoke', cancel: 'Cancel', handoff: 'Hand off', from: 'From task', to: 'To', next: 'Next task no.', brief: 'Brief', excerpt: 'Excerpt of the report', review: 'show me first' },
+    ru: { title: 'Комнаты агентов', close: 'Закрыть', open: 'Открыть комнату', goal: 'Название комнаты (необязательно)', coordinator: 'Координатор', invite: 'Пригласить', role: 'Роль', report: 'Отчёт', accept: 'Принять', closeRoom: 'Закрыть комнату', code: 'Код приглашения: показывается один раз, действует 10 минут. Передайте его агенту.', hide: 'Скрыть', copy: 'Копировать', empty: 'Комнат нет.', notokens: 'Нет живых именных токенов с полным правом: создайте их в «Токенах…».', noserver: 'Сервер не принял команду.', off: 'Комнаты выключены: включите SWARM=on в настройках.', noreport: 'Отчёта ещё нет.', revoke: 'Отозвать', cancel: 'Отменить', handoff: 'Передать', from: 'Из задачи', to: 'Кому', next: 'Номер следующей', brief: 'Задание', excerpt: 'Выдержка отчёта', review: 'сначала показать мне' },
   };
   RWORDS.uk = RWORDS.ru;
   // SPEC-021-rooms-2 FR-10, FR-13: the words of the cards of the modes and of the phrases for a chat.
@@ -686,7 +686,7 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
     var form = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px');
     var goal = element('input', FIELD + ';flex:1;min-width:220px');
     goal.placeholder = w.goal;
-    goal.maxLength = 2048;
+    goal.maxLength = 80;
     var coordinator = tokenSelect(true);
     var names = element('input', FIELD + ';flex:1;min-width:180px');
     names.placeholder = w.names;
@@ -706,7 +706,6 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
     open.disabled = !canOpen;
     if (!canOpen) open.style.opacity = '.5';
     open.onclick = function () {
-      if (!goal.value.trim()) return;
       roomDo(roomFrame(goal.value, names.value, count.value, String(document.documentElement.lang || 'ru').slice(0, 2), coordinator.value, checks.value));
     };
     form.appendChild(goal);
