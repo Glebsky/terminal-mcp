@@ -1875,6 +1875,11 @@ impl Rooms {
         ))
     }
 
+    /// A chat on the owner key (SPEC-021-rooms-3 FR-8): the key principal when the named tokens are on; with them
+    /// off (FR-14) nobody has a principal and every caller is the owner.
+    fn owner_key(&self, who: Option<&Principal>) -> bool {
+        who.map_or_else(|| !self.access.on(), |w| w.legacy && !w.read_only)
+    }
     /// A seat of a chat on the owner key (FR-8) is no access token and cannot be revoked as one: it lives as
     /// long as its room does. Every other seat lives as long as its token.
     fn alive(&self, who: &Principal) -> bool {
@@ -1908,9 +1913,10 @@ impl Rooms {
             return self.call_join(who, args);
         }
         // SPEC-021-rooms-3 FR-8: a chat on the owner key passes the personal number of its seat as `room`.
-        let owner_chat = who.filter(|w| w.legacy && !w.read_only);
+        let owner_chat = self.owner_key(who);
         let personal = owner_chat
-            .and_then(|_| number_of(args, "room"))
+            .then(|| number_of(args, "room"))
+            .flatten()
             .and_then(|p| self.personal_seat(p).map(|(seat, real)| (p, real, seat)));
         let swapped: Map<String, Value>;
         let (who, args, shown) = match (personal, owner_chat) {
@@ -1920,17 +1926,18 @@ impl Rooms {
                 swapped = copy;
                 (seat, &swapped, Some((p, real)))
             }
-            (None, Some(w)) => {
-                self.note("ROOM_REFUSED", 0, &w.name, tool);
+            (None, true) => {
+                let name = who.map_or("owner", |w| w.name.as_str());
+                self.note("ROOM_REFUSED", 0, name, tool);
                 return Err(with_next(
                     &format!(
                         "DENIED: {} must pass the personal room number that room_join gave it as room in every room call",
-                        w.name
+                        name
                     ),
                     NEXT_DENIED,
                 ));
             }
-            (None, None) => match self.member(who) {
+            (None, false) => match self.member(who) {
                 Ok(who) => (who, args, None),
                 Err(text) => {
                     self.note(
@@ -1992,7 +1999,7 @@ impl Rooms {
         let mut held: Option<u64> = None;
         let mut fresh: Option<u64> = None;
         let mut pre: Option<Principal> = None;
-        if who.is_some_and(|w| w.legacy && !w.read_only) {
+        if self.owner_key(who) {
             if let Some((personal, real, seat)) = number_of(args, "room")
                 .and_then(|p| self.personal_seat(p).map(|(seat, real)| (p, real, seat)))
             {

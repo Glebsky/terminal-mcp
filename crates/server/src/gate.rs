@@ -347,14 +347,13 @@ impl Settings {
             Some("on") => return Err("CIMD=on needs OAUTH=on"),
             Some(_) => return Err("CIMD must be on or off"),
         };
-        // SPEC-021 FR-1: rooms stand on the named tokens.
+        // SPEC-021-rooms-3 FR-14: the rooms need no named tokens; chats on the owner key take their seats alone.
         let swarm = match settings::var("SWARM")
             .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
             .as_deref()
         {
             None | Some("") | Some("off") => false,
-            Some("on") if access.is_some() => true,
-            Some("on") => return Err("SWARM=on needs ACCESS_TOKENS=on"),
+            Some("on") => true,
             Some(_) => return Err("SWARM must be on or off"),
         };
         let provider = tunnel::Provider::read(

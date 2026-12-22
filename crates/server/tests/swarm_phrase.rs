@@ -367,14 +367,20 @@ async fn the_rooms_work_with_the_named_tokens_off() {
         .await
         .expect("a member joins without tokens");
     let (pc, pm) = (personal_of(&coordinator), personal_of(&member));
-    s.call(&me, "room_assign", json!({ "room": pc, "id": 1, "to": "m2", "brief": "no tokens brief" }))
-        .await
-        .expect("the coordinator hands out a task");
+    s.call(
+        &me,
+        "room_assign",
+        json!({ "room": pc, "id": 1, "to": "m2", "brief": "no tokens brief" }),
+    )
+    .await
+    .expect("the coordinator hands out a task");
     let heard = s
         .call(&me, "room_wait", json!({ "room": pm }))
         .await
         .expect("the member hears the task");
     assert!(heard.contains("no tokens brief"), "{heard}");
-    s.call(&me, "room_ack", json!({ "room": pm, "id": 1 })).await.expect("the member confirms");
+    s.call(&me, "room_ack", json!({ "room": pm, "id": 1 }))
+        .await
+        .expect("the member confirms");
     s.stop().await;
 }
