@@ -199,3 +199,67 @@ async fn the_codes_of_an_open_room_live_a_day_and_not_ten_minutes() {
     );
     s.stop().await;
 }
+
+/// AC5 (FR-6): the codes of `room:open` outlive a restart of the server: a seat taken stays taken, the shared code
+/// still binds the next token, the spent coordinator code stays spent. Only hashes are kept, in a file of their
+/// own beside the folder of the rooms: never a code, and nothing of it in the folder of the rooms.
+#[tokio::test]
+async fn the_codes_of_an_open_room_survive_a_restart_and_only_their_hashes_are_kept() {
+    let profile = Profile::new("shared-restart");
+    let mut s = profile.launch(T0, &[], false).await;
+    let coord = s.token("rs-coord").await;
+    let a = s.token("rs-a").await;
+    let b = s.token("rs-b").await;
+    let c = s.token("rs-c").await;
+    let (_room, code_coord, code, _opened) = open_shared(&mut s).await;
+    s.call(&coord, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator joins");
+    s.call(&a, "room_join", json!({ "code": code }))
+        .await
+        .expect("A takes the first seat");
+    s.stop().await;
+
+    let mut s = profile.launch(T0 + 60_000, &[], false).await;
+    let listed = s.control(json!({ "type": "room:list" })).await;
+    assert_eq!(
+        listed["rooms"][0]["free"],
+        json!([ROLES[1], ROLES[2]]),
+        "the seat of A is still taken after the restart: {}",
+        shown(&listed)
+    );
+    s.call(&b, "room_join", json!({ "code": code }))
+        .await
+        .expect("after the restart the shared code still binds");
+    let spent = s.call(&c, "room_join", json!({ "code": code_coord })).await;
+    assert!(
+        spent
+            .as_ref()
+            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
+        "the coordinator code was spent before the restart: {spent:?}"
+    );
+
+    let file = profile
+        .rooms()
+        .parent()
+        .expect("the data folder")
+        .join("room-invites.json");
+    let text = std::fs::read_to_string(&file)
+        .unwrap_or_else(|e| panic!("the hashes are not kept in {}: {e}", file.display()));
+    assert!(
+        text.contains(&sha256(&code)),
+        "the hash of the shared code is kept"
+    );
+    assert!(
+        !text.contains(&code) && !text.contains(&code_coord),
+        "a code itself is never kept"
+    );
+    for (path, content) in profile.kept() {
+        assert!(
+            !content.contains(&sha256(&code)),
+            "the folder of the rooms holds a hash of a code: {}",
+            path.display()
+        );
+    }
+    s.stop().await;
+}
