@@ -206,6 +206,20 @@ mod forwarded_frames {
     }
 
     #[test]
+    fn room_open_keeps_the_check_commands_as_text_five_at_most() {
+        let frame = json!({
+            "type": "room:open", "request_id": "r5", "goal": "g", "shared": true,
+            "checks": ["cargo test", 7, "npm run lint", "a", "b", "c", "d"]
+        });
+        let sent = Manager::history_frame(&frame).expect("room:open is forwarded");
+        let checks = sent["checks"].as_array().expect("the commands reach the server");
+        assert_eq!(checks[0], "cargo test");
+        assert_eq!(checks[1], "npm run lint");
+        assert!(checks.iter().all(|c| c.is_string()), "only text is a command");
+        assert!(checks.len() <= 5, "at most five commands");
+    }
+
+    #[test]
     fn roles_must_be_a_number_and_unknown_commands_do_not_pass() {
         let text = json!({ "type": "room:open", "request_id": "r2", "goal": "g", "roles": "3" });
         assert!(

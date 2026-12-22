@@ -142,3 +142,12 @@ test('the panel redraws when a chat took a seat, and not when nothing changed', 
   assert.equal(m.roomsStale([room], [{ ...room, members: [...room.members, { name: 'Claude', role: 'Участник 2' }] }]), true, 'a new chat in the room');
   assert.equal(m.roomsStale([room], []), true, 'a closed room');
 });
+
+// SPEC-021-rooms-4 FR-6 (AC5): the check commands of the owner go with the room, one per line.
+test('the panel sends the check commands of the owner, one per line', () => {
+  const m = modes();
+  assert.deepEqual(m.roomFrame('g', '', '', 'ru', '', 'cargo test\n\n  npm run lint  \n').checks, ['cargo test', 'npm run lint']);
+  assert.equal('checks' in m.roomFrame('g', '', '', 'ru', '', ' \n '), false, 'an empty field sends no field');
+  assert.equal('checks' in m.roomFrame('g', '', '', 'ru'), false, 'no argument sends no field');
+  assert.equal(m.roomFrame('g', '', '', 'ru', '', ['a', 'b', 'c', 'd', 'e', 'f', 'g'].join('\n')).checks.length, 5, 'five at most');
+});
