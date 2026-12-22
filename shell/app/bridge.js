@@ -455,10 +455,13 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       tasks: (room.tasks || []).map(function (t) { return '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase); })
     };
   }
-  function roomsHelp(lang) {
+  function roomsTip(lang) {
+    var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
+    return w.title + ': ' + w.dockTip;
+  }  function roomsHelp(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
-  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp } });
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip } });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -799,49 +802,37 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
   });
 
   // SPEC-021-rooms-2 FR-10: the panel is reachable from the window too, not only from the tray menu.
-  // The window button of the rooms and of the tokens: one dock in the colours of the app icon (navy, mint, green dot).
+  // The rooms are one icon in the header of the window, beside its controls, in their own classes; the words are
+  // in the tooltip. The tokens are not here: the owner key is enough for the rooms, the tray keeps the tokens.
   var ROOMS_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6" fill="#71DEB1" stroke="none"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6.6 7.4l3.6 3.2M17.4 7.4l-3.6 3.2M12 14.6v3.4"/></svg>';
-  var KEY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></svg>';
-  var DOCK = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;display:flex;gap:6px;padding:6px;border-radius:14px;background:hsl(222 50% 11% / .86);border:1px solid hsl(var(--border, 217 27% 31%) / .8);box-shadow:0 8px 24px rgba(0,0,0,.35);backdrop-filter:blur(8px)';
-  var DOCK_BUTTON = 'display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;border-radius:10px;border:1px solid hsl(var(--primary, 187 72% 71%) / .38);background:hsl(var(--primary, 187 72% 71%) / .10);color:hsl(var(--primary, 187 72% 71%));font:600 13px system-ui,sans-serif;cursor:pointer';
-  function dockButton(icon, label, tip) {
-    var b = element('button', DOCK_BUTTON, '');
-    var i = element('span', 'display:inline-flex', '');
-    i.innerHTML = icon;
-    b.appendChild(i);
-    b.appendChild(document.createTextNode(label));
-    if (tip) b.title = tip;
-    b.onmouseenter = function () { b.style.background = 'hsl(var(--primary, 187 72% 71%) / .2)'; };
-    b.onmouseleave = function () { b.style.background = 'hsl(var(--primary, 187 72% 71%) / .10)'; };
-    return b;
-  }
   function roomsButton() {
     if (!document.body) { document.addEventListener('DOMContentLoaded', roomsButton, { once: true }); return; }
-    var dock = element('div', DOCK, '');
-    var open = dockButton(ROOMS_ICON, rwords().title, rwords().dockTip);
-    open.onclick = function () {
-      roomsOpen = true;
-      roomNote = '';
-      roomCode = '';
-      roomReport = null;
-      drawRooms();
-      roomRefresh();
-      roomWatch();
-    };
-    dock.appendChild(open);
-    // The tokens panel too: a member of a room needs a named token, and the tray menu is easy to miss.
-    var tokens = dockButton(KEY_ICON, twords().title, '');
-    tokens.onclick = function () {
-      tokensOpen = true;
-      tokenNote = '';
-      tokenSecret = '';
-      drawTokens();
-      tokenAsk({ type: 'token:list' });
-    };
-    dock.appendChild(tokens);
-    document.body.appendChild(dock);
-  }
-  roomsButton();
+    function ensure() {
+      if (document.getElementById('mcp-rooms-btn')) return;
+      var group = document.querySelector('.drag-region > div:last-child');
+      var model = group && group.querySelector('button');
+      if (!model) return;
+      var open = model.cloneNode(false);
+      open.id = 'mcp-rooms-btn';
+      open.title = roomsTip(String(document.documentElement.lang || 'ru').slice(0, 2));
+      open.innerHTML = ROOMS_ICON;
+      open.onclick = function () {
+        roomsOpen = true;
+        roomNote = '';
+        roomCode = '';
+        roomReport = null;
+        drawRooms();
+        roomRefresh();
+        roomWatch();
+      };
+      var line = element('div', 'width:1px;height:16px;margin:0 6px;background:rgba(255,255,255,.12)', '');
+      line.id = 'mcp-rooms-line';
+      group.insertBefore(line, group.firstChild);
+      group.insertBefore(open, group.firstChild);
+    }
+    ensure();
+    setInterval(ensure, 1000);
+  }  roomsButton();
 
   // SPEC-017: connecting MCP clients, opened from the tray. A token made here goes into the client's
   // file and nowhere else: it is not shown, kept or logged.
