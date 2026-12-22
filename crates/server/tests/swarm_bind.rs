@@ -758,8 +758,8 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
     assert!(
         read_try
             .as_ref()
-            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
-        "read token must get INVITE_INVALID: {read_try:?}"
+            .is_err_and(|e| e.starts_with("TOKEN_NOT_ALLOWED")),
+        "read token must be told it cannot sit in a room: {read_try:?}"
     );
     let legacy_key = profile.key.clone();
     let legacy_try = s
@@ -768,8 +768,8 @@ async fn an_unbound_role_invite_binds_to_the_first_full_token_and_refuses_bad_ca
     assert!(
         legacy_try
             .as_ref()
-            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
-        "legacy MCP_API_KEY must get INVITE_INVALID: {legacy_try:?}"
+            .is_err_and(|e| e.starts_with("TOKEN_NOT_ALLOWED")),
+        "legacy MCP_API_KEY must be told it cannot sit in a room: {legacy_try:?}"
     );
     let unknown_code = "room_00000000000000000000000000000000";
     let unknown_try = s
