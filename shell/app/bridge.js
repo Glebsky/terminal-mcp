@@ -802,20 +802,21 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
   });
 
   // SPEC-021-rooms-2 FR-10: the panel is reachable from the window too, not only from the tray menu.
-  // The rooms are one icon in the header of the window, beside its controls, in their own classes; the words are
+  // The rooms are one icon beside the Settings button, in its own classes; the words are
   // in the tooltip. The tokens are not here: the owner key is enough for the rooms, the tray keeps the tokens.
-  var ROOMS_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6" fill="#71DEB1" stroke="none"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6.6 7.4l3.6 3.2M17.4 7.4l-3.6 3.2M12 14.6v3.4"/></svg>';
+  var ROOMS_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6" fill="#71DEB1" stroke="none"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6.6 7.4l3.6 3.2M17.4 7.4l-3.6 3.2M12 14.6v3.4"/></svg>';
   function roomsButton() {
     if (!document.body) { document.addEventListener('DOMContentLoaded', roomsButton, { once: true }); return; }
     function ensure() {
       if (document.getElementById('mcp-rooms-btn')) return;
-      var group = document.querySelector('.drag-region > div:last-child');
-      var model = group && group.querySelector('button');
-      if (!model) return;
+      var model = Array.prototype.slice.call(document.querySelectorAll('button')).filter(function (x) { return /^(Настройки|Налаштування|Settings)$/i.test(String(x.innerText || '').trim()); })[0];
+      if (!model || !model.parentNode) return;
       var open = model.cloneNode(false);
+      open.removeAttribute('aria-haspopup');
       open.id = 'mcp-rooms-btn';
       open.title = roomsTip(String(document.documentElement.lang || 'ru').slice(0, 2));
       open.innerHTML = ROOMS_ICON;
+      open.style.padding = '0 10px';
       open.onclick = function () {
         roomsOpen = true;
         roomNote = '';
@@ -825,12 +826,8 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
         roomRefresh();
         roomWatch();
       };
-      var line = element('div', 'width:1px;height:16px;margin:0 6px;background:rgba(255,255,255,.12)', '');
-      line.id = 'mcp-rooms-line';
-      group.insertBefore(line, group.firstChild);
-      group.insertBefore(open, group.firstChild);
-    }
-    ensure();
+      model.parentNode.insertBefore(open, model);
+    }    ensure();
     setInterval(ensure, 1000);
   }  roomsButton();
 
