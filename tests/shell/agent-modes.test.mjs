@@ -27,6 +27,7 @@ function modes() {
     canInvite: (...a) => m.canInvite(...a),
     roomsStale: (...a) => m.roomsStale(...a),
     roomsHelp: (...a) => plain(m.roomsHelp(...a)),
+    roomsTip: (...a) => m.roomsTip(...a),
   };
 }
 
@@ -165,4 +166,12 @@ test('the rooms help is short, in the language of the window, and names the guid
   }
   assert.notEqual(m.roomsHelp('ru').title, m.roomsHelp('en').title);
   assert.deepEqual(m.roomsHelp('xx'), m.roomsHelp('ru'), 'an unknown language falls back to Russian');
+});
+
+// The rooms button is an icon in the header of the window: the words are in its tooltip.
+test('the tooltip of the rooms icon says what the rooms are for', () => {
+  const m = modes();
+  assert.ok(m.roomsTip('ru').includes('Комнаты') && m.roomsTip('ru').length > 30, 'a title and a description');
+  assert.ok(m.roomsTip('en').includes('Rooms') || m.roomsTip('en').includes('rooms'), 'English too');
+  assert.equal(m.roomsTip('xx'), m.roomsTip('ru'), 'an unknown language falls back to Russian');
 });
