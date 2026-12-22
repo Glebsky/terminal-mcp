@@ -1,0 +1,191 @@
+//! SPEC-021-rooms-4 FR-1..FR-6 and AC1..AC6: the server checks the result of a member with the commands of the
+//! owner, and the coordinator and the member see only the state of the check, never the text of a report or the
+//! output of a command.
+//!
+//! Run: `cargo test --locked -p mcp-terminal-server --test swarm_checks`.
+
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const GOAL: &str = "Check the results goal-5d21";
+
+fn owner(profile: &Profile) -> Agent {
+    Agent {
+        id: "owner".to_owned(),
+        name: "owner key".to_owned(),
+        secret: profile.key.clone(),
+    }
+}
+
+fn personal_of(text: &str) -> u64 {
+    let line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with('{'))
+        .unwrap_or_else(|| panic!("no card in: {text}"));
+    let card: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+    card["room"].as_u64().expect("a room number")
+}
+
+/// A room with a coordinator and one member on the owner key; `checks` are the commands of the owner.
+async fn seated(s: &mut Server, me: &Agent, extra: Value) -> (u64, u64, u64) {
+    let mut frame = json!({ "type": "room:open", "goal": GOAL, "shared": true, "lang": "en" });
+    for (key, value) in extra.as_object().expect("an object") {
+        frame[key] = value.clone();
+    }
+    let opened = s.control(frame).await;
+    assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
+    let room = opened["room"].as_u64().expect("room number");
+    let coord = opened["code"].as_str().expect("coordinator code");
+    let code = opened["members"]["code"].as_str().expect("shared code");
+    let c = s
+        .call(me, "room_join", json!({ "code": coord }))
+        .await
+        .expect("the coordinator joins");
+    let m = s
+        .call(me, "room_join", json!({ "code": code }))
+        .await
+        .expect("the member joins");
+    (room, personal_of(&c), personal_of(&m))
+}
+
+/// The coordinator hands task 1 to the member, who waits, confirms and hands in `body`.
+async fn finished(s: &mut Server, me: &Agent, pc: u64, pm: u64, body: &str) {
+    s.call(
+        me,
+        "room_assign",
+        json!({ "room": pc, "id": 1, "to": "m2", "brief": "do the work brief-8e40" }),
+    )
+    .await
+    .expect("assign");
+    s.call(me, "room_wait", json!({ "room": pm }))
+        .await
+        .expect("the member hears the task");
+    s.call(me, "room_ack", json!({ "room": pm, "id": 1 }))
+        .await
+        .expect("ack");
+    s.call(me, "room_report", json!({ "room": pm, "id": 1, "body": body }))
+        .await
+        .expect("report");
+}
+
+/// The board of the coordinator once task 1 shows `check` with the state `want`.
+async fn board_with(s: &mut Server, me: &Agent, pc: u64, want: &str) -> String {
+    for _ in 0..80 {
+        let board = s
+            .call(me, "room_board", json!({ "room": pc }))
+            .await
+            .expect("board");
+        if board.contains(&format!("\"check\":\"{want}\"")) {
+            return board;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("the check never became {want}");
+}
+
+/// AC1, AC2 (FR-1, FR-2, FR-3): a command that fails gives `failed` and one that passes gives `passed`; the
+/// member that wrote "all green" is not believed, and the text of the report is nowhere on the board.
+#[tokio::test]
+async fn the_server_checks_the_result_and_shows_only_the_state() {
+    let profile = Profile::new("checks-state");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+
+    let (_, pc, pm) = seated(&mut s, &me, json!({ "checks": ["exit 1"] })).await;
+    finished(&mut s, &me, pc, pm, "all green, 24 of 24 tests report-31ab").await;
+    let board = board_with(&mut s, &me, pc, "failed").await;
+    assert!(!board.contains("report-31ab"), "no text of the report: {board}");
+    let own = s
+        .call(&me, "room_board", json!({ "room": pm }))
+        .await
+        .expect("the board of the member");
+    assert!(own.contains("\"check\":\"failed\""), "the member sees it too: {own}");
+
+    let (_, pc, pm) = seated(&mut s, &me, json!({ "checks": ["exit 0", "exit 0"] })).await;
+    finished(&mut s, &me, pc, pm, "done").await;
+    board_with(&mut s, &me, pc, "passed").await;
+    s.stop().await;
+}
+
+/// AC3 (FR-4): without commands a task has no `check` at all; with a command it is `running` until the command
+/// ends, and the output of the command is nowhere.
+#[tokio::test]
+async fn no_commands_no_check_and_the_output_is_never_shown() {
+    let profile = Profile::new("checks-none");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+
+    let (_, pc, pm) = seated(&mut s, &me, json!({})).await;
+    finished(&mut s, &me, pc, pm, "done").await;
+    let board = s
+        .call(&me, "room_board", json!({ "room": pc }))
+        .await
+        .expect("board");
+    assert!(!board.contains("\"check\""), "no commands, no check: {board}");
+
+    let (_, pc, pm) = seated(
+        &mut s,
+        &me,
+        json!({ "checks": ["Write-Output out-marker-3c1d; exit 1"] }),
+    )
+    .await;
+    finished(&mut s, &me, pc, pm, "done").await;
+    let board = board_with(&mut s, &me, pc, "failed").await;
+    let woken = s
+        .call(&me, "room_wait", json!({ "room": pc }))
+        .await
+        .expect("the coordinator is woken by the result of the check");
+    for text in [&board, &woken] {
+        assert!(!text.contains("out-marker-3c1d"), "no output: {text}");
+    }
+    s.stop().await;
+}
+
+/// AC4 (FR-1): the commands are the owner's and limited: up to 5, up to 512 characters each, no empty ones.
+#[tokio::test]
+async fn the_commands_of_the_owner_are_limited() {
+    let profile = Profile::new("checks-limits");
+    let mut s = profile.launch(T0, &[], false).await;
+    let long = "x".repeat(513);
+    for bad in [
+        json!(["a", "b", "c", "d", "e", "f"]),
+        json!([long]),
+        json!([""]),
+        json!("cargo test"),
+        json!([1]),
+    ] {
+        let opened = s
+            .control(json!({ "type": "room:open", "goal": GOAL, "shared": true, "checks": bad }))
+            .await;
+        assert_eq!(opened["ok"], false, "{}", shown(&opened));
+        assert_eq!(opened["error"], "INVALID", "{}", shown(&opened));
+    }
+    let five = s
+        .control(json!({
+            "type": "room:open", "goal": GOAL, "shared": true,
+            "checks": ["a", "b", "c", "d", "e"],
+        }))
+        .await;
+    assert_eq!(five["ok"], true, "{}", shown(&five));
+    s.stop().await;
+}
+
+/// AC5 (FR-5): a check that did not end when the server stopped is `not_run` after the restart, never
+/// `passed`.
+#[tokio::test]
+async fn a_check_cut_short_by_a_restart_is_not_run() {
+    let profile = Profile::new("checks-restart");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, pc, pm) = seated(&mut s, &me, json!({ "checks": ["Start-Sleep 60"] })).await;
+    finished(&mut s, &me, pc, pm, "done").await;
+    board_with(&mut s, &me, pc, "running").await;
+    s.stop().await;
+
+    let mut s = profile.launch(T0, &[], false).await;
+    board_with(&mut s, &me, pc, "not_run").await;
+    s.stop().await;
+}
