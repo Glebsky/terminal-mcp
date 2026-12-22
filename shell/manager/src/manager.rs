@@ -401,6 +401,14 @@ impl Manager {
         if let Some(review) = frame["review"].as_bool() {
             command["review"] = json!(review);
         }
+        // SPEC-021-rooms-3: one shared code for the members, and the names of the roles (text only, seven at most).
+        if let Some(shared) = frame["shared"].as_bool() {
+            command["shared"] = json!(shared);
+        }
+        if let Some(names) = frame["roles"].as_array() {
+            let names: Vec<&str> = names.iter().filter_map(Value::as_str).take(7).collect();
+            command["roles"] = json!(names);
+        }
         for key in [
             "limit_per_min",
             "expires_in_days",

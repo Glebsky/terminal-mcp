@@ -184,6 +184,25 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     }
 }
 
+/// The phrase for every member of a room: one shared code, the seat is the next free role (SPEC-021-rooms-3 FR-1).
+/// Never receives the room goal.
+fn members_phrase(code: &str, lang: &str) -> String {
+    let tag = lang.trim().to_ascii_lowercase();
+    if tag.starts_with("en") {
+        format!(
+            "Join the agent room as a member: call room_join right now with code {code}; the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+        )
+    } else if tag.starts_with("uk") {
+        format!(
+            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code}; вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+        )
+    } else {
+        format!(
+            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code}; свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+        )
+    }
+}
+
 fn words(error: Error) -> (&'static str, &'static str) {
     match error {
         Error::Denied => ("DENIED", "Not allowed in this room"),
@@ -680,6 +699,8 @@ enum InviteTarget {
     Coordinator,
     /// Unbound worker role phrase from `room:invite` or `room:open` (FR-1, FR-13).
     Role(String),
+    /// One shared code for several seats (SPEC-021-rooms-3 FR-1): the role names that are still free, in order.
+    Open(Vec<String>),
 }
 
 struct Invite {
@@ -1588,7 +1609,9 @@ impl Rooms {
                 && i.expires > now
                 && match &i.target {
                     InviteTarget::Bound(expected) => expected == &who.id,
-                    InviteTarget::Coordinator | InviteTarget::Role(_) => true,
+                    InviteTarget::Coordinator | InviteTarget::Role(_) | InviteTarget::Open(_) => {
+                        true
+                    }
                 }
         });
         let Some(idx) = idx else {
@@ -1605,9 +1628,22 @@ impl Rooms {
             self.note("ROOM_JOIN", 0, &who.name, "INVITE_INVALID");
             return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
         }
-        let (bound, joined, coordinator, next) = {
+        let (bound, joined, coordinator, next, already) = {
             let entry = inner.rooms.get_mut(&room_number).expect("room checked");
+            // A token that sits in the room already keeps its seat when it uses the shared code again.
+            let already = matches!(target, InviteTarget::Open(_))
+                && entry.room.seat_state(actor) == Some(SeatState::Joined);
+            let target = match target {
+                InviteTarget::Open(left) if !already => {
+                    left.first().map_or(InviteTarget::Open(Vec::new()), |role| {
+                        InviteTarget::Role(role.clone())
+                    })
+                }
+                other => other,
+            };
             let (bound, outcome) = match target {
+                InviteTarget::Open(_) if already => (false, Ok(())),
+                InviteTarget::Open(_) => (false, Err(Error::Denied)),
                 InviteTarget::Bound(_) => (false, entry.room.join(actor)),
                 InviteTarget::Coordinator => {
                     let res = entry.room.bind_coordinator(OWNER, actor);
@@ -1653,10 +1689,20 @@ impl Rooms {
                 entry.empty_waits.remove(&actor);
             }
             let next = entry.next_for(actor);
-            (bound, joined, entry.coordinator == actor, next)
+            (bound, joined, entry.coordinator == actor, next, already)
         };
         if joined.is_ok() {
-            inner.invites[idx].used = true;
+            let invite = &mut inner.invites[idx];
+            match &mut invite.target {
+                InviteTarget::Open(left) => {
+                    if !already && !left.is_empty() {
+                        left.remove(0);
+                    }
+                    let empty = left.is_empty();
+                    invite.used = empty;
+                }
+                _ => invite.used = true,
+            }
         }
         let saved = joined.is_err() || self.keep(&inner, room_number, &who.name);
         drop(inner);
@@ -2105,6 +2151,11 @@ impl Rooms {
                                 "role": m.role,
                                 "state": seat(m.state),
                             })).collect::<Vec<_>>(),
+                            "free": inner.invites.iter().filter(|i| i.room == *number && !i.used && i.expires > now).flat_map(|i| match &i.target {
+                                InviteTarget::Open(left) => left.clone(),
+                                InviteTarget::Role(role) => vec![role.clone()],
+                                _ => Vec::new(),
+                            }).collect::<Vec<_>>(),
                             "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase) })).collect::<Vec<_>>(),
                             "handoffs": view.handoffs.iter().map(|h| json!({
                                 "next": h.next.0, "source": h.source.0, "to": name(h.to),
@@ -2166,7 +2217,28 @@ impl Rooms {
                                     let coord_inv = inner.make_invite(number, coord_target, now);
                                     let mut role_items = Vec::with_capacity(roles.len());
                                     let mut all_ok = coord_inv.is_some();
-                                    for role in &roles {
+                                    let shared = frame.get("shared").and_then(Value::as_bool)
+                                        == Some(true)
+                                        && !roles.is_empty();
+                                    let mut members_item = Value::Null;
+                                    if shared {
+                                        match inner.make_invite(
+                                            number,
+                                            InviteTarget::Open(roles.clone()),
+                                            now,
+                                        ) {
+                                            Some((c, mins)) => {
+                                                members_item = json!({
+                                                    "code": c,
+                                                    "phrase": members_phrase(&c, text("lang")),
+                                                    "seats": roles,
+                                                    "expires_in_minutes": mins,
+                                                });
+                                            }
+                                            None => all_ok = false,
+                                        }
+                                    }
+                                    for role in roles.iter().filter(|_| !shared) {
                                         if let Some((c, mins)) = inner.make_invite(
                                             number,
                                             InviteTarget::Role(role.clone()),
@@ -2216,6 +2288,7 @@ impl Rooms {
                                             "phrase": phrase,
                                             "expires_in_minutes": mins,
                                             "roles": role_items,
+                                            "members": members_item,
                                         })
                                     } else {
                                         inner.invites.retain(|i| i.room != number);

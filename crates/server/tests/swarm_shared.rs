@@ -34,7 +34,10 @@ async fn open_shared(s: &mut Server) -> (u64, String, String, Value) {
         .await;
     assert_eq!(opened["ok"], true, "room:open: {}", shown(&opened));
     let room = opened["room"].as_u64().expect("room number");
-    let coord = opened["code"].as_str().expect("coordinator code").to_owned();
+    let coord = opened["code"]
+        .as_str()
+        .expect("coordinator code")
+        .to_owned();
     let code = opened["members"]["code"]
         .as_str()
         .unwrap_or_else(|| panic!("no shared code: {}", shown(&opened)))
@@ -56,26 +59,50 @@ async fn one_shared_code_seats_each_new_token_in_the_next_free_role_until_the_se
     let d = s.token("sh-d").await;
     let (room, code_coord, code, opened) = open_shared(&mut s).await;
 
-    let phrase = opened["members"]["phrase"].as_str().expect("a phrase for the members");
-    assert!(phrase.contains(&code) && phrase.contains("room_join"), "the phrase: {phrase}");
-    assert!(!phrase.contains("goal-5d3a"), "a phrase never carries the goal: {phrase}");
-    assert!(opened["roles"].as_array().is_none_or(|r| r.is_empty()), "one code replaces the phrase of each role");
-    assert_eq!(opened["members"]["seats"], json!(ROLES), "the roles in order");
+    let phrase = opened["members"]["phrase"]
+        .as_str()
+        .expect("a phrase for the members");
+    assert!(
+        phrase.contains(&code) && phrase.contains("room_join"),
+        "the phrase: {phrase}"
+    );
+    assert!(
+        !phrase.contains("goal-5d3a"),
+        "a phrase never carries the goal: {phrase}"
+    );
+    assert!(
+        opened["roles"].as_array().is_none_or(|r| r.is_empty()),
+        "one code replaces the phrase of each role"
+    );
+    assert_eq!(
+        opened["members"]["seats"],
+        json!(ROLES),
+        "the roles in order"
+    );
 
     s.call(&coord, "room_join", json!({ "code": code_coord }))
         .await
         .expect("the coordinator joins");
-    for who in [&a, &b, &c] {
+    s.call(&a, "room_join", json!({ "code": code }))
+        .await
+        .expect("A takes the first seat");
+    // The same token again while the code still works: the same seat, no second one.
+    s.call(&a, "room_join", json!({ "code": code }))
+        .await
+        .expect("a token that joined keeps its seat");
+    for who in [&b, &c] {
         s.call(who, "room_join", json!({ "code": code }))
             .await
             .unwrap_or_else(|e| panic!("{} takes a seat: {e}", who.name));
     }
-    // The same token again: the same seat, no new one.
-    s.call(&a, "room_join", json!({ "code": code }))
+    // All seats are taken: the code is spent, and a member that lost its context comes back by the room.
+    s.call(&a, "room_join", json!({ "room": room }))
         .await
-        .expect("a token that joined keeps its seat");
+        .expect("a member recovers its seat by the room number");
     assert!(
-        s.call(&d, "room_join", json!({ "code": code })).await.is_err(),
+        s.call(&d, "room_join", json!({ "code": code }))
+            .await
+            .is_err(),
         "the fourth token finds no free seat"
     );
 
@@ -84,9 +111,18 @@ async fn one_shared_code_seats_each_new_token_in_the_next_free_role_until_the_se
         .await
         .expect("the board");
     let board = board_of(&text, "shared board");
-    assert_eq!(board["members"].as_array().map(Vec::len), Some(3), "three seats: {board}");
+    assert_eq!(
+        board["members"].as_array().map(Vec::len),
+        Some(3),
+        "three seats: {board}"
+    );
     for (who, role) in [(&a, ROLES[0]), (&b, ROLES[1]), (&c, ROLES[2])] {
-        assert_eq!(role_of(&board, &who.name), role, "{} takes the next free role", who.name);
+        assert_eq!(
+            role_of(&board, &who.name),
+            role,
+            "{} takes the next free role",
+            who.name
+        );
     }
     s.stop().await;
 }
@@ -103,12 +139,26 @@ async fn the_room_list_shows_the_roles_that_are_still_free() {
 
     let free = |listed: &Value| listed["rooms"][0]["free"].clone();
     let listed = s.control(json!({ "type": "room:list" })).await;
-    assert_eq!(free(&listed), json!(ROLES), "nobody sat down yet: {}", shown(&listed));
-    s.call(&a, "room_join", json!({ "code": code })).await.expect("A joins");
+    assert_eq!(
+        free(&listed),
+        json!(ROLES),
+        "nobody sat down yet: {}",
+        shown(&listed)
+    );
+    s.call(&a, "room_join", json!({ "code": code }))
+        .await
+        .expect("A joins");
     let listed = s.control(json!({ "type": "room:list" })).await;
-    assert_eq!(free(&listed), json!([ROLES[1], ROLES[2]]), "one seat taken: {}", shown(&listed));
+    assert_eq!(
+        free(&listed),
+        json!([ROLES[1], ROLES[2]]),
+        "one seat taken: {}",
+        shown(&listed)
+    );
     for who in [&b, &c] {
-        s.call(who, "room_join", json!({ "code": code })).await.expect("joins");
+        s.call(who, "room_join", json!({ "code": code }))
+            .await
+            .expect("joins");
     }
     let listed = s.control(json!({ "type": "room:list" })).await;
     assert_eq!(free(&listed), json!([]), "all taken: {}", shown(&listed));
