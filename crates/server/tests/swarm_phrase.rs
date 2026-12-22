@@ -291,3 +291,61 @@ async fn a_chat_names_itself_after_the_code() {
     );
     s.stop().await;
 }
+
+/// SPEC-021-rooms-4 FR-7 (AC6): a chat on the owner key cannot be stopped from writing, so the server tells it which
+/// paths the tasks of the others hold. The row of its own task carries `busy`; the brief of the other task never.
+#[tokio::test]
+async fn a_member_is_told_which_paths_the_others_hold_without_their_briefs() {
+    let profile = Profile::new("phrase-busy");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, code_coord, code, _) = open(&mut s, json!({})).await;
+    let pc = personal_of(
+        &s.call(&me, "room_join", json!({ "code": code_coord }))
+            .await
+            .expect("coordinator"),
+    );
+    let pa = personal_of(
+        &s.call(&me, "room_join", json!({ "code": format!("{code} A") }))
+            .await
+            .expect("member A"),
+    );
+    let pb = personal_of(
+        &s.call(&me, "room_join", json!({ "code": format!("{code} B") }))
+            .await
+            .expect("member B"),
+    );
+    let first = s
+        .call(&me, "room_assign", json!({ "room": pc, "id": 1, "to": "A", "brief": "secret-brief-a41", "paths": ["notes/held.txt"] }))
+        .await
+        .expect("the first task books a path");
+    assert!(first.contains("\"ok\":true"), "{first}");
+    s.call(
+        &me,
+        "room_assign",
+        json!({ "room": pc, "id": 2, "to": "B", "brief": "plain second" }),
+    )
+    .await
+    .expect("the second task books nothing");
+    let heard_b = s
+        .call(&me, "room_wait", json!({ "room": pb }))
+        .await
+        .expect("B hears its task");
+    assert!(
+        heard_b.contains("\"busy\"") && heard_b.contains("held.txt"),
+        "B is told the path is held: {heard_b}"
+    );
+    assert!(
+        !heard_b.contains("secret-brief-a41"),
+        "never the brief of the other task: {heard_b}"
+    );
+    let heard_a = s
+        .call(&me, "room_wait", json!({ "room": pa }))
+        .await
+        .expect("A hears its task");
+    assert!(
+        !heard_a.contains("\"busy\""),
+        "the holder is not told about its own path: {heard_a}"
+    );
+    s.stop().await;
+}

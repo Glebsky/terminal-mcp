@@ -781,10 +781,18 @@ impl Entry {
         self.member_events.insert(target, self.seq);
         self.seq
     }
+    /// The paths of the others are shown to a member (SPEC-021-rooms-4 FR-7): the server cannot stop a chat on the
+    /// owner key from writing, so the member is told which paths other tasks hold, never what those tasks say.
     fn tasks_json(&self, actor: Subject) -> Result<Vec<Value>, Error> {
-        Ok(self
-            .room
-            .inbox(actor)?
+        let items = self.room.inbox(actor)?;
+        let own: BTreeSet<u64> = items.iter().map(|item| item.id.0).collect();
+        let busy: Vec<&str> = self
+            .leases
+            .iter()
+            .filter(|lease| !own.contains(&lease.work))
+            .map(|lease| lease.path.as_str())
+            .collect();
+        Ok(items
             .into_iter()
             .map(|item| {
                 let mut row = json!({
@@ -795,6 +803,9 @@ impl Entry {
                 });
                 if let Some(state) = self.check_state.get(&item.id.0) {
                     row["check"] = json!(state);
+                }
+                if !busy.is_empty() && phase(item.phase) != "reported" {
+                    row["busy"] = json!(busy);
                 }
                 row
             })
