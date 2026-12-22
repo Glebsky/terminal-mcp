@@ -84,7 +84,15 @@
   }
   function element(tag, style, text) {
     var node = document.createElement(tag);
-    node.setAttribute('style', style);
+    if (style === BUTTON) {
+      // the glass button of the app itself, so that the panels look like the rest of the window
+      node.className = 'glass-button glass-button-outline';
+      node.setAttribute('style', 'min-height:30px;padding:0 12px;font:inherit');
+    } else if (typeof style === 'string' && FIELD && style.indexOf(FIELD) === 0) {
+      node.setAttribute('style', FIELD_GLASS + style.slice(FIELD.length));
+    } else {
+      node.setAttribute('style', style);
+    }
     if (text !== undefined) node.textContent = text;
     return node;
   }
@@ -292,6 +300,7 @@
   }
   var BUTTON = 'padding:5px 11px;border-radius:6px;border:1px solid #555;background:#2b2d33;color:#eee;cursor:pointer';
   var FIELD = 'padding:5px 8px;border-radius:6px;border:1px solid #555;background:#15161a;color:#eee';
+  var FIELD_GLASS = 'padding:5px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:inherit';
   function drawTokens() {
     if (!document.body) { document.addEventListener('DOMContentLoaded', drawTokens, { once: true }); return; }
     var old = document.getElementById('mcp-tokens');
@@ -567,7 +576,7 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
     box.appendChild(element('div', 'font-weight:600;margin-bottom:6px', w.modesTitle));
     var cards = element('div', 'display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap');
     modeCards(state).forEach(function (card) {
-      var item = element('div', 'flex:1;min-width:180px;padding:10px;border-radius:8px;background:#2b2d33;' + (card.soon ? 'opacity:.6' : ''));
+      var item = element('div', 'flex:1;min-width:180px;padding:10px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);' + (card.soon ? 'opacity:.6' : ''));
       item.appendChild(element('div', 'font-weight:600;margin-bottom:4px', w[card.id]));
       item.appendChild(element('div', 'margin-bottom:6px;opacity:.85', card.soon ? w.soon : (card.on ? w.modeOn : w.modeOff)));
       var toggle = element('button', BUTTON, card.on ? w.turnOff : w.turnOn);
@@ -578,7 +587,7 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
     });
     box.appendChild(cards);
     if (modePending) {
-      var ask = element('div', 'margin-bottom:12px;padding:8px;border-radius:6px;background:#3a2f1c');
+      var ask = element('div', 'margin-bottom:12px;padding:8px;border-radius:6px;background:rgba(245,165,36,.14)');
       ask.appendChild(element('div', 'margin-bottom:6px', w.warnSub));
       var yes = element('button', BUTTON, w.confirm);
       yes.onclick = function () { modeApply(modePending); };
@@ -591,7 +600,7 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
   }
   function drawPhrases(box, w) {
     if (!roomPhrases.length) return;
-    var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#26331f');
+    var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(113,222,177,.12)');
     shown.appendChild(element('div', 'margin-bottom:6px', w.phraseTitle));
     roomPhrases.forEach(function (p) {
       var line = element('div', 'margin-bottom:8px');
@@ -617,22 +626,23 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
     if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
     var old = document.getElementById('mcp-rooms');
     if (old) old.remove();
-    if (!roomsOpen) return;
+    if (!roomsOpen) { showDashboard(); markRoomsButton(); return; }
     var w = rwords();
-    var veil = element('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px system-ui,sans-serif');
+    var veil = element('div', 'display:flex;flex-direction:column;gap:12px;min-height:0;flex:1;overflow:auto;font:13px system-ui,sans-serif;color:#e6edf7');
     veil.id = 'mcp-rooms';
-    var box = element('div', 'width:min(760px,94vw);max-height:84vh;overflow:auto;background:#1e1f24;color:#eee;border-radius:10px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.6)');
+    var box = element('div', 'padding:18px');
+    box.className = 'relative overflow-hidden rounded-2xl liquid-glass-card border border-white/10';
     var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
     head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
     var close = element('button', BUTTON, w.close);
     close.onclick = function () { roomsOpen = false; roomCode = ''; roomPhrases = []; roomReport = null; drawRooms(); };
     head.appendChild(close);
     box.appendChild(head);
-    if (roomNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33;word-break:break-word', roomNote));
+    if (roomNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(255,255,255,.06);word-break:break-word', roomNote));
     drawModes(box, w);
     drawPhrases(box, w);
     if (roomCode) {
-      var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#26331f');
+      var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(113,222,177,.12)');
       shown.appendChild(element('div', 'margin-bottom:6px', w.code));
       shown.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;margin-bottom:6px', roomCode));
       var copy = element('button', BUTTON, w.copy);
@@ -644,7 +654,7 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       box.appendChild(shown);
     }
     if (roomReport) {
-      var rep = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:#2b2d33');
+      var rep = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(255,255,255,.06)');
       rep.appendChild(element('div', 'font-weight:600;margin-bottom:4px', '#' + roomReport.room + ' · ' + w.report + ' ' + roomReport.id));
       rep.appendChild(element('div', 'white-space:pre-wrap;word-break:break-word', roomReport.body == null ? w.noreport : String(roomReport.body)));
       var hideReport = element('button', BUTTON, w.hide);
@@ -780,7 +790,8 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       box.appendChild(card);
     });
     veil.appendChild(box);
-    document.body.appendChild(veil);
+    mountRooms(veil);
+    markRoomsButton();
   }
   function roomAnswer(message) {
     var frame = message.payload || {};
@@ -804,11 +815,51 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
   // SPEC-021-rooms-2 FR-10: the panel is reachable from the window too, not only from the tray menu.
   // The rooms are one icon beside the Settings button, in its own classes; the words are
   // in the tooltip. The tokens are not here: the owner key is enough for the rooms, the tray keeps the tokens.
+  // The rooms take the place of the endpoints, the monitor and the logs in the same window, and the icon beside
+  // Settings brings them back: it is lit while the rooms are shown.
+  function roomsHost() { return document.querySelector('main.dashboard'); }
+  function hideDashboard(host) {
+    for (var i = 1; i < host.children.length; i += 1) {
+      var c = host.children[i];
+      if (c.id === 'mcp-rooms') continue;
+      if (c.getAttribute('data-mcp-hid') !== '1') { c.setAttribute('data-mcp-hid', '1'); c.setAttribute('data-mcp-display', c.style.display || ''); }
+      c.style.display = 'none';
+    }
+  }
+  function showDashboard() {
+    var hidden = document.querySelectorAll('[data-mcp-hid="1"]');
+    for (var i = 0; i < hidden.length; i += 1) {
+      hidden[i].style.display = hidden[i].getAttribute('data-mcp-display') || '';
+      hidden[i].removeAttribute('data-mcp-hid');
+    }
+  }
+  function mountRooms(view) {
+    var host = roomsHost();
+    if (!host) { document.body.appendChild(view); return; }
+    hideDashboard(host);
+    host.appendChild(view);
+  }
+  function markRoomsButton() {
+    var b = document.getElementById('mcp-rooms-btn');
+    if (!b) return;
+    var lit = 'hsl(var(--primary, 187 72% 71%) / ';
+    b.setAttribute('aria-pressed', roomsOpen ? 'true' : 'false');
+    b.style.background = roomsOpen ? lit + '.22)' : '';
+    b.style.borderColor = roomsOpen ? lit + '.65)' : '';
+    b.style.color = roomsOpen ? lit + '1)' : '';
+  }
+  function keepRooms() {
+    markRoomsButton();
+    if (!roomsOpen) return;
+    var host = roomsHost();
+    if (host) hideDashboard(host);
+    if (!document.getElementById('mcp-rooms')) drawRooms();
+  }
   var ROOMS_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6" fill="#71DEB1" stroke="none"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6.6 7.4l3.6 3.2M17.4 7.4l-3.6 3.2M12 14.6v3.4"/></svg>';
   function roomsButton() {
     if (!document.body) { document.addEventListener('DOMContentLoaded', roomsButton, { once: true }); return; }
     function ensure() {
-      if (document.getElementById('mcp-rooms-btn')) return;
+      if (document.getElementById('mcp-rooms-btn')) { keepRooms(); return; }
       var model = Array.prototype.slice.call(document.querySelectorAll('button')).filter(function (x) { return /^(Настройки|Налаштування|Settings)$/i.test(String(x.innerText || '').trim()); })[0];
       if (!model || !model.parentNode) return;
       var open = model.cloneNode(false);
@@ -818,6 +869,7 @@ if (RWORDS.uk) Object.assign(RWORDS.uk, { checks: 'Команди перевір
       open.innerHTML = ROOMS_ICON;
       open.style.padding = '0 10px';
       open.onclick = function () {
+        if (roomsOpen) { roomsOpen = false; roomCode = ''; roomPhrases = []; roomReport = null; drawRooms(); return; }
         roomsOpen = true;
         roomNote = '';
         roomCode = '';
