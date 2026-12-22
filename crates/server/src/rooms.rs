@@ -711,6 +711,8 @@ struct Invite {
     target: InviteTarget,
     expires: u64,
     used: bool,
+    /// The hash outlives a restart (SPEC-021-rooms-3 FR-6): a code of `room:open`.
+    keep: bool,
 }
 
 #[derive(Default)]
@@ -721,6 +723,8 @@ struct Inner {
     next_room: u64,
     next_subject: u64,
     invites: Vec<Invite>,
+    /// What was last written of the kept hashes, to write again only what changed.
+    saved_invites: String,
     /// Rooms due to be erased whose file would not go: told once, tried again at every sweep.
     stuck: BTreeSet<u64>,
     /// Joined subjects of rooms closed in this run (in memory only, no room text), so seated
@@ -780,6 +784,7 @@ impl Inner {
             target,
             expires,
             used: false,
+            keep: ttl == OPEN_INVITE_MS,
         });
         Some((code, minutes_left(now, expires)))
     }
@@ -1260,6 +1265,51 @@ impl Rooms {
             );
         }
         let now = now_ms();
+        for item in loaded
+            .invites
+            .as_ref()
+            .filter(|v| v["version"] == 1)
+            .and_then(|v| v["invites"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            let (Some(hash), Some(room), Some(expires)) = (
+                item["hash"].as_str(),
+                item["room"].as_u64(),
+                item["expires"].as_u64(),
+            ) else {
+                continue;
+            };
+            if expires <= now || !inner.rooms.contains_key(&room) {
+                continue;
+            }
+            let t = &item["target"];
+            let text = |k: &str| t[k].as_str().map(str::to_owned);
+            let target = match t["kind"].as_str() {
+                Some("bound") => text("token").map(InviteTarget::Bound),
+                Some("coordinator") => Some(InviteTarget::Coordinator),
+                Some("role") => text("role").map(InviteTarget::Role),
+                Some("open") => t["roles"].as_array().map(|roles| {
+                    InviteTarget::Open(
+                        roles
+                            .iter()
+                            .filter_map(|r| r.as_str().map(str::to_owned))
+                            .collect(),
+                    )
+                }),
+                _ => None,
+            };
+            if let Some(target) = target {
+                inner.invites.push(Invite {
+                    hash: hash.to_owned(),
+                    room,
+                    target,
+                    expires,
+                    used: false,
+                    keep: true,
+                });
+            }
+        }
         self.sweep(&mut inner, now);
         self.sync_revoked(&mut inner, now);
     }
@@ -1539,6 +1589,46 @@ impl Rooms {
     }
 
     fn call_join(
+        &self,
+        who: Option<&Principal>,
+        args: &Map<String, Value>,
+    ) -> Result<String, String> {
+        let answer = self.call_join_inner(who, args);
+        self.flush_invites();
+        answer
+    }
+
+    /// SPEC-021-rooms-3 FR-6: the hashes of the codes of `room:open` that are still good, with the room they open
+    /// and what is left of them. Never a code.
+    fn invites_state(inner: &Inner, now: u64) -> Value {
+        let list: Vec<Value> = inner
+            .invites
+            .iter()
+            .filter(|i| i.keep && !i.used && i.expires > now && inner.rooms.contains_key(&i.room))
+            .map(|i| {
+                let target = match &i.target {
+                    InviteTarget::Bound(token) => json!({ "kind": "bound", "token": token }),
+                    InviteTarget::Coordinator => json!({ "kind": "coordinator" }),
+                    InviteTarget::Role(role) => json!({ "kind": "role", "role": role }),
+                    InviteTarget::Open(roles) => json!({ "kind": "open", "roles": roles }),
+                };
+                json!({ "hash": i.hash, "room": i.room, "expires": i.expires, "target": target })
+            })
+            .collect();
+        json!({ "version": 1, "invites": list })
+    }
+
+    /// Keeps the hashes when they changed; a failed write is tried again with the next call.
+    fn flush_invites(&self) {
+        let mut inner = self.lock();
+        let state = Self::invites_state(&inner, now_ms());
+        let text = state.to_string();
+        if inner.saved_invites != text && self.store.save_invites(&state).is_ok() {
+            inner.saved_invites = text;
+        }
+    }
+
+    fn call_join_inner(
         &self,
         who: Option<&Principal>,
         args: &Map<String, Value>,
@@ -2123,6 +2213,12 @@ impl Rooms {
     }
 
     fn owner(&self, frame: &Value) -> Value {
+        let answer = self.owner_inner(frame);
+        self.flush_invites();
+        answer
+    }
+
+    fn owner_inner(&self, frame: &Value) -> Value {
         let kind = frame["type"].as_str().unwrap_or_default();
         let text = |key: &str| frame[key].as_str().unwrap_or_default();
         let room = frame["room"].as_u64().unwrap_or(0);

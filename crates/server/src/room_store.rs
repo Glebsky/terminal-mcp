@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const INDEX: &str = "index.json";
+/// SPEC-021-rooms-3 FR-6: the hashes of the codes of room:open, in a file of their own beside the folder of the rooms.
+const INVITES: &str = "room-invites.json";
 
 /// `%LOCALAPPDATA%\MCP Terminal Data\rooms`.
 pub fn default_dir() -> Option<PathBuf> {
@@ -29,6 +31,7 @@ fn room_file(room: u64) -> String {
 pub struct Loaded {
     pub rooms: Vec<(u64, Value)>,
     pub last_room: u64,
+    pub invites: Option<Value>,
     pub unreadable: usize,
 }
 
@@ -43,6 +46,8 @@ pub trait Store: Send + Sync {
     fn remove(&self, room: u64) -> io::Result<()>;
     /// Keeps the latest room number given, so that a number is never given twice.
     fn save_last(&self, last_room: u64) -> io::Result<()>;
+    /// Keeps the hashes of the codes that outlive a restart, whole or not at all.
+    fn save_invites(&self, state: &Value) -> io::Result<()>;
 }
 
 /// One store shared, as a test shares one between two runs of the rooms.
@@ -59,6 +64,9 @@ impl<T: Store + ?Sized> Store for Arc<T> {
     fn save_last(&self, last_room: u64) -> io::Result<()> {
         (**self).save_last(last_room)
     }
+    fn save_invites(&self, state: &Value) -> io::Result<()> {
+        (**self).save_invites(state)
+    }
 }
 
 /// The rooms kept in memory only, gone with the process: what any other keeper has to do, and the
@@ -67,6 +75,7 @@ impl<T: Store + ?Sized> Store for Arc<T> {
 #[derive(Default)]
 pub struct Memory {
     kept: Mutex<(BTreeMap<u64, Value>, u64)>,
+    invites: Mutex<Option<Value>>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -87,6 +96,11 @@ impl Store for Memory {
                 .collect(),
             last_room: kept.1,
             unreadable: 0,
+            invites: self
+                .invites
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         }
     }
     fn save(&self, room: u64, state: &Value) -> io::Result<()> {
@@ -99,6 +113,10 @@ impl Store for Memory {
     }
     fn save_last(&self, last_room: u64) -> io::Result<()> {
         self.kept().1 = last_room;
+        Ok(())
+    }
+    fn save_invites(&self, state: &Value) -> io::Result<()> {
+        *self.invites.lock().unwrap_or_else(|e| e.into_inner()) = Some(state.clone());
         Ok(())
     }
 }
@@ -120,7 +138,14 @@ impl Folder {
     /// The whole value to a temporary file, then renamed over the old one. A temporary file that is
     /// not renamed is taken away again: it may hold a room.
     fn write(&self, name: &str, value: &Value) -> io::Result<()> {
+        Self::write_in(self.dir()?, name, value)
+    }
+    /// The folder that holds the folder of the rooms: the hashes of the codes are kept there, not among the rooms.
+    fn invites_dir(&self) -> io::Result<PathBuf> {
         let dir = self.dir()?;
+        Ok(dir.parent().unwrap_or(dir).to_path_buf())
+    }
+    fn write_in(dir: &Path, name: &str, value: &Value) -> io::Result<()> {
         fs::create_dir_all(dir)?;
         let temporary = dir.join(format!("{name}.tmp"));
         fs::write(&temporary, value.to_string())
@@ -166,6 +191,10 @@ impl Store for Folder {
             }
         }
         loaded.rooms.sort_by_key(|(number, _)| *number);
+        loaded.invites = self
+            .invites_dir()
+            .ok()
+            .and_then(|dir| read(&dir.join(INVITES)));
         loaded
     }
     fn save(&self, room: u64, state: &Value) -> io::Result<()> {
@@ -188,6 +217,9 @@ impl Store for Folder {
     }
     fn save_last(&self, last_room: u64) -> io::Result<()> {
         self.write(INDEX, &json!({ "version": 1, "last_room": last_room }))
+    }
+    fn save_invites(&self, state: &Value) -> io::Result<()> {
+        Self::write_in(&self.invites_dir()?, INVITES, state)
     }
 }
 
