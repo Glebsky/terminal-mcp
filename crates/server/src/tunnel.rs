@@ -968,26 +968,8 @@ async fn ngrok_once(
         Err(message) => return Once::Failed(message),
     };
     let (_, target) = target(&cfg.host, cfg.port, false);
-    let mut args: Vec<String> = [
-        "http",
-        &format!("http://{target}"),
-        "--log",
-        "stdout",
-        "--log-format",
-        "json",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
-    if !cfg.ngrok_domain.is_empty() {
-        args.push("--domain".into());
-        args.push(cfg.ngrok_domain.clone());
-    }
-    // Without a token in the settings the program uses its own saved one, as the library reads its environment.
-    let mut extra = Vec::new();
-    if !cfg.ngrok_token.is_empty() {
-        extra.push(("NGROK_AUTHTOKEN", cfg.ngrok_token.clone()));
-    }
+    let args = ngrok_args(&target, &cfg.ngrok_domain, &cfg.ngrok_token);
+    let extra: Vec<(&str, String)> = Vec::new();
     let mut run = match launch(&program, &args, &extra) {
         Ok(run) => run,
         Err(error) => return Once::Failed(format!("Unable to launch ngrok: {error}")),
@@ -1037,6 +1019,26 @@ async fn ngrok_once(
         last = format!("ngrok exited (code {})", exit_code(status));
     }
     Once::Failed(last)
+}
+
+/// The arguments of the `ngrok` program for one tunnel to `target`.
+fn ngrok_args(target: &str, domain: &str, _token: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "http",
+        &format!("http://{target}"),
+        "--log",
+        "stdout",
+        "--log-format",
+        "json",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    if !domain.is_empty() {
+        args.push("--domain".into());
+        args.push(domain.to_owned());
+    }
+    args
 }
 
 /// `startNgrokTunnel` with its reconnects, until the server stops.
@@ -1217,5 +1219,30 @@ mod tests {
         ));
         assert!(!registered("unregistered tunnel connection"));
         assert!(invalid_api_key("invalid api_key") && invalid_api_key("invalid apikey"));
+    }
+    /// A live run: the token of the settings went to the program as an environment variable, which the program
+    /// does not read, so it used its own saved token of another account and the domain was refused (ERR_NGROK_320).
+    #[test]
+    fn the_token_of_the_settings_goes_to_the_program_as_its_argument() {
+        let with = ngrok_args("127.0.0.1:3199", "my.ngrok-free.dev", "tok-123");
+        let at = with
+            .iter()
+            .position(|a| a == "--authtoken")
+            .expect("the token is passed");
+        assert_eq!(with[at + 1], "tok-123");
+        let at = with
+            .iter()
+            .position(|a| a == "--domain")
+            .expect("the domain is passed");
+        assert_eq!(with[at + 1], "my.ngrok-free.dev");
+        let without = ngrok_args("127.0.0.1:3199", "", "");
+        assert!(
+            !without
+                .iter()
+                .any(|a| a == "--authtoken" || a == "--domain"),
+            "{without:?}"
+        );
+        assert_eq!(without[0], "http");
+        assert_eq!(without[1], "http://127.0.0.1:3199");
     }
 }
