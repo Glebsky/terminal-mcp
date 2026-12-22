@@ -753,7 +753,8 @@ async fn room_wait_grows_its_pulses_and_parks_only_after_the_idle_time() {
         }
         let (val, next) = parse_room_answer(&ans, "keepalive", &[]);
         assert_eq!(
-            val["status"], "keepalive",
+            val["status"],
+            "keepalive",
             "pulse #{} is far from the idle time, so it is keepalive: {val}",
             index + 1
         );

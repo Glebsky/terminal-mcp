@@ -78,9 +78,10 @@ fn requested_folder(
         _ => Err(Error::Invalid),
     }
 }
-/// SPEC-021-rooms-2 FR-6: `room_wait` holds up to 45 s per pulse and stops after 5 empty pulses.
+/// SPEC-021-rooms-2 FR-6, SPEC-021-rooms-3 FR-13: `room_wait` holds 45 s for its first empty pulse and longer ones after it
+/// (see `wait_pulse`), and tells the chat to end its turn only after 30 minutes without an event on the clock.
 const WAIT_MS: u64 = 45_000;
-const PARK_LIMIT: u32 = 5;
+const PARK_IDLE_MS: u64 = 30 * 60 * 1000;
 const ROLE: usize = 96;
 const CLOSED_HISTORY: usize = 256;
 /// SPEC-021-rooms-2 FR-3: what an answer carries when its change could not be kept on disk.
@@ -97,7 +98,7 @@ const NEXT_TOKEN: &str = "next: попросить владельца созда
 const NEXT_DENIED: &str = "next: доступ к комнате запрещён, остановись";
 const NEXT_CLOSED: &str = "next: комната закрыта, остановись";
 const NEXT_KEEPALIVE: &str = "next: новых событий пока нет, продолжить ожидание через room_wait";
-const NEXT_PARK_LIMIT: &str = "next: пять пустых ожиданий подряд, завершить ход";
+const NEXT_PARK_LIMIT: &str = "next: долго нет событий, завершить ход";
 const NEXT_CHECK: &str = "next: проверить аргументы или состояние комнаты через room_board";
 
 fn with_next(body: &str, next: &str) -> String {
@@ -143,6 +144,26 @@ fn wait_window() -> Duration {
         return Duration::from_millis(ms);
     }
     Duration::from_millis(WAIT_MS)
+}
+
+/// How long the ``count``-th empty pulse of ``room_wait`` in a row holds (SPEC-021-rooms-3 FR-13): the first is the base
+/// (45 s), then 2x, 4x and 16/3x of it (45, 90, 180, 240 s). A chat that is only waiting costs no turns of its model.
+fn wait_pulse(count: u32) -> Duration {
+    let thirds = [3u32, 6, 12, 16][count.min(3) as usize];
+    wait_window() * thirds / 3
+}
+
+/// Idle time on the clock after which ``room_wait`` answers ``park_limit`` (SPEC-021-rooms-3 FR-13).
+fn park_idle() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("MCP_ROOMS_PARK_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_millis(PARK_IDLE_MS)
 }
 
 fn digest(code: &str) -> String {
@@ -423,7 +444,7 @@ struct Entry {
     /// Latest event number already delivered to each member by `room_wait`.
     seen_seq: BTreeMap<Subject, u64>,
     /// Consecutive empty `room_wait` timeouts per member (in memory only).
-    empty_waits: BTreeMap<Subject, u32>,
+    empty_waits: BTreeMap<Subject, (u32, std::time::Instant)>,
     /// The number the next member of this room gets; numbers are never reused.
     next_member: u64,
     /// Paths booked for the holders of tasks (FR-8); kept on disk.
@@ -1637,7 +1658,7 @@ impl Rooms {
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
             json!({
                 "name": "room_wait",
-                "description": "Wait for your next room event (an assignment, a handoff, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds up to 45 s and answers keepalive, or park_limit after five consecutive empty waits.",
+                "description": "Wait for your next room event (an assignment, a handoff, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
                 "inputSchema": schema(
                     json!({
                         "room": room,
@@ -2367,7 +2388,7 @@ impl Rooms {
         since: Option<u64>,
         cancel: &CancellationToken,
     ) -> Result<String, String> {
-        let deadline = tokio::time::Instant::now() + wait_window();
+        let deadline = tokio::time::Instant::now() + self.pulse_for(who, number);
         loop {
             let notified = self.wake.notified();
             tokio::pin!(notified);
@@ -2438,10 +2459,39 @@ impl Rooms {
                     return self.finish_empty_wait(who, number);
                 }
                 () = cancel.cancelled() => {
+                    self.reset_idle(who, number);
                     self.note("ROOM_WAIT", number, &who.name, "CANCELLED");
                     return Err(with_next("DENIED: Wait cancelled", NEXT_DENIED));
                 }
             }
+        }
+    }
+
+    /// The length of this ``room_wait`` pulse: it grows with the empty pulses the seat has had in a row. The first empty
+    /// pulse starts the idle clock of the seat.
+    fn pulse_for(&self, who: &Principal, number: u64) -> Duration {
+        let mut inner = self.lock();
+        let actor = inner.subject(&who.id);
+        let count = inner
+            .rooms
+            .get_mut(&number)
+            .filter(|entry| entry.room.seat_state(actor) == Some(SeatState::Joined))
+            .map_or(0, |entry| {
+                entry
+                    .empty_waits
+                    .entry(actor)
+                    .or_insert((0, std::time::Instant::now()))
+                    .0
+            });
+        wait_pulse(count)
+    }
+
+    /// A caller that went away (its connection dropped) starts again with the short pulse.
+    fn reset_idle(&self, who: &Principal, number: u64) {
+        let mut inner = self.lock();
+        let actor = inner.subject(&who.id);
+        if let Some(entry) = inner.rooms.get_mut(&number) {
+            entry.empty_waits.remove(&actor);
         }
     }
 
@@ -2476,13 +2526,16 @@ impl Rooms {
             self.note("ROOM_WAIT", number, &who.name, code);
             return Err(with_next(&format!("{code}: {message}"), NEXT_DENIED));
         }
-        let count = {
-            let slot = entry.empty_waits.entry(actor).or_insert(0);
-            *slot += 1;
-            *slot
+        let (count, idle) = {
+            let slot = entry
+                .empty_waits
+                .entry(actor)
+                .or_insert((0, std::time::Instant::now()));
+            slot.0 += 1;
+            (slot.0, slot.1.elapsed())
         };
         let seq = entry.member_events.get(&actor).copied().unwrap_or(0);
-        let (status, next) = if count >= PARK_LIMIT {
+        let (status, next) = if idle >= park_idle() {
             entry.empty_waits.remove(&actor);
             ("park_limit", NEXT_PARK_LIMIT)
         } else {
