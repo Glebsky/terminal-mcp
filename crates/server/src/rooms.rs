@@ -87,6 +87,10 @@ const INVITE_REFUSAL: &str =
 
 const NEXT_OFF: &str = "next: режим роя выключен (SWARM=off), остановись";
 const NEXT_INVITE: &str = "next: получить у владельца действующий код приглашения для room_join";
+/// SPEC-021-rooms-3 FR-7: a connection that can never sit in a room is told so, not that the code is bad. It says
+/// nothing about any code, so it opens no way to tell good codes from bad ones.
+const TOKEN_REFUSAL: &str = "TOKEN_NOT_ALLOWED: this connection uses the owner key or a read-only token, which cannot sit in a room; the code is not the problem";
+const NEXT_TOKEN: &str = "next: попросить владельца создать именной токен с полным доступом (Токены…) и подключиться им, остановись";
 const NEXT_DENIED: &str = "next: доступ к комнате запрещён, остановись";
 const NEXT_CLOSED: &str = "next: комната закрыта, остановись";
 const NEXT_KEEPALIVE: &str = "next: новых событий пока нет, продолжить ожидание через room_wait";
@@ -1636,13 +1640,23 @@ impl Rooms {
         // FR-1, FR-7: tokens without `full` and `MCP_API_KEY` receive the same `INVITE_INVALID`
         // refusal as an unknown, used or expired code, without touching the roster or invite.
         let Ok(who) = self.member(who) else {
+            let blocked = who.is_some_and(|w| w.legacy || w.read_only);
+            let outcome = if blocked {
+                "TOKEN_NOT_ALLOWED"
+            } else {
+                "INVITE_INVALID"
+            };
             self.note(
                 "ROOM_JOIN",
                 0,
                 who.map_or("-", |w| w.name.as_str()),
-                "INVITE_INVALID",
+                outcome,
             );
-            return Err(with_next(INVITE_REFUSAL, NEXT_INVITE));
+            return Err(if blocked {
+                with_next(TOKEN_REFUSAL, NEXT_TOKEN)
+            } else {
+                with_next(INVITE_REFUSAL, NEXT_INVITE)
+            });
         };
         let code_arg = args.get("code").and_then(Value::as_str).unwrap_or_default();
         // FR-7: without `code`, a token already occupying a role in `room` recovers its role card.

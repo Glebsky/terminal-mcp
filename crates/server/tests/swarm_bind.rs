@@ -1205,8 +1205,8 @@ async fn an_oauth_full_client_joins_keeps_its_seat_across_refresh_and_loses_it_o
     assert!(
         read_join
             .as_ref()
-            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
-        "OAuth mcp:read must get INVITE_INVALID: {read_join:?}"
+            .is_err_and(|e| e.starts_with("TOKEN_NOT_ALLOWED")),
+        "OAuth mcp:read must be told it cannot sit in a room: {read_join:?}"
     );
 
     // OAuth mcp:full joins by the same worker code and receives task 1.
@@ -1507,8 +1507,8 @@ async fn a_seated_member_rejoins_by_room_number_without_a_code_and_strangers_can
     assert!(
         reader_try
             .as_ref()
-            .is_err_and(|e| e.starts_with("INVITE_INVALID")),
-        "read token without code must get INVITE_INVALID: {reader_try:?}"
+            .is_err_and(|e| e.starts_with("TOKEN_NOT_ALLOWED")),
+        "read token without code must be told it cannot sit in a room: {reader_try:?}"
     );
 
     // w1 recovers its seat and role card in the same process and after a hard server restart.
