@@ -165,30 +165,30 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     if tag.starts_with("en") {
         if is_coord {
             format!(
-                "Join the agent room as the coordinator: call room_join right now with code {code} (add the name of your service after a space, for example '{code} ClickUp'). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
             )
         } else {
             format!(
-                "Join the agent room for role \"{role}\": call room_join right now with code {code} (add the name of your service after a space, for example '{code} ClickUp'). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+                "Join the agent room for role \"{role}\": call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
             )
         }
     } else if tag.starts_with("uk") {
         if is_coord {
             format!(
-                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл назву свого сервісу, наприклад «{code} ClickUp»). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
             )
         } else {
             format!(
-                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code} (допиши через пробіл назву свого сервісу, наприклад «{code} ClickUp»). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
             )
         }
     } else if is_coord {
         format!(
-            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел название своего сервиса, например «{code} ClickUp»). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     } else {
         format!(
-            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code} (допиши через пробел название своего сервиса, например «{code} ClickUp»). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     }
 }
@@ -293,15 +293,15 @@ fn members_phrase(code: &str, lang: &str) -> String {
     let tag = lang.trim().to_ascii_lowercase();
     if tag.starts_with("en") {
         format!(
-            "Join the agent room as a member: call room_join right now with code {code} (add the name of your service after a space, for example '{code} ClickUp'); the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+            "Join the agent room as a member: call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another); the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
         )
     } else if tag.starts_with("uk") {
         format!(
-            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code} (допиши через пробіл назву свого сервісу, наприклад «{code} ClickUp»); вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший); вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
         )
     } else {
         format!(
-            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code} (допиши через пробел название своего сервиса, например «{code} ClickUp»); свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой); свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     }
 }
