@@ -5,8 +5,8 @@
 //!   refusals `DENIED` and `INVITE_INVALID` never disclose whether a room exists;
 //! - `room_wait` returns at once when an unseen event is already there, otherwise holds up to the
 //!   keepalive window (`MCP_ROOMS_WAIT_MS` in debug builds, 45 s by default) and answers
-//!   `keepalive` four times in a row and `park_limit` (with `next:` to end the turn) on the fifth
-//!   consecutive empty wait; task assignment and delivered handoff wake a waiting caller within a
+//!   `keepalive` with pulses that grow, and `park_limit` (with `next:` to end the turn) only after the idle time
+//!   on the clock (SPEC-021-rooms-3 FR-13); task assignment and delivered handoff wake a waiting caller within a
 //!   second; token revocation and `room:close` wake a waiting caller at once with `DENIED` and
 //!   `CLOSED`;
 //! - with `SWARM=off` (and unset) `tools/list` keeps the 24 contract descriptors unchanged, while
@@ -706,14 +706,19 @@ async fn every_room_tool_ends_with_a_state_specific_next_line_without_leaking_fo
     );
 }
 
-/// AC4 (FR-6, FR-11): `room_wait` with no new events holds for the keepalive window
-/// (`MCP_ROOMS_WAIT_MS=180` in debug), returns `keepalive` on empty waits 1..=4, and returns
-/// `park_limit` on the 5th consecutive empty wait with `next:` instructing to finish the turn.
+/// SPEC-021-rooms-3 AC12 (FR-13), instead of the five empty pulses of rooms-2 AC4: an empty `room_wait` holds one
+/// pulse (`MCP_ROOMS_WAIT_MS=100` in debug); every empty pulse after it is longer (2x, 4x, then 16/3x, as 45, 90,
+/// 180 and 240 s in release); a chat is told to end its turn (`park_limit`) only after the idle time on the
+/// clock (`MCP_ROOMS_PARK_MS=1500` in debug, 30 minutes in release), not after a number of requests.
 #[tokio::test]
-async fn room_wait_returns_keepalive_four_times_then_park_limit_on_the_fifth() {
+async fn room_wait_grows_its_pulses_and_parks_only_after_the_idle_time() {
     let profile = Profile::new("keepalive");
     let mut s = profile
-        .launch(T0, &[("MCP_ROOMS_WAIT_MS", "180")], false)
+        .launch(
+            T0,
+            &[("MCP_ROOMS_WAIT_MS", "100"), ("MCP_ROOMS_PARK_MS", "1500")],
+            false,
+        )
         .await;
     let coord = s.token("ka-coord").await;
     let worker = s.token("ka-worker").await;
@@ -726,7 +731,9 @@ async fn room_wait_returns_keepalive_four_times_then_park_limit_on_the_fifth() {
         .await
         .expect("worker joins");
 
-    for attempt in 1..=4 {
+    // 100, 200, 400 and 533 ms: each pulse is at least as long as its place in the row asks, and the first is short.
+    let wanted = [80u64, 180, 360, 480];
+    for (index, least) in wanted.iter().enumerate() {
         let started = Instant::now();
         let ans = s
             .call(&worker, "room_wait", json!({ "room": room }))
@@ -734,28 +741,38 @@ async fn room_wait_returns_keepalive_four_times_then_park_limit_on_the_fifth() {
             .expect("room_wait keepalive");
         let elapsed = started.elapsed();
         assert!(
-            elapsed >= Duration::from_millis(120),
-            "empty room_wait #{attempt} returned too early ({elapsed:?})"
+            elapsed >= Duration::from_millis(*least),
+            "empty room_wait #{} returned too early ({elapsed:?})",
+            index + 1
         );
+        if index == 0 {
+            assert!(
+                elapsed < Duration::from_millis(180),
+                "the first empty pulse is the short one ({elapsed:?})"
+            );
+        }
         let (val, next) = parse_room_answer(&ans, "keepalive", &[]);
         assert_eq!(
             val["status"], "keepalive",
-            "attempt #{attempt} must be keepalive: {val}"
+            "pulse #{} is far from the idle time, so it is keepalive: {val}",
+            index + 1
         );
         assert!(
             next.contains("room_wait"),
-            "keepalive #{attempt} next: should continue waiting: {next}"
+            "keepalive #{} next: should continue waiting: {next}",
+            index + 1
         );
     }
 
+    // About 1.3 s have passed; the next pulse (533 ms) ends past the 1.5 s of idle time.
     let fifth = s
         .call(&worker, "room_wait", json!({ "room": room }))
         .await
-        .expect("5th consecutive empty room_wait");
+        .expect("the pulse that passes the idle time");
     let (val5, next5) = parse_room_answer(&fifth, "park_limit", &[]);
     assert_eq!(
         val5["status"], "park_limit",
-        "5th consecutive empty wait must answer park_limit: {val5}"
+        "after the idle time the answer is park_limit: {val5}"
     );
     assert!(
         !next5.contains("вызови room_wait") && !next5.contains("call room_wait"),
@@ -767,7 +784,6 @@ async fn room_wait_returns_keepalive_four_times_then_park_limit_on_the_fifth() {
     );
     s.stop().await;
 }
-
 /// AC4 (FR-6): when an unseen event already exists (`since` behind, or new assignment),
 /// `room_wait` returns immediately; while parked on a long window (15 s), task assignment,
 /// delivered handoff, `room:revoke` (`DENIED`) and `room:close` (`CLOSED`) each wake the waiting
