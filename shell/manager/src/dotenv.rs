@@ -1,4 +1,4 @@
-//! Reads the text of a `.env` file as `dotenv.parse` of the Electron manager reads it (SPEC-012 FR-6).
+//! Reads the text of a `.env` file as `dotenv.parse` reads it (SPEC-012 FR-6).
 //! The two regular expressions are those of dotenv, with `\s`, `.`, `^` and `$` written out the way
 //! JavaScript understands them.
 

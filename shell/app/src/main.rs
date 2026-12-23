@@ -42,7 +42,7 @@ fn ask_rooms(app: &AppHandle) {
     }
 }
 
-/// Passes what the manager reports to the page, under the names the Electron preload listens to.
+/// Passes what the manager reports to the page, under the names the interface listens to.
 struct ToWindow {
     app: AppHandle,
 }
@@ -171,7 +171,7 @@ fn token_generate() -> String {
     mcp_shell_manager::new_key()
 }
 
-/// The page keeps its own list; there is nothing to clear here, as in Electron.
+/// The page keeps its own list; there is nothing to clear here.
 #[tauri::command(async)]
 fn logs_clear() {}
 

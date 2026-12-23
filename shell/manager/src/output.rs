@@ -1,5 +1,5 @@
 //! What the server prints: control frames by contracts/control.md and ordinary lines, sorted into
-//! log entries the way desktop/src/main/server-manager.ts sorts them (SPEC-012 FR-2 to FR-4).
+//! log entries the way the manager of the first window sorted them (SPEC-012 FR-2 to FR-4).
 
 use crate::config::TUNNEL_PROVIDERS;
 use crate::lines::MAX_CONTROL_FRAME_UNITS;
@@ -50,7 +50,7 @@ impl LogEntry {
         }
     }
 
-    /// The entry as the window receives it: absent fields are left out, as Electron leaves them out.
+    /// The entry as the window receives it: absent fields are left out, as the window expects them.
     pub fn to_json(&self) -> Value {
         let mut entry = json!({ "id": self.id, "timestamp": self.timestamp, "type": self.kind, "message": self.message });
         if let Some(category) = self.category {

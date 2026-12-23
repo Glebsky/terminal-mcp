@@ -1,5 +1,5 @@
 //! The settings file: created with defaults, read, checked and saved by the rules and with the error
-//! texts of desktop/src/main/server-manager.ts (SPEC-012 FR-6).
+//! texts recorded in tests/shell/golden (SPEC-012 FR-6).
 
 use crate::{dotenv, ids, js, winpath};
 use mcp_terminal_handles::secret;
@@ -57,15 +57,15 @@ const SECRETS: [&str; 6] = [
     "NGROK_TOKEN",
 ];
 
-/// What differs between the Electron application and the pilot of the shell: the default port.
+/// What differs between the working application and the pilot of the shell: the default port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
     pub port: u16,
 }
 
 impl Profile {
-    /// The defaults of the Electron manager, which the comparisons run against.
-    pub const ELECTRON: Profile = Profile { port: 3100 };
+    /// The defaults of the working application, which the recorded answers were made with (SPEC-025 FR-4).
+    pub const DEFAULT: Profile = Profile { port: 3100 };
     /// The pilot never takes the port of the working application.
     pub const PILOT: Profile = Profile { port: 31100 };
 

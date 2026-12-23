@@ -1,5 +1,5 @@
-// Drives the shell's Rust server manager (shell/manager) through its test harness with the same
-// surface as desktop/src/main/server-manager.ts, so that one test body runs against both managers.
+// Drives the shell's Rust server manager (shell/manager) through its test harness: the calls the window makes
+// (start, stop, restart, getConfig, saveConfig) with their answers, and the events it receives.
 // Commands go to the harness as JSON lines on stdin; replies and events come back on stdout in order.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';

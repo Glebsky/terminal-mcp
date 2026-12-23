@@ -109,7 +109,7 @@ fn main() -> ExitCode {
         }
     };
     let profile = match option("--port").map(|port| port.parse()) {
-        None => Profile::ELECTRON,
+        None => Profile::DEFAULT,
         Some(Ok(port)) => Profile { port },
         Some(Err(_)) => {
             eprintln!("manager-harness: --port is a number from 1 to 65535");

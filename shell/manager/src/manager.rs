@@ -1,5 +1,5 @@
 //! Starts the server as a separate process, follows what it prints and stops it, as
-//! desktop/src/main/server-manager.ts does (SPEC-012 FR-3, FR-5). Plain threads: no runtime is needed
+//! the manager of the first window did (SPEC-012 FR-3, FR-5). Plain threads: no runtime is needed
 //! to own one child.
 
 use crate::config::{self, Config, Profile};
@@ -112,7 +112,7 @@ struct Status {
 }
 
 impl Status {
-    /// The status as the window receives it: absent fields are left out, as Electron leaves them out.
+    /// The status as the window receives it: absent fields are left out, as the window expects them.
     fn to_json(&self) -> Value {
         let mut status = json!({
             "state": self.state,
@@ -593,6 +593,7 @@ impl Inner {
             .env("DOTENV_PATH", config::env_path(&inner.folder))
             .env("MCP_CONTROL", "stdio")
             .env("FORCE_COLOR", "1")
+            // Electron-based programs (an editor's terminal, for one) set this for their own children; the server is plain Node.
             .env_remove("ELECTRON_RUN_AS_NODE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -1,0 +1,88 @@
+{
+  "the manager sorts the output of the server into the recorded log entries": [
+    {
+      "type": "info",
+      "category": null,
+      "message": "Starting MCP Terminal Server...",
+      "raw": null
+    },
+    {
+      "type": "audit",
+      "category": "file",
+      "message": "[AUDIT] FILE_WRITE: {\"path\":\"a.txt\"}",
+      "raw": "[AUDIT] 2026-12-06T00:00:00Z | file_write | {\"path\":\"a.txt\"}"
+    },
+    {
+      "type": "audit",
+      "category": "command",
+      "message": "[AUDIT] TERMINAL_EXECUTE: dir",
+      "raw": "[AUDIT] t | terminal_execute | dir"
+    },
+    {
+      "type": "audit",
+      "category": "general",
+      "message": "[AUDIT] WORKSPACE_SET_CWD: x",
+      "raw": "[AUDIT] t | workspace_set_cwd | x"
+    },
+    {
+      "type": "info",
+      "category": null,
+      "message": "[AUDIT] no separators here",
+      "raw": "[AUDIT] no separators here"
+    },
+    {
+      "type": "mcp",
+      "category": null,
+      "message": "MCP Terminal listening on http://127.0.0.1:1",
+      "raw": null
+    },
+    {
+      "type": "info",
+      "category": "general",
+      "message": "[MCP] session opened",
+      "raw": "[MCP] session opened"
+    },
+    {
+      "type": "warn",
+      "category": "general",
+      "message": "[Ngrok] reconnect failed",
+      "raw": "[Ngrok] reconnect failed"
+    },
+    {
+      "type": "info",
+      "category": "general",
+      "message": "[Ngrok] connected",
+      "raw": "[Ngrok] connected"
+    },
+    {
+      "type": "error",
+      "category": null,
+      "message": "Something FAILED here",
+      "raw": "Something FAILED here"
+    },
+    {
+      "type": "error",
+      "category": null,
+      "message": "an Error in the middle",
+      "raw": "an Error in the middle"
+    },
+    {
+      "type": "info",
+      "category": null,
+      "message": "all good",
+      "raw": "all good"
+    },
+    {
+      "type": "info",
+      "category": null,
+      "message": "Stopping MCP server process gracefully...",
+      "raw": null
+    },
+    {
+      "type": "info",
+      "category": null,
+      "message": "MCP Server stopped (exit code: 0)",
+      "raw": null
+    }
+  ]
+}

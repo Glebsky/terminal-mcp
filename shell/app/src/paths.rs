@@ -1,5 +1,5 @@
 //! Where the pilot keeps its settings and where it finds the server it starts (SPEC-012, the pilot's
-//! profile). The working Electron application, its folder and its MCP_TERMINAL_ENV_PATH are never read.
+//! profile). The working portable application, its folder and its MCP_TERMINAL_ENV_PATH are never read.
 
 use mcp_shell_manager::Engine;
 use std::path::{Path, PathBuf};

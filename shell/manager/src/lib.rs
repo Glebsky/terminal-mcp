@@ -1,6 +1,6 @@
 //! The server manager of the shell (SPEC-012): starts the MCP server as a separate process, follows it
-//! by contracts/control.md and keeps its settings file. The reference of every rule here is
-//! desktop/src/main/server-manager.ts; tests/shell runs both against the same cases.
+//! by contracts/control.md and keeps its settings file. The recorded answers of the old manager
+//! (tests/shell/golden) are the reference of every rule here; tests/shell holds this crate to them.
 
 pub mod config;
 pub mod dotenv;

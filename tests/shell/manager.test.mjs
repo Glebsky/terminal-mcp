@@ -1,20 +1,21 @@
-// SPEC-012 AC3: the shell's Rust manager and the Electron manager (the reference) run one test body each
-// against the same child, which has no IPC channel and speaks only contracts/control.md over stdio.
+// SPEC-012 AC3: the shell's Rust manager against a child that has no IPC channel and speaks only
+// contracts/control.md over stdio.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ServerManager } from '../../dist-desktop/main/server-manager.js';
 import { rustManager } from './_harness.mjs';
+import { golden } from './_golden.mjs';
+
+const recorded = golden('manager');
 
 const MANAGERS = {
-  electron: async (root) => Object.assign(new ServerManager(root, root), { close: async () => {} }),
   shell: (root) => rustManager(root, root),
 };
 
-// The child of tests/desktop-control.test.mjs: documented line frames only, exits on shutdown.
+// The child: documented line frames only, exits on shutdown.
 const lineServer = String.raw`
 const { createInterface } = require('node:readline');
 if (process.send || process.env.MCP_CONTROL !== 'stdio') process.exit(42);
@@ -186,7 +187,7 @@ for (const kind of Object.keys(MANAGERS)) {
   });
 }
 
-test('both managers classify the same output into the same log entries', async (t) => {
+test('the manager sorts the output of the server into the recorded log entries', async (t) => {
   const program = String.raw`
     const out = [
       '[AUDIT] 2026-12-06T00:00:00Z | file_write | {"path":"a.txt"}',
@@ -204,15 +205,12 @@ test('both managers classify the same output into the same log entries', async (
     ];
     process.stdout.write(out.join('\r\n') + '\n', () => process.stdout.write('[CTL] {"type":"server:ready"}\n'));
     ${quits}`;
-  const seen = {};
-  for (const kind of Object.keys(MANAGERS)) {
-    const { manager, logs, states } = await fixture(t, kind, program);
-    assert.equal((await manager.start()).success, true);
-    await until(() => states.some((s) => s.state === 'running'), `${kind} ready`);
-    await until(() => logs.some((l) => l.message === 'all good'), `${kind} last line`);
-    await manager.stop();
-    seen[kind] = logs.map(({ type, category, message, raw }) => ({ type, category: category ?? null, message, raw: raw ?? null }));
-  }
-  assert.ok(seen.electron.length >= 12);
-  assert.deepEqual(seen.shell, seen.electron);
+  const { manager, logs, states } = await fixture(t, 'shell', program);
+  assert.equal((await manager.start()).success, true);
+  await until(() => states.some((s) => s.state === 'running'), 'the server is ready');
+  await until(() => logs.some((l) => l.message === 'all good'), 'the last line');
+  await manager.stop();
+  const seen = logs.map(({ type, category, message, raw }) => ({ type, category: category ?? null, message, raw: raw ?? null }));
+  assert.ok(seen.length >= 12);
+  recorded.check(t, seen);
 });

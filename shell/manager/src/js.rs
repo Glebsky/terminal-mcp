@@ -1,5 +1,5 @@
-//! What JavaScript means by whitespace, length and parseInt. The Electron manager is the reference,
-//! and it is written in these terms (SPEC-012 FR-2, FR-6).
+//! What JavaScript means by whitespace, length and parseInt. The recorded answers of the old manager are the reference,
+//! and they were made in these terms (SPEC-012 FR-2, FR-6).
 
 /// `\s` of a JavaScript regular expression, which is also what `String.prototype.trim` removes.
 pub fn is_space(c: char) -> bool {

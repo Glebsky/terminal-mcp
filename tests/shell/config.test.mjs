@@ -1,12 +1,11 @@
-// SPEC-012 AC4: the shell's Rust manager reads, checks and saves .env exactly like the Electron manager.
-// Every case runs on both, each in its own temporary folder seeded with the same file; the answers and
-// the files left on disk must be equal once the folder name is replaced by <DIR>.
+// SPEC-012 AC4: the shell's Rust manager reads, checks and saves .env as recorded in tests/shell/golden/config.json
+// (the answers of the old manager, SPEC-025 FR-4). Every case runs in its own temporary folder seeded with the same
+// file; the answers and the files left on disk must equal the record once the folder name is replaced by <DIR>.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ServerManager } from '../../dist-desktop/main/server-manager.js';
 import { rustManager } from './_harness.mjs';
 import { golden } from './_golden.mjs';
 
@@ -94,11 +93,10 @@ const READS = [
 ];
 
 const MANAGERS = {
-  electron: async (dir) => Object.assign(new ServerManager(dir, dir), { close: async () => {} }),
   shell: (dir) => rustManager(dir, dir),
 };
 
-async function both(t, content) {
+async function launch(t, content) {
   const old = process.env.MCP_TERMINAL_ENV_PATH;
   delete process.env.MCP_TERMINAL_ENV_PATH;
   const made = {};
@@ -123,30 +121,28 @@ const file = async (dir) => (await fs.readFile(path.join(dir, '.env'), 'utf8')).
 
 for (const [name, change] of SAVES) {
   test(`save: ${name}`, async (t) => {
-    const made = await both(t, seed);
+    const made = await launch(t, seed);
     const seen = {};
     for (const [kind, { dir, manager }] of Object.entries(made)) {
       await manager.getEnvConfig();
       const saved = await outcome(() => manager.saveEnvConfig(change));
       seen[kind] = { saved: plain(saved, dir), file: await file(dir), read: plain(await outcome(() => manager.getEnvConfig()), dir) };
     }
-    assert.deepEqual(seen.shell, seen.electron);
-    recorded.check(t, { shell: seen.shell, reference: seen.electron });
+    recorded.check(t, seen.shell);
   });
 }
 
 for (const [name, content] of READS) {
   test(`read: ${name}`, async (t) => {
-    const made = await both(t, content);
+    const made = await launch(t, content);
     const seen = {};
     for (const [kind, { dir, manager }] of Object.entries(made)) seen[kind] = plain(await outcome(() => manager.getEnvConfig()), dir);
-    assert.deepEqual(seen.shell, seen.electron);
-    recorded.check(t, { shell: seen.shell, reference: seen.electron });
+    recorded.check(t, seen.shell);
   });
 }
 
 test('a missing .env is created with the same keys, a fresh key and the workspace folder', async (t) => {
-  const made = await both(t, null);
+  const made = await launch(t, null);
   const seen = {};
   for (const [kind, { dir, manager }] of Object.entries(made)) {
     const config = await manager.getEnvConfig();
@@ -155,19 +151,15 @@ test('a missing .env is created with the same keys, a fresh key and the workspac
     await fs.access(path.join(dir, 'workspace'));
     seen[kind] = { config: plain({ ...config, MCP_API_KEY: '<KEY>' }, dir), file: text.replace(/^MCP_API_KEY=[0-9a-f]{64}$/m, 'MCP_API_KEY=<KEY>') };
   }
-  assert.deepEqual(seen.shell, seen.electron);
-    recorded.check(t, { shell: seen.shell, reference: seen.electron });
+  recorded.check(t, seen.shell);
 });
 
 test('the status after reading the settings agrees', async (t) => {
-  const made = await both(t, (dir) => seed(dir) + 'PORT=31a\nNGROK_DOMAIN=example.invalid\nTUNNEL_PROVIDER=ngrok\nFULL_ACCESS=true\n');
+  const made = await launch(t, (dir) => seed(dir) + 'PORT=31a\nNGROK_DOMAIN=example.invalid\nTUNNEL_PROVIDER=ngrok\nFULL_ACCESS=true\n');
   const seen = {};
-  // The Electron manager reads its settings once more right after construction, without a promise to wait for.
-  await new Promise((resolve) => setTimeout(resolve, 300));
   for (const [kind, { dir, manager }] of Object.entries(made)) {
     assert.equal((await manager.saveEnvConfig({})).success, false, 'a port of 31a must be refused');
     seen[kind] = plain(manager.getStatus(), dir);
   }
-  assert.deepEqual(seen.shell, seen.electron);
-    recorded.check(t, { shell: seen.shell, reference: seen.electron });
+  recorded.check(t, seen.shell);
 });

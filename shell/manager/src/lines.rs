@@ -1,4 +1,4 @@
-//! Pipe chunks into whole lines, as desktop/src/main/line-buffer.ts does it (SPEC-012 FR-2).
+//! Pipe chunks into whole lines, as the manager of the first window did it (SPEC-012 FR-2).
 //! Chunks, UTF-8 characters and lines may end anywhere.
 
 use crate::js;
