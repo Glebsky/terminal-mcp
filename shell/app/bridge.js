@@ -406,6 +406,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   Object.assign(RWORDS.ru, { autoAccept: 'Принимать самому, если проверка пройдена' });
   Object.assign(RWORDS.en, { resultFailed: 'not done', advHint: 'Not needed to start: the task, role names, limit of chats.' });
   Object.assign(RWORDS.ru, { resultFailed: 'не выполнено', advHint: 'Для старта не нужно: задача, имена ролей, лимит чатов.' });
+  Object.assign(RWORDS.en, { statusDone: 'done', statusFailed: 'not done', waitOwner: 'waits for you', unconfirmed: 'not confirmed', unconfirmedTip: 'The chat did not confirm the task. Most likely it is not waiting: write to it in the conversation or in the chat itself: check room_wait.' });
+  Object.assign(RWORDS.ru, { statusDone: 'готово', statusFailed: 'не выполнено', waitOwner: 'ждёт приёмки', unconfirmed: 'не подтверждено', unconfirmedTip: 'Чат не подтвердил задание. Скорее всего он не в ожидании: напишите ему в переписке или прямо в его чате: проверь room_wait.' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -616,15 +618,39 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     span.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || '') + '</svg>';
     return span;
   }
-  var TONES = { green: ['#71DEB1', 'rgba(113,222,177,.14)'], amber: ['#f5a524', 'rgba(245,165,36,.14)'], red: ['#ff7a7a', 'rgba(255,107,107,.14)'], blue: ['#8fb4ff', 'rgba(122,167,255,.14)'], grey: ['#a3acb9', 'rgba(255,255,255,.07)'] };
-  var PHASE_TONE = { assigned: 'amber', received: 'blue', reported: 'green', accepted: 'green' };
+  var TONES = { green: ['#71DEB1', 'rgba(113,222,177,.14)', '113,222,177'], amber: ['#f5a524', 'rgba(245,165,36,.14)', '245,165,36'], red: ['#ff7a7a', 'rgba(255,107,107,.14)', '255,107,107'], blue: ['#8fb4ff', 'rgba(122,167,255,.14)', '122,167,255'], grey: ['#a3acb9', 'rgba(255,255,255,.07)', '163,172,185'] };  var PHASE_TONE = { assigned: 'amber', received: 'blue', reported: 'green', accepted: 'green' };
   var CHECK_TONE = { passed: 'green', failed: 'red', running: 'amber', not_run: 'grey' };
   var SEAT_TONE = { joined: 'green', revoked: 'red', invited: 'amber' };
   var SUB = 'padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)';
   var roomUi = { shown: {}, open: {} };
   function pill(text, tone) {
     var t = TONES[tone] || TONES.grey;
-    return element('span', 'display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:' + t[0] + ';background:' + t[1], text);
+    var c = t[2];
+    return element('span', 'display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:' + t[0] + ';background:linear-gradient(135deg,rgba(' + c + ',.26),rgba(' + c + ',.08));border:1px solid rgba(' + c + ',.40);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 12px rgba(' + c + ',.14);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)', text);
+  }
+  var seenAt = {};
+  function taskPlate(room, t, w) {
+    var key = room.room + ':' + t.id + ':' + t.phase;
+    if (!seenAt[key]) seenAt[key] = Date.now();
+    var label = '';
+    var tone = 'grey';
+    var tip = '';
+    if (t.result === 'failed') { label = w.statusFailed; tone = 'red'; }
+    else if (t.phase === 'accepted' || t.result === 'done') { label = w.statusDone; tone = 'green'; }
+    else if (t.phase === 'reported') { label = w.waitOwner; tone = 'amber'; }
+    else if (t.phase === 'received') { label = (w.phases && w.phases.received) || 'received'; tone = 'blue'; }
+    else {
+      var age = Date.now() - seenAt[key];
+      if (age > 90000) { label = w.unconfirmed; tone = 'amber'; tip = w.unconfirmedTip; }
+      else {
+        label = (w.phases && w.phases.assigned) || 'assigned';
+        tone = 'blue';
+        setTimeout(function () { if (roomsOpen && !roomBusy()) drawRooms(); }, 91500 - age);
+      }
+    }
+    var plate = pill(label, tone);
+    if (tip) plate.title = tip;
+    return plate;
   }
   function dot(tone) {
     return element('span', 'width:8px;height:8px;border-radius:50%;flex:none;background:' + (TONES[tone] || TONES.grey)[0]);
@@ -832,11 +858,19 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     if (r.kind === 'ack') return element('div', 'text-align:center;font-size:12px;opacity:.6', clock(r.at) + ' · ' + agentParts(from).service + ' ' + w.chatAck + ' #' + r.task);
     var mine = r.kind === 'owner';
     var tones = { owner: 'rgba(113,222,177,.16)', member: 'rgba(255,255,255,.08)', assign: 'rgba(122,167,255,.14)', report: 'rgba(245,165,36,.12)' };
+    var sm = r.kind === 'report' ? /^\s*status:\s*(done|failed)/i.exec(text) : null;
+    var sTone = sm ? (sm[1].toLowerCase() === 'done' ? 'green' : 'red') : (r.kind === 'report' ? 'amber' : '');
     var row = element('div', 'display:flex;gap:8px;align-items:flex-end;' + (mine ? 'justify-content:flex-end' : ''));
     if (!mine) row.appendChild(avatar(agentParts(from).service, 28));
-    var body = element('div', 'max-width:78%;min-width:0;padding:8px 10px;border-radius:12px;background:' + (tones[r.kind] || tones.member));
+    var body = element('div', 'max-width:78%;min-width:0;padding:8px 10px;border-radius:12px;background:' + (sm ? 'rgba(' + TONES[sTone][2] + ',.14)' : (tones[r.kind] || tones.member)));
     var who = r.kind === 'owner' ? w.chatYou + ' \u2192 ' + agentParts(to).service : r.kind === 'assign' ? agentParts(from).service + ' \u2192 ' + agentParts(to).service + ' · ' + w.chatAssign + ' #' + r.task : r.kind === 'report' ? agentParts(from).service + ' · ' + w.chatReport + ' #' + r.task : agentParts(from).service + ' \u2192 ' + w.chatYou;
-    body.appendChild(element('div', 'font-size:11px;font-weight:600;opacity:.75;margin-bottom:3px;word-break:break-word', who));
+    var hdr = element('div', 'font-size:11px;font-weight:600;margin-bottom:3px;word-break:break-word', who);
+    if (r.kind === 'report') {
+      var sp = pill(sm ? (sTone === 'green' ? w.statusDone : w.statusFailed) : w.waitOwner, sTone);
+      sp.style.marginLeft = '8px';
+      hdr.appendChild(sp);
+    }
+    body.appendChild(hdr);
     var key = 'f' + room + ':' + r.n;
     var long = text.length > 360;
     var expanded = !!roomUi.shown[key];
@@ -1049,9 +1083,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
         tl.appendChild(element('div', 'font-weight:600', '#' + t.id));
         tl.appendChild(ico('send', 14));
         tl.appendChild(element('div', 'flex:1;min-width:80px;word-break:break-word', String(t.to)));
-        tl.appendChild(pill((w.phases && w.phases[t.phase]) || String(t.phase), PHASE_TONE[t.phase] || 'grey'));
-        if (t.result === 'failed') tl.appendChild(pill(w.resultFailed, 'red'));
-        if (t.check) tl.appendChild(pill((w.checkNames && w.checkNames[t.check]) || String(t.check), CHECK_TONE[t.check] || 'grey'));
+        tl.appendChild(taskPlate(room, t, w));
+          if (t.check) tl.appendChild(pill((w.checkNames && w.checkNames[t.check]) || String(t.check), CHECK_TONE[t.check] || 'grey'));
         tl.appendChild(iconButton('file', w.readReport, function () { roomDo({ type: 'room:report', room: room.room, id: t.id }); }));
         var accept = iconButton('check', w.acceptTip, function () { roomDo({ type: 'room:accept', room: room.room, id: t.id }); }, t.phase === 'reported' ? 'green' : null);
         accept.disabled = t.phase !== 'reported';
