@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ElectronAPI, EnvConfig, LogEntry, ServerStatus, MonitorSnapshot } from "../types.js";
+import type { ShellAPI, EnvConfig, LogEntry, ServerStatus, MonitorSnapshot } from "../types.js";
 
-const api: ElectronAPI = {
+const api: ShellAPI = {
   startServer: () => ipcRenderer.invoke("server:start"),
   stopServer: () => ipcRenderer.invoke("server:stop"),
   restartServer: () => ipcRenderer.invoke("server:restart"),
@@ -45,4 +45,4 @@ const api: ElectronAPI = {
   openExternal: (url: string) => ipcRenderer.send("shell:open-external", url),
 };
 
-contextBridge.exposeInMainWorld("electronAPI", api);
+contextBridge.exposeInMainWorld("shellAPI", api);

@@ -77,28 +77,28 @@ export const TitleBar: React.FC<TitleBarProps> = ({ status, onOpenSettings }) =>
       {/* Window Controls */}
       <div className="flex items-center gap-1 no-drag">
         <button
-          onClick={() => window.electronAPI.minimizeWindow()}
+          onClick={() => window.shellAPI.minimizeWindow()}
           className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
           title={t("titlebar.minimize")}
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
         <button
-          onClick={() => window.electronAPI.hideToTray()}
+          onClick={() => window.shellAPI.hideToTray()}
           className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-white/10 text-slate-400 hover:text-cyan-400 transition-colors"
           title={t("titlebar.tray")}
         >
           <ArrowDownToLine className="w-3.5 h-3.5" />
         </button>
         <button
-          onClick={() => window.electronAPI.maximizeWindow()}
+          onClick={() => window.shellAPI.maximizeWindow()}
           className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
           title={t("titlebar.maximize")}
         >
           <Square className="w-3.5 h-3.5" />
         </button>
         <button
-          onClick={() => window.electronAPI.closeWindow()}
+          onClick={() => window.shellAPI.closeWindow()}
           className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-rose-500/20 hover:text-rose-400 text-slate-400 transition-colors"
           title={t("titlebar.close")}
         >

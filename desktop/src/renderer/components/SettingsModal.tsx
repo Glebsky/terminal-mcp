@@ -29,7 +29,7 @@ export function SettingsModal({ isOpen, onClose, onSaved, animation, onAnimation
     if (!isOpen) return;
     let cancelled = false;
     setLoading(true); setError(""); setSavedSuccess(false); setConfig(null); setShowKey(false);
-    void window.electronAPI.getConfig().then(value => { if (!cancelled) setConfig(value); }).catch(() => { if (!cancelled) setError(t("settings.loadError")); }).finally(() => { if (!cancelled) setLoading(false); });
+    void window.shellAPI.getConfig().then(value => { if (!cancelled) setConfig(value); }).catch(() => { if (!cancelled) setError(t("settings.loadError")); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const updateConfig = (value: EnvConfig) => { setConfig(value); setSavedSuccess(false); setError(""); };
@@ -37,18 +37,18 @@ export function SettingsModal({ isOpen, onClose, onSaved, animation, onAnimation
     event.preventDefault(); if (!config || saving) return;
     setSaving(true); setError(""); setSavedSuccess(false);
     try {
-      const result = await window.electronAPI.saveConfig(config);
+      const result = await window.shellAPI.saveConfig(config);
       if (result.success) { setSavedSuccess(true); onSaved(); }
       else setError(result.error || t("settings.saveError"));
     } catch { setError(t("settings.savePermissionsError")); }
     finally { setSaving(false); }
   };
   const selectFolder = async () => {
-    try { const selected = await window.electronAPI.selectFolder(); if (selected) setConfig(current => current ? { ...current, FILES_ROOT: selected } : current); setSavedSuccess(false); }
+    try { const selected = await window.shellAPI.selectFolder(); if (selected) setConfig(current => current ? { ...current, FILES_ROOT: selected } : current); setSavedSuccess(false); }
     catch { setError(t("settings.folderError")); }
   };
   const generateKey = async () => {
-    try { const token = await window.electronAPI.generateToken(); setConfig(current => current ? { ...current, MCP_API_KEY: token } : current); setSavedSuccess(false); }
+    try { const token = await window.shellAPI.generateToken(); setConfig(current => current ? { ...current, MCP_API_KEY: token } : current); setSavedSuccess(false); }
     catch { setError(t("settings.keyError")); }
   };
   return <Dialog open={isOpen} onOpenChange={open => { if (!open && !saving) onClose(); }}>

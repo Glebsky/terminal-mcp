@@ -1,13 +1,13 @@
-// Runs in the window of the shell before the page loads and gives the unchanged React interface the
-// window.electronAPI it was written for (SPEC-012 FR-1). The methods and events are those of
-// desktop/src/main/preload.ts: a method calls a command of the shell, an event arrives through listen.
+// Runs in the window of the shell before the page loads and gives the React interface its window.shellAPI
+// (SPEC-012 FR-1, SPEC-025 FR-3). The methods and events are those of ShellAPI in desktop/src/types.ts:
+// a method calls a command of the shell, an event arrives through listen.
 // tests/shell/bridge.test.mjs runs this file as it is; it has no build step.
 (function () {
   'use strict';
   var tauri = window.__TAURI__;
   var invoke = tauri.core.invoke;
 
-  // For the methods Electron sends without waiting for an answer: nothing is returned, and a
+  // For the methods that send without waiting for an answer: nothing is returned, and a
   // refusal of the shell does not become an unhandled rejection in the page.
   function send(command, args) {
     invoke(command, args).catch(function (error) { console.error(command, error); });
@@ -30,7 +30,7 @@
 
   function two(value) { return value < 10 ? '0' + value : String(value); }
 
-  // An entry made by the shell already has both; an entry without them gets them as Electron gives them.
+  // An entry made by the shell already has both; an entry without them gets them in the same form.
   function logEntry(entry) {
     var now = new Date();
     return Object.assign({
@@ -39,7 +39,7 @@
     }, entry);
   }
 
-  window.electronAPI = {
+  window.shellAPI = {
     startServer: function () { return invoke('server_start'); },
     stopServer: function () { return invoke('server_stop'); },
     restartServer: function () { return invoke('server_restart'); },
@@ -572,13 +572,13 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     });
   }
   function modesLoad() {
-    var api = window.electronAPI;
+    var api = window.shellAPI;
     if (!api || !api.getConfig) return;
     api.getConfig().then(function (cfg) { modesCfg = cfg; drawRooms(); }, function () {});
   }
   function modeApply(plan) {
     modePending = null;
-    var api = window.electronAPI;
+    var api = window.shellAPI;
     api.getConfig().then(function (cfg) {
       var next = Object.assign({}, cfg, modeConfig(plan.state));
       return api.saveConfig(next).then(function (res) {

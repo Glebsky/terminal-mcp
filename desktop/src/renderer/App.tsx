@@ -24,17 +24,17 @@ export const App = () => {
   const [tab, setTab] = useState<"logs" | "monitor">("monitor");
 
   useEffect(() => {
-    void window.electronAPI.getServerStatus().then(setStatus);
-    const unsubStatus = window.electronAPI.onStatusChange(setStatus);
-    const unsubLogs = window.electronAPI.onLog((log) => setLogs((prev) => [...prev.slice(-999), log]));
-    const unsubMonitor = window.electronAPI.onMonitoring(setSnapshot);
+    void window.shellAPI.getServerStatus().then(setStatus);
+    const unsubStatus = window.shellAPI.onStatusChange(setStatus);
+    const unsubLogs = window.shellAPI.onLog((log) => setLogs((prev) => [...prev.slice(-999), log]));
+    const unsubMonitor = window.shellAPI.onMonitoring(setSnapshot);
     return () => { unsubStatus(); unsubLogs(); unsubMonitor(); };
   }, []);
   useEffect(() => { if (status.state === "starting") setNeedsRestart(false); }, [status.state]);
   useEffect(() => {
     localStorage.setItem("mcp-terminal-monitoring", String(monitoring));
     setSnapshot(null);
-    void window.electronAPI.setMonitoring(monitoring);
+    void window.shellAPI.setMonitoring(monitoring);
   }, [monitoring]);
   useEffect(() => { if (status.state !== "running") setSnapshot(null); }, [status.state]);
 
@@ -46,7 +46,7 @@ export const App = () => {
       <main className="dashboard">
         {status.error && <div className="settings-alert settings-error" role="alert">{status.error}</div>}
         {needsRestart && <div className="settings-restart-note" role="status"><span>{t("app.restartNotice")}</span><Button size="sm" variant="ghost" onClick={() => setNeedsRestart(false)}>{t("app.dismiss")}</Button></div>}
-        <Controls status={status} onStart={() => void window.electronAPI.startServer()} onStop={() => void window.electronAPI.stopServer()} onRestart={() => void window.electronAPI.restartServer()} onOpenSettings={() => setIsSettingsOpen(true)} />
+        <Controls status={status} onStart={() => void window.shellAPI.startServer()} onStop={() => void window.shellAPI.stopServer()} onRestart={() => void window.shellAPI.restartServer()} onOpenSettings={() => setIsSettingsOpen(true)} />
         <NotionCard status={status}/>
         <div className="workspace-nav">
           <div className="workspace-tabs" role="tablist" aria-label={t("app.tabsLabel")}>
@@ -56,10 +56,10 @@ export const App = () => {
           <button className="monitor-toggle" onClick={toggleMonitor} aria-pressed={monitoring}>{monitoring ? <Pause size={13}/> : <Play size={13}/>} {monitoring ? t("app.pauseMonitoring") : t("app.enableMonitoring")}</button>
         </div>
         <div className="workspace-body">
-          {tab === "monitor" ? monitoring ? <Monitor snapshot={snapshot} status={status} animation={interfaceMotion}/> : <div className="monitor-paused liquid-glass-card"><Pause size={25}/><h2>{t("app.pausedTitle")}</h2><p>{t("app.pausedText")}</p><button className="liquid-glass-btn" onClick={toggleMonitor}>{t("app.enableMonitoring")}</button></div> : <LogViewer logs={logs} onClear={() => { setLogs([]); void window.electronAPI.clearLogs(); }}/>}
+          {tab === "monitor" ? monitoring ? <Monitor snapshot={snapshot} status={status} animation={interfaceMotion}/> : <div className="monitor-paused liquid-glass-card"><Pause size={25}/><h2>{t("app.pausedTitle")}</h2><p>{t("app.pausedText")}</p><button className="liquid-glass-btn" onClick={toggleMonitor}>{t("app.enableMonitoring")}</button></div> : <LogViewer logs={logs} onClear={() => { setLogs([]); void window.shellAPI.clearLogs(); }}/>}
         </div>
       </main>
-      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} onSaved={() => { setNeedsRestart(true); void window.electronAPI.getServerStatus().then(setStatus); }} animation={animation} onAnimationChange={setAnimation} backgroundAnimation={backgroundAnimation} onBackgroundAnimationChange={setBackgroundAnimation} reducedMotion={reducedMotion}/>
+      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} onSaved={() => { setNeedsRestart(true); void window.shellAPI.getServerStatus().then(setStatus); }} animation={animation} onAnimationChange={setAnimation} backgroundAnimation={backgroundAnimation} onBackgroundAnimationChange={setBackgroundAnimation} reducedMotion={reducedMotion}/>
     </div>
   );
 };

@@ -1,5 +1,5 @@
-// SPEC-012 AC2: shell/app/bridge.js gives the unchanged React interface the window.electronAPI it was written
-// for. The script runs here in a bare context with a stand-in for the globals Tauri injects into the page.
+// SPEC-012 AC2, SPEC-025 AC3: shell/app/bridge.js gives the React interface its window.shellAPI, and there is no
+// window.electronAPI. The script runs here in a bare context with a stand-in for the globals Tauri injects into the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -36,17 +36,18 @@ function load(replies = {}) {
   };
   const document = { addEventListener: (type, handler) => { handlers[type] = handler; } };
   vm.runInContext(source, vm.createContext({ window, document, crypto: globalThis.crypto, Date, Promise, console }));
-  return { api: window.electronAPI, calls, listeners, unlistened, handlers, gate, release: () => releaseListen() };
+  return { api: window.shellAPI, legacy: window.electronAPI, calls, listeners, unlistened, handlers, gate, release: () => releaseListen() };
 }
 
 const element = (...path) => ({ closest: (selector) => (path.includes(selector.slice(1)) ? {} : null) });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test('the bridge has exactly the methods of ElectronAPI and of the Electron preload', async () => {
-  const types = members(await fs.readFile(new URL('../../desktop/src/types.ts', import.meta.url), 'utf8'), 'export interface ElectronAPI {');
-  const preload = members(await fs.readFile(new URL('../../desktop/src/main/preload.ts', import.meta.url), 'utf8'), 'const api: ElectronAPI = {');
-  assert.deepEqual(preload, types);
-  assert.deepEqual(Object.keys(load().api).sort(), types);
+test('the bridge is window.shellAPI with exactly the 19 methods of ShellAPI, and window.electronAPI does not exist', async () => {
+  const types = members(await fs.readFile(new URL('../../desktop/src/types.ts', import.meta.url), 'utf8'), 'export interface ShellAPI {');
+  const { api, legacy } = load();
+  assert.equal(types.length, 19);
+  assert.deepEqual(Object.keys(api).sort(), types);
+  assert.equal(legacy, undefined);
 });
 
 test('every method goes to its own shell command with its arguments', async () => {

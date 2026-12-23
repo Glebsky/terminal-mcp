@@ -155,15 +155,15 @@ try {
   inPage = evaluate;
 
   await until('the interface in the page', () => evaluate(`document.getElementById('root')?.childElementCount > 0`));
-  check('interface loaded', await evaluate(`({ title: document.title, api: Object.keys(window.electronAPI ?? {}).length, text: document.body.innerText.length })`), true);
+  check('interface loaded', await evaluate(`({ title: document.title, api: Object.keys(window.shellAPI ?? {}).length, text: document.body.innerText.length })`), true);
   check('bridge has every method', report.checks['interface loaded'].value.api, report.checks['interface loaded'].value.api === 19);
-  const first = await evaluate(`window.electronAPI.getServerStatus()`);
+  const first = await evaluate(`window.shellAPI.getServerStatus()`);
   check('status before start', { state: first.state, port: first.port }, first.state === 'offline' && first.port === 31100);
-  const config = await evaluate(`window.electronAPI.getConfig()`);
+  const config = await evaluate(`window.shellAPI.getConfig()`);
   check('settings are the pilot profile', { PORT: config.PORT, ALLOWED_HOSTS: config.ALLOWED_HOSTS, root: config.FILES_ROOT.startsWith(folder) ? '<temporary folder>' : config.FILES_ROOT }, config.PORT === '31100' && config.FILES_ROOT.startsWith(folder));
-  check('settings saved', await evaluate(`window.electronAPI.saveConfig({ PORT: '${serverPort}', ALLOWED_HOSTS: 'localhost:${serverPort};127.0.0.1:${serverPort}' })`), true);
-  await evaluate(`(window.__seen = { logs: [], states: [], snapshots: 0 }, window.electronAPI.onLog((entry) => window.__seen.logs.push(entry.message)), window.electronAPI.onStatusChange((status) => window.__seen.states.push(status.state)), window.electronAPI.onMonitoring(() => window.__seen.snapshots++), true)`);
-  check('start accepted', await evaluate(`window.electronAPI.startServer()`), true);
+  check('settings saved', await evaluate(`window.shellAPI.saveConfig({ PORT: '${serverPort}', ALLOWED_HOSTS: 'localhost:${serverPort};127.0.0.1:${serverPort}' })`), true);
+  await evaluate(`(window.__seen = { logs: [], states: [], snapshots: 0 }, window.shellAPI.onLog((entry) => window.__seen.logs.push(entry.message)), window.shellAPI.onStatusChange((status) => window.__seen.states.push(status.state)), window.shellAPI.onMonitoring(() => window.__seen.snapshots++), true)`);
+  check('start accepted', await evaluate(`window.shellAPI.startServer()`), true);
   await until('server:ready in the page', () => evaluate(`window.__seen.states.includes('running')`), 40000);
   const health = await fetch(`http://127.0.0.1:${serverPort}/health`);
   check('/health', { status: health.status, body: (await health.text()).slice(0, 200) }, health.status === 200);
@@ -178,7 +178,7 @@ try {
 
   // R2c in the window: one authorized stateless request from outside, then what the block shows.
   // The key stays in this process and is never printed.
-  const key = await evaluate(`window.electronAPI.getConfig().then((config) => config.MCP_API_KEY)`);
+  const key = await evaluate(`window.shellAPI.getConfig().then((config) => config.MCP_API_KEY)`);
   const call = await fetch(`http://127.0.0.1:${serverPort}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${key}` },
@@ -196,7 +196,7 @@ try {
   if (secondCode === 'still running') second.kill();
   check('second start ends and makes no second window', { exit: secondCode, pages: (await pages()).length }, secondCode !== 'still running' && (await pages()).length === 1);
 
-  await evaluate(`(window.electronAPI.closeWindow(), true)`);
+  await evaluate(`(window.shellAPI.closeWindow(), true)`);
   const code = await Promise.race([exited, delay(15000, 'still running')]);
   check('closing the window ends the program', code, code === 0);
   check('the port is free after the exit', await portOpen(serverPort), !(await portOpen(serverPort)));

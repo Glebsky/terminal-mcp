@@ -54,7 +54,7 @@ export function TunnelSettings({ config, onChange }: { config: EnvConfig; onChan
       </div>}
       {config.TUNNEL_PROVIDER === "cloudflare" && config.CLOUDFLARE_MODE === "quick" && <div className="settings-alert mt-3"><AlertTriangle/><p>{t("tunnel.quickWarning")}</p></div>}
       {config.TUNNEL_PROVIDER === "localtunnel" && <div className="settings-alert mt-3"><AlertTriangle/><p>{t("tunnel.localtunnelWarning")}</p></div>}
-      {provider.docs && <Button variant="ghost" size="sm" className="mt-2" onClick={() => window.electronAPI.openExternal(provider.docs)}><ExternalLink/> {t("tunnel.docs")}</Button>}
+      {provider.docs && <Button variant="ghost" size="sm" className="mt-2" onClick={() => window.shellAPI.openExternal(provider.docs)}><ExternalLink/> {t("tunnel.docs")}</Button>}
       <p className="settings-note">{t("tunnel.note")}</p>
     </div>
   </section>;

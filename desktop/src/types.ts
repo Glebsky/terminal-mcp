@@ -91,7 +91,7 @@ export interface EnvConfig {
   ACCESS_TOKENS: string;
 }
 
-export interface ElectronAPI {
+export interface ShellAPI {
   // Server Management
   startServer: () => Promise<{ success: boolean; error?: string }>;
   stopServer: () => Promise<{ success: boolean }>;
@@ -125,6 +125,6 @@ export interface ElectronAPI {
 
 declare global {
   interface Window {
-    electronAPI: ElectronAPI;
+    shellAPI: ShellAPI;
   }
 }
