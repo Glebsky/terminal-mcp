@@ -947,3 +947,60 @@ async fn a_room_that_cannot_be_saved_says_unsaved_and_goes_on_in_memory() {
         "the audit does not tell ROOM_SAVE_FAILED"
     );
 }
+
+/// AC24 (FR-27): the result, the reason and the feed stay after a restart.
+#[tokio::test]
+async fn the_result_the_reason_and_the_feed_survive_a_restart() {
+    let profile = Profile::new("persist-result");
+    let mut s = profile.start(T0).await;
+    let a = s.token("res-a").await;
+    let b = s.token("res-b").await;
+    let (room, code_a) = s.open(&a, GOAL).await;
+    let code_b = s.invite(room, &b, "QA").await;
+    s.call(&a, "room_join", json!({ "code": code_a }))
+        .await
+        .expect("the coordinator joins");
+    s.call(&b, "room_join", json!({ "code": code_b }))
+        .await
+        .expect("B joins");
+    s.call(
+        &a,
+        "room_assign",
+        json!({ "room": room, "id": 1, "to": b.name, "brief": BRIEF }),
+    )
+    .await
+    .expect("assign");
+    s.call(&b, "room_ack", json!({ "room": room, "id": 1 }))
+        .await
+        .expect("ack");
+    s.call(
+        &b,
+        "room_report",
+        json!({ "room": room, "id": 1, "body": BODY, "status": "failed", "reason": "reason-5c7e" }),
+    )
+    .await
+    .expect("report");
+    s.kill().await;
+
+    let mut s = profile.start(T0).await;
+    let rooms = s.list().await.to_string();
+    assert!(rooms.contains("reason-5c7e"), "the reason: {rooms}");
+    assert!(
+        rooms.contains("\"result\":\"failed\""),
+        "the result: {rooms}"
+    );
+    let feed = s
+        .control(json!({ "type": "room:feed", "room": room, "after": 0 }))
+        .await;
+    let rows = feed["feed"].as_array().expect("rows");
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "report" && r["status"] == "failed"),
+        "the feed: {feed}"
+    );
+    assert!(
+        feed["last"].as_u64() >= Some(3),
+        "the numbering goes on: {feed}"
+    );
+    s.stop().await;
+}

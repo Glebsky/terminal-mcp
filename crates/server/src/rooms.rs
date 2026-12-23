@@ -436,6 +436,8 @@ struct OwnerMsg {
     heard: bool,
 }
 const FEED_MAX: usize = 500;
+/// The last lines of the feed that a restart keeps (rooms-4 FR-27).
+const FEED_SAVED: usize = 200;
 const SAY_MAX: usize = 2048;
 
 struct Member {
@@ -1178,6 +1180,10 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "task_paths": entry.task_paths.iter().map(|(w, p)| json!({ "work": w, "paths": p })).collect::<Vec<_>>(),
         "stalled": entry.stalled.iter().collect::<Vec<_>>(),
         "checks": entry.checks, "auto_accept": entry.auto_accept,
+        "results": entry.results.iter().map(|(id, r)| (id.to_string(), json!(r))).collect::<Map<String, Value>>(),
+        "reasons": entry.reasons.iter().map(|(id, r)| (id.to_string(), json!(r))).collect::<Map<String, Value>>(),
+        "feed_seq": entry.feed_seq,
+        "feed": entry.feed.iter().skip(entry.feed.len().saturating_sub(FEED_SAVED)).map(|f| json!({ "n": f.n, "at": f.at, "kind": f.kind, "from": f.from, "to": f.to, "task": f.task, "text": f.text })).collect::<Vec<_>>(),
         "check_state": entry.check_state.iter().map(|(id, s)| (id.to_string(), json!(s))).collect::<Map<String, Value>>(),
         "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked, "keys": p.keys, "folder": p.folder })).collect::<Vec<_>>(),
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
@@ -1337,6 +1343,49 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
         })
         .unwrap_or_default();
     let auto_accept = v["auto_accept"].as_bool().unwrap_or(false);
+    // FR-27: the result, the reason and the feed outlive a restart.
+    let text_map = |key: &str| -> BTreeMap<u64, String> {
+        v[key]
+            .as_object()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|(id, s)| Some((id.parse().ok()?, s.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let results = text_map("results");
+    let reasons = text_map("reasons");
+    let feed: Vec<FeedItem> = v["feed"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some(FeedItem {
+                        n: x["n"].as_u64()?,
+                        at: x["at"].as_u64().unwrap_or(0),
+                        kind: match x["kind"].as_str()? {
+                            "assign" => "assign",
+                            "ack" => "ack",
+                            "report" => "report",
+                            "owner" => "owner",
+                            _ => "member",
+                        },
+                        from: x["from"].as_str().unwrap_or_default().to_owned(),
+                        to: x["to"].as_str().unwrap_or_default().to_owned(),
+                        task: x["task"].as_u64().unwrap_or(0),
+                        text: x["text"].as_str().unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let feed_seq = v["feed_seq"]
+        .as_u64()
+        .unwrap_or(0)
+        .max(feed.last().map_or(0, |f| f.n));
     // A check that was running when the server stopped did not end: it is not_run, never passed.
     let check_state: BTreeMap<u64, String> = v["check_state"]
         .as_object()
@@ -1453,10 +1502,10 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             touched: v["touched_ms"].as_u64()?,
             seq,
             member_events,
-            feed: Vec::new(),
-            feed_seq: 0,
-            results: BTreeMap::new(),
-            reasons: BTreeMap::new(),
+            feed,
+            feed_seq,
+            results,
+            reasons,
             owner_msgs: Vec::new(),
             seen_seq,
             empty_waits: BTreeMap::new(),
