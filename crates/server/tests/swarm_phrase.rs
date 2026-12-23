@@ -236,7 +236,7 @@ async fn a_code_is_made_of_two_words_and_four_digits() {
 }
 
 /// FR-11: a chat names itself after the code, `<code> ClickUp`; the same name twice becomes `ClickUp 2`; with no
-/// name it is `Чат`; a name is plain text of 24 signs at most.
+/// name it is `Чат`; a name is plain text of 40 signs at most and may carry the model, `ClickUp (Sonnet 5.5)` (rooms-4 FR-13).
 #[tokio::test]
 async fn a_chat_names_itself_after_the_code() {
     let profile = Profile::new("phrase-names");
@@ -257,6 +257,7 @@ async fn a_chat_names_itself_after_the_code() {
         "ClickUp",
         "",
         "<b>Cursor</b> with a very long tail that goes on and on",
+        "ClickUp (Sonnet 5.5)",
     ] {
         s.call(
             &me,
@@ -281,8 +282,12 @@ async fn a_chat_names_itself_after_the_code() {
     assert_eq!(names[0], "ClickUp", "{names:?}");
     assert_eq!(names[1], "ClickUp 2", "{names:?}");
     assert_eq!(names[2], "Чат", "{names:?}");
+    assert_eq!(
+        names[4], "ClickUp (Sonnet 5.5)",
+        "the service and the model: {names:?}"
+    );
     assert!(
-        names[3].chars().count() <= 24 && !names[3].contains('<'),
+        names[3].chars().count() <= 40 && !names[3].contains('<'),
         "{names:?}"
     );
     assert!(

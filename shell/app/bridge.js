@@ -399,7 +399,8 @@ Object.assign(RWORDS.ru, { checks: 'Команды проверки, по одн
 Object.assign(RWORDS.en, { phraseTitle: 'Phrases for the chats. Copy them as many times as you need: they work while the room is open.', phraseCopied: 'Copied', handoffTitle: 'Pass a part of a report to another member (optional)', handoffHelp: 'Takes a piece of one member report and gives it to another as a new task. Pick the source task, who gets it, the number of the new task, what to do, and the exact quote from the report.', brief: 'What the receiver must do', excerpt: 'Quote from the report to pass on (exactly as in the report)', review: 'Show it to me first, before it is sent' });
 Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копируйте сколько угодно раз: они работают, пока комната открыта.', phraseCopied: 'Скопировано', handoffTitle: 'Передать часть отчёта другому участнику (необязательно)', handoffHelp: 'Берёт кусок отчёта одного участника и отдаёт другому как новую задачу. Выберите задачу-источник, кому передать, номер новой задачи, что нужно сделать и точную цитату из отчёта.', brief: 'Что должен сделать получатель', excerpt: 'Цитата из отчёта, которую передать (точно, как в отчёте)', review: 'Сначала показать мне, потом отправить' });
 Object.assign(RWORDS.ru, { sub: 'Чаты вместе работают над одной задачей', swarmHint: 'Один чат раздаёт задачи, остальные делают', subagentsHint: 'Помощники на API-ключах работают сами', tableHint: 'Чаты договариваются друг с другом напрямую', advanced: 'Дополнительно', advHint: 'Для старта не нужно: кто координатор, имена ролей, лимит чатов, проверка результата.', checksLabel: 'Проверка результата', checks: 'cargo test', checksHint: 'Команды, по одной в строке. Сервер сам запустит их после отчёта участника, и «готово» не принимается на слово. Можно оставить пустым.', coordHint: 'Сюда пишите задачу', membersHint: 'Одна фраза на все остальные чаты', showText: 'Показать текст', hideText: 'Скрыть текст', phrasesMissing: 'Фразы этой комнаты не сохранились: она открыта до обновления. Откройте новую.', noTasks: 'Задач пока нет. Напишите задачу в чат координатора: он раздаст её участникам.', readReport: 'Прочитать отчёт', acceptTip: 'Принять результат', closeTip: 'Закрыть комнату', revokeTip: 'Отозвать место', chatsWord: 'Чатов', closedPill: 'закрыта', phases: { assigned: 'выдано', received: 'в работе', reported: 'отчёт сдан', accepted: 'принято' }, checkNames: { passed: 'проверка пройдена', failed: 'проверка не пройдена', running: 'проверяется', not_run: 'не запускалась' }, inviteTitle: 'Пригласить по токену', inviteHint: 'Для чатов с именным токеном. Обычным чатам хватает фраз.', handoffBad: 'Не получилось передать: участник не отметил эту часть отчёта к передаче, или цитата не совпадает с ней дословно.' });
-Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'One chat hands out tasks, the others do them', subagentsHint: 'Helpers on API keys work on their own', tableHint: 'Chats agree with each other directly', advanced: 'More', advHint: 'Not needed to start: who is the coordinator, role names, limit of chats, check of the result.', checksLabel: 'Check of the result', checks: 'cargo test', checksHint: 'Commands, one per line. The server runs them after a report, so "done" is not taken on trust. May stay empty.', coordHint: 'Write the task here', membersHint: 'One phrase for all the other chats', showText: 'Show the text', hideText: 'Hide the text', phrasesMissing: 'The phrases of this room are not kept: it was opened before the update. Open a new one.', noTasks: 'No tasks yet. Write the task in the chat of the coordinator: it hands it to the members.', readReport: 'Read the report', acceptTip: 'Accept the result', closeTip: 'Close the room', revokeTip: 'Revoke the seat', chatsWord: 'Chats', closedPill: 'closed', phases: { assigned: 'assigned', received: 'in work', reported: 'report in', accepted: 'accepted' }, checkNames: { passed: 'check passed', failed: 'check failed', running: 'checking', not_run: 'not run' }, inviteTitle: 'Invite by a token', inviteHint: 'For chats with a named token. Plain chats only need the phrases.', handoffBad: 'Could not pass it on: the member did not mark this part of the report for passing, or the quote does not match it word for word.' });  var roomsOpen = false;
+Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'One chat hands out tasks, the others do them', subagentsHint: 'Helpers on API keys work on their own', tableHint: 'Chats agree with each other directly', advanced: 'More', advHint: 'Not needed to start: who is the coordinator, role names, limit of chats, check of the result.', checksLabel: 'Check of the result', checks: 'cargo test', checksHint: 'Commands, one per line. The server runs them after a report, so "done" is not taken on trust. May stay empty.', coordHint: 'Write the task here', membersHint: 'One phrase for all the other chats', showText: 'Show the text', hideText: 'Hide the text', phrasesMissing: 'The phrases of this room are not kept: it was opened before the update. Open a new one.', noTasks: 'No tasks yet. Write the task in the chat of the coordinator: it hands it to the members.', readReport: 'Read the report', acceptTip: 'Accept the result', closeTip: 'Close the room', revokeTip: 'Revoke the seat', chatsWord: 'Chats', closedPill: 'closed', phases: { assigned: 'assigned', received: 'in work', reported: 'report in', accepted: 'accepted' }, checkNames: { passed: 'check passed', failed: 'check failed', running: 'checking', not_run: 'not run' }, inviteTitle: 'Invite by a token', inviteHint: 'For chats with a named token. Plain chats only need the phrases.', handoffBad: 'Could not pass it on: the member did not mark this part of the report for passing, or the quote does not match it word for word.' });Object.assign(RWORDS.ru, { taskLabel: 'Задача сразу', taskPlaceholder: 'Задача сразу (необязательно): координатор получит её вместе с фразой и раздаст участникам по мере их входа', taskIntro: '\n\nЗадача от владельца (она уже у тебя, ждать её от человека не нужно): ', taskOutro: '\nРаздай её участникам через room_assign по мере их входа: сначала посмотри room_board, каждому вошедшему без задания дай часть. Пока заняты не все места, жди через room_wait и снова смотри доску.', noModel: 'модель не указана', freeSeat: 'Место ждёт чат', chatName: 'Чат' });
+Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task right away (optional): the coordinator gets it with the phrase and hands it out as the members join', taskIntro: '\n\nTask from the owner (you already have it, do not wait for it from the human): ', taskOutro: '\nHand it to the members with room_assign as they join: read room_board first, give a part to every member that joined and has none. While not all seats are taken, wait with room_wait and read the board again.', noModel: 'model not given', freeSeat: 'Waiting for a chat', chatName: 'Chat' });  var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
   var roomNote = '';
@@ -407,6 +408,12 @@ Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'O
   var roomReport = null;
   var roomWaiting = {};
   var roomPhrases = [];
+  var roomTask = '';
+  function roomTaskTail() {
+    var text = roomTask;
+    roomTask = '';
+    return text ? rwords().taskIntro + text + rwords().taskOutro : '';
+  }
   var modesCfg = null;
   var modePending = null;
   // SPEC-021-rooms-2 FR-10: the three modes of agents, their cards and what a switch does. No DOM here;
@@ -534,7 +541,7 @@ Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'O
         roomNote = '';
         if (answer.code && !answer.phrase) roomCode = String(answer.code);
         if (answer.phrase) {
-          roomPhrases = [{ role: rwords().coordLabel, phrase: String(answer.phrase) }].concat(answer.members && answer.members.phrase ? [{ role: rwords().membersLabel, phrase: String(answer.members.phrase) }] : [], (answer.roles || []).map(function (r) {
+          roomPhrases = [{ role: rwords().coordLabel, phrase: String(answer.phrase) + roomTaskTail() }].concat(answer.members && answer.members.phrase ? [{ role: rwords().membersLabel, phrase: String(answer.members.phrase) }] : [], (answer.roles || []).map(function (r) {
             return { role: String(r.role), phrase: String(r.phrase) };
           }));
           if (answer.room) savePhrases(answer.room, roomPhrases);
@@ -745,7 +752,46 @@ Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'O
       into.appendChild(item);
     });
   }
-  function tokenSelect(byPhrase) {
+  var BRANDS = [[/claude|anthropic/i, '#d97757', 0], [/chatgpt|gpt|openai/i, '#10a37f', 0], [/clickup/i, '#7b68ee', 0], [/cursor/i, '#b8c0cc', 1], [/gemini|bard/i, '#4285f4', 0], [/copilot/i, '#8957e5', 0], [/deepseek/i, '#4d6bfe', 0], [/grok/i, '#d0d7de', 1], [/perplexity/i, '#20b8cd', 0], [/mistral/i, '#fa5310', 0]];
+  function agentParts(raw) {
+    var m = /^(.*?)\s*\((.*)\)\s*(\d*)$/.exec(String(raw || '').trim());
+    if (!m) return { service: String(raw || '').trim(), model: '' };
+    return { service: (m[1] + (m[3] ? ' ' + m[3] : '')).trim(), model: m[2].trim() };
+  }
+  function agentLook(service) {
+    for (var i = 0; i < BRANDS.length; i += 1) if (BRANDS[i][0].test(service)) return { color: BRANDS[i][1], dark: !!BRANDS[i][2] };
+    var hue = 0;
+    for (var k = 0; k < service.length; k += 1) hue = (hue * 31 + service.charCodeAt(k)) % 360;
+    return { color: service ? 'hsl(' + hue + ',52%,52%)' : 'rgba(255,255,255,.18)', dark: false };
+  }
+  function avatar(service, size) {
+    var look = agentLook(service);
+    var face = element('div', 'width:' + size + 'px;height:' + size + 'px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:' + Math.round(size * 0.44) + 'px;color:' + (look.dark ? '#0b0d12' : '#fff') + ';background:' + look.color + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.25),0 2px 8px rgba(0,0,0,.35)', (service || '?').charAt(0).toUpperCase());
+    return face;
+  }
+  function agentCard(m, room, w, stateWords) {
+    var p = agentParts(m.name);
+    var isCoord = m.role === 'coordinator';
+    var item = element('div', SUB + ';display:flex;align-items:center;gap:10px;min-width:0' + (m.state === 'revoked' ? ';opacity:.5' : ''));
+    var face = element('div', 'position:relative;flex:none');
+    face.appendChild(avatar(p.service, 38));
+    if (isCoord) {
+      var crown = element('div', 'position:absolute;right:-4px;bottom:-4px;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#1c2230;color:#71DEB1;box-shadow:0 0 0 1px rgba(113,222,177,.5)');
+      crown.appendChild(ico('crown', 11));
+      face.appendChild(crown);
+    }
+    item.appendChild(face);
+    var text = element('div', 'flex:1;min-width:0');
+    text.appendChild(element('div', 'font-weight:600;word-break:break-word', p.service || w.freeSeat));
+    if (p.service) text.appendChild(muted(p.model || w.noModel));
+    var tags = line('margin-top:5px;flex-wrap:wrap;gap:5px');
+    tags.appendChild(pill(isCoord ? w.coordLabel : String(m.role), isCoord ? 'green' : 'blue'));
+    tags.appendChild(pill(stateWords[m.state] || String(m.state), SEAT_TONE[m.state] || 'grey'));
+    text.appendChild(tags);
+    item.appendChild(text);
+    if (m.token && m.state !== 'revoked' && !room.closed) item.appendChild(iconButton('userOff', w.revokeTip, function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); }));
+    return item;
+  }  function tokenSelect(byPhrase) {
     var select = element('select', FIELD);
     if (byPhrase) { var none = element('option', '', rwords().byPhrase); none.value = ''; select.appendChild(none); }
     roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });
@@ -821,7 +867,12 @@ Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'O
     var checks = element('textarea', FIELD + ';min-height:54px;resize:vertical');
     checks.placeholder = w.checks;
     checks.maxLength = 3000;
+    var task = element('textarea', FIELD + ';min-height:54px;resize:vertical;width:100%;box-sizing:border-box;margin-top:10px');
+    task.placeholder = w.taskPlaceholder;
+    task.title = w.taskLabel;
+    task.maxLength = 1500;
     var open = primaryButton('plus', w.open, function () {
+      roomTask = task.value.trim();
       roomDo(roomFrame(goal.value, names.value, count.value, lang, coordinator.value, checks.value));
     });
     open.disabled = !canOpen;
@@ -829,6 +880,7 @@ Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'O
     form.appendChild(goal);
     form.appendChild(open);
     fresh.appendChild(form);
+    fresh.appendChild(task);
     var adv = fold('adv', 'sliders', w.advanced, w.advHint);
     var advBody = element('div', 'display:flex;flex-wrap:wrap;gap:10px');
     advBody.appendChild(labelled(w.coordLabel, coordinator));
@@ -867,14 +919,13 @@ Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'O
         else card.appendChild(muted(w.phrasesMissing, 'margin-top:8px'));
       }
 
-      // members
-      (room.members || []).forEach(function (m, at) {
-        var seat = line('margin-top:8px');
-        seat.appendChild(dot(SEAT_TONE[m.state] || 'grey'));
-        seat.appendChild(element('div', 'flex:1;min-width:0;word-break:break-word', lines.members[at]));
-        if (m.token && m.state !== 'revoked' && !room.closed) seat.appendChild(iconButton('userOff', w.revokeTip, function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); }));
-        card.appendChild(seat);
-      });
+      // members: a card with an avatar for each chat, the service and the model it gave itself
+      if ((room.members || []).length) {
+        var grid = element('div', 'display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;margin-top:10px');
+        var stateWords = roomText(String(document.documentElement.lang || 'ru'));
+        (room.members || []).forEach(function (m) { grid.appendChild(agentCard(m, room, w, stateWords)); });
+        card.appendChild(grid);
+      }
       var freeText = lines.free.concat(room.more ? [w.noLimit] : []);
       if (freeText.length && !room.closed) card.appendChild(muted(w.free + ': ' + freeText.join(', '), 'margin-top:8px'));
       (room.handoffs || []).forEach(function (h) {

@@ -100,7 +100,7 @@ const NEXT_CLOSED: &str = "next: комната закрыта, останови
 const NEXT_KEEPALIVE: &str = "next: новых событий пока нет, продолжить ожидание через room_wait";
 const NEXT_PARK_LIMIT: &str = "next: долго нет событий, завершить ход";
 /// SPEC-021-rooms-4 FR-10: a coordinator with no task yet waits for the task of the human, written in its own chat.
-const NEXT_COORD_IDLE: &str = "next: скажи человеку в этом чате, что ты в комнате и ждёшь его задачу, и заверши ход (участники ждут сами, room_wait сейчас не нужен); получив задачу, прочитай room_board, раздай её участникам через room_assign и жди событий через room_wait";
+const NEXT_COORD_IDLE: &str = "next: если задачи от человека у тебя ещё нет, скажи ему в этом чате, что ты в комнате и ждёшь его задачу, и заверши ход (участники ждут сами); если задача уже есть (в твоей фразе или в чате), прочитай room_board, раздай её участникам через room_assign и жди событий через room_wait";
 
 /// SPEC-021-rooms-4 FR-9: the name of a room whose owner left the goal empty.
 fn room_name(number: u64, lang: &str) -> String {
@@ -197,30 +197,30 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     if tag.starts_with("en") {
         if is_coord {
             format!(
-                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another). Then follow the next: line on every step: tell the human in this chat that you are in the room and wait for their task; when it comes, split it between the members with room_assign and call room_wait until it answers CLOSED."
+                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space your service and model, like: ClickUp (Sonnet 5.5)). Then follow the next: line on every step: tell the human in this chat that you are in the room and wait for their task; when it comes, split it between the members with room_assign and call room_wait until it answers CLOSED."
             )
         } else {
             format!(
-                "Join the agent room for role \"{role}\": call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+                "Join the agent room for role \"{role}\": call room_join right now with code {code} (add after a space your service and model, like: ClickUp (Sonnet 5.5)). Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
             )
         }
     } else if tag.starts_with("uk") {
         if is_coord {
             format!(
-                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший). Далі на кожному кроці дотримуйся рядка next: скажи людині в цьому чаті, що ти в кімнаті, і чекай її задачу; отримавши, роздай частини учасникам через room_assign і викликай room_wait до відповіді CLOSED."
+                "Увійди до кімнати агентів як координатор: одразу виклич room_join з кодом {code} (допиши через пробіл свій сервіс і модель, наприклад: ClickUp (Sonnet 5.5)). Далі на кожному кроці дотримуйся рядка next: скажи людині в цьому чаті, що ти в кімнаті, і чекай її задачу; отримавши, роздай частини учасникам через room_assign і викликай room_wait до відповіді CLOSED."
             )
         } else {
             format!(
-                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+                "Увійди до кімнати агентів на роль «{role}»: одразу виклич room_join з кодом {code} (допиши через пробіл свій сервіс і модель, наприклад: ClickUp (Sonnet 5.5)). Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
             )
         }
     } else if is_coord {
         format!(
-            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой). Дальше на каждом шаге следуй строке next: скажи человеку в этом чате, что ты в комнате, и жди его задачу; получив её, раздай части участникам через room_assign и вызывай room_wait до ответа CLOSED."
+            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел свой сервис и модель, например: ClickUp (Sonnet 5.5)). Дальше на каждом шаге следуй строке next: скажи человеку в этом чате, что ты в комнате, и жди его задачу; получив её, раздай части участникам через room_assign и вызывай room_wait до ответа CLOSED."
         )
     } else {
         format!(
-            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов на роль «{role}»: сразу вызови room_join с кодом {code} (допиши через пробел свой сервис и модель, например: ClickUp (Sonnet 5.5)). Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     }
 }
@@ -265,18 +265,18 @@ fn split_code(raw: &str) -> (String, String) {
     (code, parts.collect::<Vec<_>>().join(" "))
 }
 
-/// The name a chat gave itself: letters, digits, spaces and `-._`, at most 24 signs; `Чат` when nothing is left.
+/// The name a chat gave itself, the service and the model (`ClickUp (Sonnet 5.5)`): letters, digits, spaces, `-._()`, at most 40 signs; `Чат` when nothing is left.
 fn sanitize_label(raw: &str) -> String {
     let kept: String = raw
         .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_'))
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '_' | '(' | ')'))
         .collect();
     let name: String = kept
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
-        .take(24)
+        .take(40)
         .collect();
     let name = name.trim().to_owned();
     if name.is_empty() {
@@ -325,15 +325,15 @@ fn members_phrase(code: &str, lang: &str) -> String {
     let tag = lang.trim().to_ascii_lowercase();
     if tag.starts_with("en") {
         format!(
-            "Join the agent room as a member: call room_join right now with code {code} (add after a space the service you run in: ClickUp, Claude, ChatGPT, Cursor or another); the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
+            "Join the agent room as a member: call room_join right now with code {code} (add after a space your service and model, like: ClickUp (Sonnet 5.5)); the server gives you the next free role. Then follow the next: line on every step and call room_wait until it answers CLOSED, without asking the human unnecessarily."
         )
     } else if tag.starts_with("uk") {
         format!(
-            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code} (допиши через пробіл, з якого ти сервісу: ClickUp, Claude, ChatGPT, Cursor або інший); вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
+            "Увійди до кімнати агентів учасником: одразу виклич room_join з кодом {code} (допиши через пробіл свій сервіс і модель, наприклад: ClickUp (Sonnet 5.5)); вільну роль сервер призначить сам. Далі на кожному кроці дотримуйся рядка next: і викликай room_wait до відповіді CLOSED, не звертаючись до людини без потреби."
         )
     } else {
         format!(
-            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code} (допиши через пробел, из какого ты сервиса: ClickUp, Claude, ChatGPT, Cursor или другой); свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
+            "Войди в комнату агентов участником: сразу вызови room_join с кодом {code} (допиши через пробел свой сервис и модель, например: ClickUp (Sonnet 5.5)); свободную роль сервер назначит сам. Дальше на каждом шаге следуй строке next: и вызывай room_wait до ответа CLOSED, не обращаясь к человеку без нужды."
         )
     }
 }
