@@ -527,9 +527,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   function roomBusy() {
     var panel = document.getElementById('mcp-rooms');
     if (!panel) return false;
-    var fields = panel.querySelectorAll('input,textarea');
-    for (var i = 0; i < fields.length; i += 1) if (String(fields[i].value || '') !== '' && fields[i].type !== 'checkbox') return true;
-    return false;
+    var on = document.activeElement;
+    return !!(on && panel.contains(on) && /^(INPUT|TEXTAREA|SELECT)$/.test(on.tagName) && on.type !== 'checkbox' && on.type !== 'button');
   }
   function roomWatch() {
     if (roomTimer || typeof setInterval !== 'function') return;
@@ -926,6 +925,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   function drawRooms() {    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
     var old = document.getElementById('mcp-rooms');
     var keepTop = old ? old.scrollTop : 0;
+    var keepFields = [];
+    if (old) [].forEach.call(old.querySelectorAll('input,textarea'), function (f) { if (f.type !== 'checkbox' && f.value) keepFields.push([f.tagName + '|' + f.placeholder, f.value]); });
     if (old) old.remove();
     if (!roomsOpen) { showDashboard(); markRoomsButton(); return; }
     var w = rwords();
@@ -1165,6 +1166,10 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     });
     mountRooms(veil);
     veil.scrollTop = keepTop;
+    keepFields.forEach(function (kv) {
+      var same = [].filter.call(veil.querySelectorAll('input,textarea'), function (f) { return f.tagName + '|' + f.placeholder === kv[0] && !f.value; });
+      if (same.length) same[0].value = kv[1];
+    });
     markRoomsButton();
   }
   function roomAnswer(message) {
