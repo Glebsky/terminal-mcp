@@ -2836,7 +2836,7 @@ impl Rooms {
                                 InviteTarget::Role(role) => vec![role.clone()],
                                 _ => Vec::new(),
                             }).collect::<Vec<_>>(),
-                            "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase) })).collect::<Vec<_>>(),
+                            "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase), "check": entry.check_state.get(&t.id.0) })).collect::<Vec<_>>(),
                             "handoffs": view.handoffs.iter().map(|h| json!({
                                 "next": h.next.0, "source": h.source.0, "to": name(h.to),
                                 "state": grant(h.state),

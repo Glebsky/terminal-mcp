@@ -202,3 +202,28 @@ async fn a_check_cut_short_by_a_restart_is_not_run() {
     board_with(&mut s, &me, pc, "not_run").await;
     s.stop().await;
 }
+
+/// AC10 (FR-11): the list of rooms gives the owner the state of the check of each task, and never the text of a
+/// report.
+#[tokio::test]
+async fn the_owner_sees_the_state_of_the_check_in_the_list_of_rooms() {
+    let profile = Profile::new("checks-owner-list");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+
+    let (room, pc, pm) = seated(&mut s, &me, json!({ "checks": ["exit 1"] })).await;
+    finished(&mut s, &me, pc, pm, "all green report-77cd").await;
+    board_with(&mut s, &me, pc, "failed").await;
+    let list = s.control(json!({ "type": "room:list" })).await;
+    let rooms = list["rooms"].as_array().expect("rooms");
+    let row = rooms
+        .iter()
+        .find(|r| r["room"].as_u64() == Some(room))
+        .expect("the room is listed");
+    assert_eq!(row["tasks"][0]["check"], "failed", "{list}");
+    assert!(
+        !list.to_string().contains("report-77cd"),
+        "no text of the report: {list}"
+    );
+    s.stop().await;
+}

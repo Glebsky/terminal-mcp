@@ -398,7 +398,8 @@ Object.assign(RWORDS.en, { checks: 'Check commands, one per line (optional): the
 Object.assign(RWORDS.ru, { checks: 'Команды проверки, по одной в строке (необязательно): сервер запускает их после каждого отчёта' });
 Object.assign(RWORDS.en, { phraseTitle: 'Phrases for the chats. Copy them as many times as you need: they work while the room is open.', phraseCopied: 'Copied', handoffTitle: 'Pass a part of a report to another member (optional)', handoffHelp: 'Takes a piece of one member report and gives it to another as a new task. Pick the source task, who gets it, the number of the new task, what to do, and the exact quote from the report.', brief: 'What the receiver must do', excerpt: 'Quote from the report to pass on (exactly as in the report)', review: 'Show it to me first, before it is sent' });
 Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копируйте сколько угодно раз: они работают, пока комната открыта.', phraseCopied: 'Скопировано', handoffTitle: 'Передать часть отчёта другому участнику (необязательно)', handoffHelp: 'Берёт кусок отчёта одного участника и отдаёт другому как новую задачу. Выберите задачу-источник, кому передать, номер новой задачи, что нужно сделать и точную цитату из отчёта.', brief: 'Что должен сделать получатель', excerpt: 'Цитата из отчёта, которую передать (точно, как в отчёте)', review: 'Сначала показать мне, потом отправить' });
-  var roomsOpen = false;
+Object.assign(RWORDS.ru, { sub: 'Чаты вместе работают над одной задачей', swarmHint: 'Один чат раздаёт задачи, остальные делают', subagentsHint: 'Помощники на API-ключах работают сами', tableHint: 'Чаты договариваются друг с другом напрямую', advanced: 'Дополнительно', advHint: 'Для старта не нужно: кто координатор, имена ролей, лимит чатов, проверка результата.', checksLabel: 'Проверка результата', checks: 'cargo test', checksHint: 'Команды, по одной в строке. Сервер сам запустит их после отчёта участника, и «готово» не принимается на слово. Можно оставить пустым.', coordHint: 'Сюда пишите задачу', membersHint: 'Одна фраза на все остальные чаты', showText: 'Показать текст', hideText: 'Скрыть текст', phrasesMissing: 'Фразы этой комнаты не сохранились: она открыта до обновления. Откройте новую.', noTasks: 'Задач пока нет. Напишите задачу в чат координатора: он раздаст её участникам.', readReport: 'Прочитать отчёт', acceptTip: 'Принять результат', closeTip: 'Закрыть комнату', revokeTip: 'Отозвать место', chatsWord: 'Чатов', closedPill: 'закрыта', phases: { assigned: 'выдано', received: 'в работе', reported: 'отчёт сдан', accepted: 'принято' }, checkNames: { passed: 'проверка пройдена', failed: 'проверка не пройдена', running: 'проверяется', not_run: 'не запускалась' }, inviteTitle: 'Пригласить по токену', inviteHint: 'Для чатов с именным токеном. Обычным чатам хватает фраз.', handoffBad: 'Не получилось передать: участник не отметил эту часть отчёта к передаче, или цитата не совпадает с ней дословно.' });
+Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'One chat hands out tasks, the others do them', subagentsHint: 'Helpers on API keys work on their own', tableHint: 'Chats agree with each other directly', advanced: 'More', advHint: 'Not needed to start: who is the coordinator, role names, limit of chats, check of the result.', checksLabel: 'Check of the result', checks: 'cargo test', checksHint: 'Commands, one per line. The server runs them after a report, so "done" is not taken on trust. May stay empty.', coordHint: 'Write the task here', membersHint: 'One phrase for all the other chats', showText: 'Show the text', hideText: 'Hide the text', phrasesMissing: 'The phrases of this room are not kept: it was opened before the update. Open a new one.', noTasks: 'No tasks yet. Write the task in the chat of the coordinator: it hands it to the members.', readReport: 'Read the report', acceptTip: 'Accept the result', closeTip: 'Close the room', revokeTip: 'Revoke the seat', chatsWord: 'Chats', closedPill: 'closed', phases: { assigned: 'assigned', received: 'in work', reported: 'report in', accepted: 'accepted' }, checkNames: { passed: 'check passed', failed: 'check failed', running: 'checking', not_run: 'not run' }, inviteTitle: 'Invite by a token', inviteHint: 'For chats with a named token. Plain chats only need the phrases.', handoffBad: 'Could not pass it on: the member did not mark this part of the report for passing, or the quote does not match it word for word.' });  var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
   var roomNote = '';
@@ -539,7 +540,7 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
           if (answer.room) savePhrases(answer.room, roomPhrases);
         }
         if (frame.type === 'room:report') roomReport = { room: frame.room, id: frame.id, body: answer.body };
-      } else roomNote = roomFailure(answer);
+      } else roomNote = frame.type === 'room:handoff' && answer.error === 'INVALID' ? rwords().handoffBad : roomFailure(answer);
       roomRefresh();
     });
   }
@@ -568,29 +569,131 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
     if (plan.warn.length) { modePending = plan; drawRooms(); return; }
     modeApply(plan);
   }
+  // SPEC-021-rooms-4 FR-12: the window of the rooms is drawn as cards with icons. The modes are switches, the two
+  // phrases of a room sit in its own card (no text until the owner asks for it), what is not needed to start is
+  // folded, and the hints are in the cards themselves.
+  var ICONS = {
+    swarm: '<circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.6 7.4l3.4 3.2M17.4 7.4L14 10.6M6.6 16.6l3.4-3.2M17.4 16.6L14 13.4"/>',
+    bot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.5M9.5 13.5h.01M14.5 13.5h.01M9.5 16.5h5"/>',
+    table: '<rect x="3" y="9" width="18" height="4" rx="1.5"/><path d="M6 13v7M18 13v7M8 6h8"/>',
+    crown: '<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14a6.5 6.5 0 0 1 3.5 6"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A9.7 9.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.5 6.6C3.7 8.5 2 12 2 12s3.6 7 10 7c1.6 0 3-.4 4.2-1"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+    power: '<path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>',
+    sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    userOff: '<circle cx="10" cy="8" r="3.5"/><path d="M3 20a7 7 0 0 1 14 0M17 11h5"/>',
+    send: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    shield: '<path d="M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+    key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>'
+  };
+  function ico(name, size) {
+    var span = document.createElement('span');
+    span.setAttribute('style', 'display:inline-flex;flex:none');
+    var s = size || 16;
+    span.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || '') + '</svg>';
+    return span;
+  }
+  var TONES = { green: ['#71DEB1', 'rgba(113,222,177,.14)'], amber: ['#f5a524', 'rgba(245,165,36,.14)'], red: ['#ff7a7a', 'rgba(255,107,107,.14)'], blue: ['#8fb4ff', 'rgba(122,167,255,.14)'], grey: ['#a3acb9', 'rgba(255,255,255,.07)'] };
+  var PHASE_TONE = { assigned: 'amber', received: 'blue', reported: 'green', accepted: 'green' };
+  var CHECK_TONE = { passed: 'green', failed: 'red', running: 'amber', not_run: 'grey' };
+  var SEAT_TONE = { joined: 'green', revoked: 'red', invited: 'amber' };
+  var SUB = 'padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)';
+  var roomUi = { shown: {}, open: {} };
+  function pill(text, tone) {
+    var t = TONES[tone] || TONES.grey;
+    return element('span', 'display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:' + t[0] + ';background:' + t[1], text);
+  }
+  function dot(tone) {
+    return element('span', 'width:8px;height:8px;border-radius:50%;flex:none;background:' + (TONES[tone] || TONES.grey)[0]);
+  }
+  function panelCard() {
+    var card = element('div', 'padding:16px;flex:none');
+    card.className = 'relative rounded-2xl liquid-glass-card border border-white/10';
+    return card;
+  }
+  function line(extra) { return element('div', 'display:flex;align-items:center;gap:8px;' + (extra || '')); }
+  function muted(text, extra) { return element('div', 'opacity:.65;font-size:12px;line-height:1.4;' + (extra || ''), text); }
+  function badgeBox(name, tone) {
+    var box = element('div', 'width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;background:' + (TONES[tone] || TONES.grey)[1] + ';color:' + (TONES[tone] || TONES.grey)[0]);
+    box.appendChild(ico(name, 17));
+    return box;
+  }
+  function iconButton(name, tip, onclick, tone) {
+    var b = document.createElement('button');
+    b.className = 'glass-button glass-button-outline';
+    b.setAttribute('style', 'width:30px;min-height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none' + (tone ? ';color:' + (TONES[tone] || TONES.grey)[0] : ''));
+    b.title = tip;
+    b.setAttribute('aria-label', tip);
+    b.appendChild(ico(name));
+    b.onclick = onclick;
+    return b;
+  }
+  function primaryButton(name, text, onclick) {
+    var b = document.createElement('button');
+    b.className = 'glass-button';
+    b.setAttribute('style', 'min-height:32px;padding:0 14px;font:inherit;font-weight:600;display:inline-flex;align-items:center;gap:6px;flex:none;color:#71DEB1;border:1px solid rgba(113,222,177,.5);background:rgba(113,222,177,.14)');
+    b.appendChild(ico(name));
+    b.appendChild(document.createTextNode(text));
+    b.onclick = onclick;
+    return b;
+  }
+  function switchControl(on, disabled, tip, onclick) {
+    var b = document.createElement('button');
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.title = tip;
+    b.disabled = !!disabled;
+    b.setAttribute('style', 'position:relative;width:40px;height:22px;border-radius:999px;border:1px solid rgba(255,255,255,.18);flex:none;padding:0;cursor:' + (disabled ? 'not-allowed' : 'pointer') + ';background:' + (on ? 'rgba(113,222,177,.55)' : 'rgba(255,255,255,.08)') + ';opacity:' + (disabled ? '.5' : '1'));
+    var knob = document.createElement('span');
+    knob.setAttribute('style', 'position:absolute;top:2px;left:' + (on ? '20px' : '2px') + ';width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s');
+    b.appendChild(knob);
+    b.onclick = onclick;
+    return b;
+  }
+  function fold(key, iconName, title, hint) {
+    var d = element('details', 'margin-top:10px');
+    d.open = !!roomUi.open[key];
+    d.ontoggle = function () { roomUi.open[key] = d.open; };
+    var s = element('summary', 'cursor:pointer;display:flex;align-items:center;gap:8px;opacity:.9;font-weight:600');
+    s.appendChild(ico(iconName, 15));
+    s.appendChild(element('span', '', title));
+    s.appendChild(ico('chevron', 14));
+    d.appendChild(s);
+    if (hint) d.appendChild(muted(hint, 'margin:6px 0 8px'));
+    return d;
+  }
+  function labelled(text, node) {
+    var box = element('div', 'display:flex;flex-direction:column;gap:4px;flex:1;min-width:200px');
+    box.appendChild(muted(text));
+    box.appendChild(node);
+    return box;
+  }
+  var MODE_ICON = { subagents: 'bot', swarm: 'swarm', table: 'table' };
   function drawModes(box, w) {
     var state = modeState(modesCfg);
-    var help = element('details', 'margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)', '');
-    help.appendChild(element('summary', 'cursor:pointer;font-weight:600', w.helpTitle));
-    w.help.forEach(function (step) { help.appendChild(element('div', 'margin-top:4px;opacity:.9', step)); });
-    help.appendChild(element('div', 'margin-top:6px;opacity:.7;font-size:12px', w.guide));
-    box.appendChild(help);
-    box.appendChild(element('div', 'font-weight:600;margin-bottom:6px', w.modesTitle));
-    var cards = element('div', 'display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap');
+    var wrap = element('div', 'display:flex;gap:8px;flex-wrap:wrap');
     modeCards(state).forEach(function (card) {
-      var item = element('div', 'flex:1;min-width:180px;padding:10px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);' + (card.soon ? 'opacity:.6' : ''));
-      item.appendChild(element('div', 'font-weight:600;margin-bottom:4px', w[card.id]));
-      item.appendChild(element('div', 'margin-bottom:6px;opacity:.85', card.soon ? w.soon : (card.on ? w.modeOn : w.modeOff)));
-      var toggle = element('button', BUTTON, card.on ? w.turnOff : w.turnOn);
-      toggle.disabled = card.disabled || !modesCfg;
-      toggle.onclick = function () { modeAsk(card.id, !card.on); };
-      item.appendChild(toggle);
-      cards.appendChild(item);
+      var item = element('div', SUB + ';flex:1;min-width:210px;display:flex;align-items:center;gap:10px' + (card.soon ? ';opacity:.55' : ''));
+      item.appendChild(badgeBox(MODE_ICON[card.id], card.on ? 'green' : 'grey'));
+      var text = element('div', 'flex:1;min-width:0');
+      text.appendChild(element('div', 'font-weight:600', w[card.id]));
+      text.appendChild(muted(w[card.id + 'Hint']));
+      item.appendChild(text);
+      if (card.soon) item.appendChild(pill(w.soon, 'grey'));
+      else item.appendChild(switchControl(card.on, card.disabled || !modesCfg, card.on ? w.turnOff : w.turnOn, function () { modeAsk(card.id, !card.on); }));
+      wrap.appendChild(item);
     });
-    box.appendChild(cards);
+    box.appendChild(wrap);
     if (modePending) {
-      var ask = element('div', 'margin-bottom:12px;padding:8px;border-radius:6px;background:rgba(245,165,36,.14)');
-      ask.appendChild(element('div', 'margin-bottom:6px', w.warnSub));
+      var ask = element('div', 'margin-top:8px;padding:10px 12px;border-radius:12px;background:rgba(245,165,36,.14);display:flex;align-items:center;gap:8px;flex-wrap:wrap');
+      ask.appendChild(element('div', 'flex:1;min-width:200px', w.warnSub));
       var yes = element('button', BUTTON, w.confirm);
       yes.onclick = function () { modeApply(modePending); };
       var no = element('button', BUTTON, w.cancel);
@@ -609,33 +712,40 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
   function savePhrases(room, list) {
     try { var all = loadPhrases(); all[String(room)] = list; localStorage.setItem(PHRASE_KEY, JSON.stringify(all)); } catch (e) { /* no storage: the phrases are shown for this session only */ }
   }
-  function drawPhrases(box, w) {
-    var saved = loadPhrases();
-    var groups = [];
-    roomList.forEach(function (room) {
-      var list = saved[String(room.room)];
-      if (list && list.length) groups.push({ room: room.room, list: list });
-    });
-    if (!groups.length && roomPhrases.length) groups.push({ room: '', list: roomPhrases });
-    groups.forEach(function (g) {
-      var shown = element('div', 'margin-bottom:10px;padding:10px;border-radius:12px;background:rgba(113,222,177,.12);border:1px solid rgba(113,222,177,.25)');
-      shown.appendChild(element('div', 'margin-bottom:6px;font-weight:600', (g.room ? '#' + g.room + ' · ' : '') + w.phraseTitle));
-      g.list.forEach(function (p) {
-        var line = element('div', 'margin-bottom:8px');
-        line.appendChild(element('div', 'font-weight:600;margin-bottom:2px', p.role));
-        line.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-word;margin-bottom:4px', p.phrase));
-        var copy = element('button', BUTTON, w.phraseCopy);
-        copy.onclick = function () {
-          if (navigator.clipboard) navigator.clipboard.writeText(p.phrase);
-          copy.textContent = w.phraseCopied;
-          setTimeout(function () { copy.textContent = w.phraseCopy; }, 1500);
-        };
-        line.appendChild(copy);
-        shown.appendChild(line);
+  // Two lines, by default without the text: the copy button and the button that shows the text.
+  function phraseRows(into, key, list, w) {
+    list.forEach(function (p, at) {
+      var id = key + ':' + at;
+      var coord = at === 0;
+      var item = element('div', SUB + ';margin-top:6px');
+      var top = line();
+      top.appendChild(badgeBox(coord ? 'crown' : 'users', coord ? 'green' : 'blue'));
+      var name = element('div', 'flex:1;min-width:0');
+      name.appendChild(element('div', 'font-weight:600', coord ? w.coordLabel : String(p.role).split(' (')[0]));
+      name.appendChild(muted(coord ? w.coordHint : w.membersHint));
+      top.appendChild(name);
+      var shown = !!roomUi.shown[id];
+      top.appendChild(iconButton(shown ? 'eyeOff' : 'eye', shown ? w.hideText : w.showText, function () { roomUi.shown[id] = !shown; drawRooms(); }));
+      var copy = iconButton('copy', w.phraseCopy, function () {
+        if (navigator.clipboard) navigator.clipboard.writeText(p.phrase);
+        while (copy.firstChild) copy.removeChild(copy.firstChild);
+        copy.appendChild(ico('check'));
+        copy.title = w.phraseCopied;
+        copy.style.color = TONES.green[0];
+        setTimeout(function () {
+          while (copy.firstChild) copy.removeChild(copy.firstChild);
+          copy.appendChild(ico('copy'));
+          copy.title = w.phraseCopy;
+          copy.style.color = '';
+        }, 1500);
       });
-      box.appendChild(shown);
+      top.appendChild(copy);
+      item.appendChild(top);
+      if (shown) item.appendChild(element('div', 'margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,.25);font-family:Consolas,monospace;font-size:12px;word-break:break-word;user-select:all', String(p.phrase)));
+      into.appendChild(item);
     });
-  }  function tokenSelect(byPhrase) {
+  }
+  function tokenSelect(byPhrase) {
     var select = element('select', FIELD);
     if (byPhrase) { var none = element('option', '', rwords().byPhrase); none.value = ''; select.appendChild(none); }
     roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });
@@ -647,131 +757,172 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
     if (old) old.remove();
     if (!roomsOpen) { showDashboard(); markRoomsButton(); return; }
     var w = rwords();
+    var lang = String(document.documentElement.lang || 'ru').slice(0, 2);
     var veil = element('div', 'display:flex;flex-direction:column;gap:12px;min-height:0;flex:1;overflow:auto;font:13px system-ui,sans-serif;color:#e6edf7');
     veil.id = 'mcp-rooms';
-    var box = element('div', 'padding:18px;flex:none');
-    box.className = 'relative rounded-2xl liquid-glass-card border border-white/10';
-    var head = element('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px');
-    head.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
-    var close = element('button', BUTTON, w.close);
-    close.onclick = function () { roomsOpen = false; roomCode = ''; roomPhrases = []; roomReport = null; drawRooms(); };
-    head.appendChild(close);
-    box.appendChild(head);
-    if (roomNote) box.appendChild(element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(255,255,255,.06);word-break:break-word', roomNote));
-    drawModes(box, w);
-    drawPhrases(box, w);
+
+    var head = panelCard();
+    var top = line('gap:12px');
+    top.appendChild(badgeBox('swarm', 'green'));
+    var title = element('div', 'flex:1;min-width:0');
+    title.appendChild(element('div', 'font-size:17px;font-weight:600', w.title));
+    title.appendChild(muted(w.sub));
+    top.appendChild(title);
+    top.appendChild(iconButton('x', w.close, function () { roomsOpen = false; roomCode = ''; roomPhrases = []; roomReport = null; drawRooms(); }));
+    head.appendChild(top);
+    if (roomNote) head.appendChild(element('div', 'margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,107,107,.12);color:#ffb0b0;word-break:break-word', roomNote));
+    var modes = element('div', 'margin-top:12px');
+    drawModes(modes, w);
+    head.appendChild(modes);
+    veil.appendChild(head);
+
     if (roomCode) {
-      var shown = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(113,222,177,.12)');
-      shown.appendChild(element('div', 'margin-bottom:6px', w.code));
-      shown.appendChild(element('div', 'font-family:Consolas,monospace;word-break:break-all;margin-bottom:6px', roomCode));
-      var copy = element('button', BUTTON, w.copy);
-      copy.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(roomCode); };
-      var hide = element('button', BUTTON, w.hide);
-      hide.onclick = function () { roomCode = ''; drawRooms(); };
-      shown.appendChild(copy);
-      shown.appendChild(hide);
-      box.appendChild(shown);
+      var shownCode = panelCard();
+      var codeTop = line();
+      codeTop.appendChild(badgeBox('key', 'amber'));
+      codeTop.appendChild(element('div', 'flex:1;min-width:0;font-weight:600', w.code));
+      codeTop.appendChild(iconButton('copy', w.copy, function () { if (navigator.clipboard) navigator.clipboard.writeText(roomCode); }));
+      codeTop.appendChild(iconButton('x', w.hide, function () { roomCode = ''; drawRooms(); }));
+      shownCode.appendChild(codeTop);
+      shownCode.appendChild(element('div', 'margin-top:8px;font-family:Consolas,monospace;word-break:break-all', roomCode));
+      veil.appendChild(shownCode);
     }
     if (roomReport) {
-      var rep = element('div', 'margin-bottom:10px;padding:8px;border-radius:6px;background:rgba(255,255,255,.06)');
-      rep.appendChild(element('div', 'font-weight:600;margin-bottom:4px', '#' + roomReport.room + ' · ' + w.report + ' ' + roomReport.id));
-      rep.appendChild(element('div', 'white-space:pre-wrap;word-break:break-word', roomReport.body == null ? w.noreport : String(roomReport.body)));
-      var hideReport = element('button', BUTTON, w.hide);
-      hideReport.onclick = function () { roomReport = null; drawRooms(); };
-      rep.appendChild(hideReport);
-      box.appendChild(rep);
+      var rep = panelCard();
+      var repTop = line();
+      repTop.appendChild(badgeBox('file', 'blue'));
+      repTop.appendChild(element('div', 'flex:1;min-width:0;font-weight:600', '#' + roomReport.room + ' · ' + w.report + ' ' + roomReport.id));
+      repTop.appendChild(iconButton('x', w.hide, function () { roomReport = null; drawRooms(); }));
+      rep.appendChild(repTop);
+      rep.appendChild(element('div', 'margin-top:8px;white-space:pre-wrap;word-break:break-word', roomReport.body == null ? w.noreport : String(roomReport.body)));
+      veil.appendChild(rep);
     }
+
+    // A new room: a name (or none) and one button; the rest is folded.
     var canOpen = modeCanOpen(modesCfg);
-    if (!canOpen) box.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.off));
-    var form = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px');
-    var goal = element('input', FIELD + ';flex:1;min-width:220px');
+    var fresh = panelCard();
+    if (!canOpen) fresh.appendChild(element('div', 'margin-bottom:10px;color:#f5a524', w.off));
+    var form = line('flex-wrap:wrap');
+    var goal = element('input', FIELD + ';flex:1;min-width:220px;min-height:32px');
     goal.placeholder = w.goal;
     goal.maxLength = 80;
     var coordinator = tokenSelect(true);
-    var names = element('input', FIELD + ';flex:1;min-width:180px');
+    coordinator.title = w.coordinator;
+    var names = element('input', FIELD);
     names.placeholder = w.names;
     names.maxLength = 300;
-    var checks = element('textarea', FIELD + ';flex-basis:100%;min-height:54px;resize:vertical');
-    checks.placeholder = w.checks;
-    checks.title = w.checks;
-    checks.maxLength = 3000;    var count = element('input', FIELD + ';width:150px');
+    var count = element('input', FIELD);
     count.type = 'number';
     count.min = '1';
     count.max = '63';
     count.value = '';
     count.title = w.rolesCount;
     count.placeholder = w.rolesCount;
-    coordinator.title = w.coordinator;
-    var open = element('button', BUTTON, w.open);
+    var checks = element('textarea', FIELD + ';min-height:54px;resize:vertical');
+    checks.placeholder = w.checks;
+    checks.maxLength = 3000;
+    var open = primaryButton('plus', w.open, function () {
+      roomDo(roomFrame(goal.value, names.value, count.value, lang, coordinator.value, checks.value));
+    });
     open.disabled = !canOpen;
     if (!canOpen) open.style.opacity = '.5';
-    open.onclick = function () {
-      roomDo(roomFrame(goal.value, names.value, count.value, String(document.documentElement.lang || 'ru').slice(0, 2), coordinator.value, checks.value));
-    };
     form.appendChild(goal);
-    form.appendChild(names);
-    form.appendChild(checks);
-    form.appendChild(coordinator);
-    form.appendChild(count);
     form.appendChild(open);
-    box.appendChild(form);
-    if (!roomList.length) box.appendChild(element('div', 'opacity:.75', w.empty));
+    fresh.appendChild(form);
+    var adv = fold('adv', 'sliders', w.advanced, w.advHint);
+    var advBody = element('div', 'display:flex;flex-wrap:wrap;gap:10px');
+    advBody.appendChild(labelled(w.coordLabel, coordinator));
+    advBody.appendChild(labelled(w.names, names));
+    advBody.appendChild(labelled(w.rolesCount, count));
+    var checkBox = labelled(w.checksLabel, checks);
+    checkBox.style.flexBasis = '100%';
+    checkBox.appendChild(muted(w.checksHint));
+    advBody.appendChild(checkBox);
+    adv.appendChild(advBody);
+    fresh.appendChild(adv);
+    veil.appendChild(fresh);
+
+    if (!roomList.length) {
+      var none = panelCard();
+      none.appendChild(muted(w.empty));
+      veil.appendChild(none);
+    }
+    var saved = loadPhrases();
     roomList.forEach(function (room) {
-      var card = element('div', 'border-top:1px solid #333;padding:10px 0');
-      card.appendChild(element('div', 'font-weight:600;margin-bottom:6px;word-break:break-word', '#' + room.room + ' · ' + String(room.goal || '')));
-      // SPEC-021: a member's seat is revoked; a pending handoff is cancelled; a task is handed off.
+      var card = panelCard();
       var lines = roomLines(room, String(document.documentElement.lang || 'ru'));
+      var rt = line('gap:10px');
+      rt.appendChild(dot(room.closed ? 'grey' : 'green'));
+      rt.appendChild(element('div', 'flex:1;min-width:0;font-weight:600;font-size:15px;word-break:break-word', '#' + room.room + ' · ' + String(room.goal || '')));
+      rt.appendChild(pill(w.chatsWord + ': ' + (room.members || []).length, 'grey'));
+      if (room.closed) rt.appendChild(pill(w.closedPill, 'grey'));
+      else rt.appendChild(iconButton('power', w.closeTip, function () { roomDo({ type: 'room:close', room: room.room }); }, 'red'));
+      card.appendChild(rt);
+
+      // phrases of the room: two lines, the text hidden by default
+      var list = saved[String(room.room)];
+      if (!list && !roomList.some(function (r) { return saved[String(r.room)]; }) && roomPhrases.length && room === roomList[roomList.length - 1]) list = roomPhrases;
+      if (!room.closed) {
+        if (list && list.length) phraseRows(card, String(room.room), list, w);
+        else card.appendChild(muted(w.phrasesMissing, 'margin-top:8px'));
+      }
+
+      // members
       (room.members || []).forEach(function (m, at) {
-        var seat = element('div', 'display:flex;gap:6px;align-items:center;opacity:.9');
-        seat.appendChild(element('div', 'flex:1', lines.members[at]));
-        if (m.token && m.state !== 'revoked' && !room.closed) {
-          var revoke = element('button', BUTTON, w.revoke);
-          revoke.onclick = function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); };
-          seat.appendChild(revoke);
-        }
+        var seat = line('margin-top:8px');
+        seat.appendChild(dot(SEAT_TONE[m.state] || 'grey'));
+        seat.appendChild(element('div', 'flex:1;min-width:0;word-break:break-word', lines.members[at]));
+        if (m.token && m.state !== 'revoked' && !room.closed) seat.appendChild(iconButton('userOff', w.revokeTip, function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); }));
         card.appendChild(seat);
       });
       var freeText = lines.free.concat(room.more ? [w.noLimit] : []);
-      if (freeText.length) card.appendChild(element('div', 'opacity:.8;margin-top:4px', w.free + ': ' + freeText.join(', ')));
+      if (freeText.length && !room.closed) card.appendChild(muted(w.free + ': ' + freeText.join(', '), 'margin-top:8px'));
       (room.handoffs || []).forEach(function (h) {
-        var pass = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px;opacity:.9');
-        pass.appendChild(element('div', 'flex:1', '#' + h.source + ' ↪ #' + h.next + ' → ' + String(h.to) + ' · ' + String(h.state)));
-        if (h.state === 'pending') {
-          var cancel = element('button', BUTTON, w.cancel);
-          cancel.onclick = function () { roomDo({ type: 'room:cancel', room: room.room, next: Number(h.next) }); };
-          pass.appendChild(cancel);
-        }
+        var pass = line('margin-top:8px');
+        pass.appendChild(ico('send', 14));
+        pass.appendChild(element('div', 'flex:1;min-width:0', '#' + h.source + ' → #' + h.next + ' → ' + String(h.to)));
+        pass.appendChild(pill(String(h.state), h.state === 'pending' ? 'amber' : 'grey'));
+        if (h.state === 'pending') pass.appendChild(iconButton('x', w.cancel, function () { roomDo({ type: 'room:cancel', room: room.room, next: Number(h.next) }); }));
         card.appendChild(pass);
       });
+
+      // tasks
+      if (!(room.tasks || []).length && !room.closed) card.appendChild(muted(w.noTasks, 'margin-top:10px'));
       (room.tasks || []).forEach(function (t) {
-        var line = element('div', 'display:flex;gap:6px;align-items:center;margin-top:4px');
-        line.appendChild(element('div', 'flex:1', '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase)));
-        var read = element('button', BUTTON, w.report);
-        read.onclick = function () { roomDo({ type: 'room:report', room: room.room, id: t.id }); };
-        var accept = element('button', BUTTON, w.accept);
+        var item = element('div', SUB + ';margin-top:8px');
+        var tl = line('flex-wrap:wrap');
+        tl.appendChild(element('div', 'font-weight:600', '#' + t.id));
+        tl.appendChild(ico('send', 14));
+        tl.appendChild(element('div', 'flex:1;min-width:80px;word-break:break-word', String(t.to)));
+        tl.appendChild(pill((w.phases && w.phases[t.phase]) || String(t.phase), PHASE_TONE[t.phase] || 'grey'));
+        if (t.check) tl.appendChild(pill((w.checkNames && w.checkNames[t.check]) || String(t.check), CHECK_TONE[t.check] || 'grey'));
+        tl.appendChild(iconButton('file', w.readReport, function () { roomDo({ type: 'room:report', room: room.room, id: t.id }); }));
+        var accept = iconButton('check', w.acceptTip, function () { roomDo({ type: 'room:accept', room: room.room, id: t.id }); }, t.phase === 'reported' ? 'green' : null);
         accept.disabled = t.phase !== 'reported';
-        accept.onclick = function () { roomDo({ type: 'room:accept', room: room.room, id: t.id }); };
-        line.appendChild(read);
-        line.appendChild(accept);
-        card.appendChild(line);
+        if (accept.disabled) accept.style.opacity = '.4';
+        tl.appendChild(accept);
+        item.appendChild(tl);
+        card.appendChild(item);
       });
+
+      // handoff of a part of a report, folded
       var seats = (room.members || []).filter(function (m) { return m.token && m.state === 'joined'; });
       if ((room.tasks || []).length && seats.length && !room.closed) {
-        var hand = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px');
+        var hand = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center');
         var source = element('select', FIELD);
         source.title = w.from;
         room.tasks.forEach(function (t) { var o = element('option', '', '#' + t.id); o.value = String(t.id); source.appendChild(o); });
         var target = element('select', FIELD);
         target.title = w.to;
         seats.forEach(function (m) { var o = element('option', '', String(m.name) + ' · ' + String(m.role)); o.value = String(m.token); target.appendChild(o); });
-        var top = 0;
-        (room.tasks || []).forEach(function (t) { top = Math.max(top, Number(t.id) || 0); });
-        (room.handoffs || []).forEach(function (h) { top = Math.max(top, Number(h.next) || 0); });
+        var topId = 0;
+        (room.tasks || []).forEach(function (t) { topId = Math.max(topId, Number(t.id) || 0); });
+        (room.handoffs || []).forEach(function (h) { topId = Math.max(topId, Number(h.next) || 0); });
         var next = element('input', FIELD + ';width:70px');
         next.type = 'number';
         next.min = '1';
         next.title = w.next;
-        next.value = String(top + 1);
+        next.value = String(topId + 1);
         var brief = element('textarea', FIELD + ';flex:1;min-width:220px;min-height:54px;resize:vertical');
         brief.placeholder = w.brief;
         brief.maxLength = 4096;
@@ -790,28 +941,29 @@ Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копи�
           roomDo({ type: 'room:handoff', room: room.room, source: Number(source.value), next: n, to: target.value, brief: brief.value.trim(), excerpt: excerpt.value.trim(), review: review.checked });
         };
         [source, target, next, brief, excerpt, reviewLabel, send].forEach(function (x) { hand.appendChild(x); });
-        var extra = element('details', 'margin-top:8px');
-        extra.appendChild(element('summary', 'cursor:pointer;opacity:.85', w.handoffTitle));
-        extra.appendChild(element('div', 'opacity:.7;font-size:12px;margin:4px 0 6px', w.handoffHelp));
+        var extra = fold('hand' + room.room, 'send', w.handoffTitle, w.handoffHelp);
         extra.appendChild(hand);
         card.appendChild(extra);
       }
-      var row = element('div', 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px');
-      var who = tokenSelect();
-      var role = element('input', FIELD + ';width:140px');
-      role.placeholder = w.role;
-      role.maxLength = 96;
-      var invite = element('button', BUTTON, w.invite);
-      invite.disabled = !roomTokens.length;
-      invite.onclick = function () { if (who.value && role.value.trim()) roomDo({ type: 'room:invite', room: room.room, token: who.value, role: role.value.trim() }); };
-      var shut = element('button', BUTTON, w.closeRoom);
-      shut.onclick = function () { roomDo({ type: 'room:close', room: room.room }); };
-      if (canInvite(roomTokens)) { row.appendChild(who); row.appendChild(role); row.appendChild(invite); }
-      row.appendChild(shut);
-      card.appendChild(row);
-      box.appendChild(card);
+
+      // invitation by a named token, folded
+      if (canInvite(roomTokens) && !room.closed) {
+        var who = tokenSelect();
+        var role = element('input', FIELD + ';width:140px');
+        role.placeholder = w.role;
+        role.maxLength = 96;
+        var invite = element('button', BUTTON, w.invite);
+        invite.onclick = function () { if (who.value && role.value.trim()) roomDo({ type: 'room:invite', room: room.room, token: who.value, role: role.value.trim() }); };
+        var inv = fold('inv' + room.room, 'key', w.inviteTitle, w.inviteHint);
+        var invRow = line('flex-wrap:wrap');
+        invRow.appendChild(who);
+        invRow.appendChild(role);
+        invRow.appendChild(invite);
+        inv.appendChild(invRow);
+        card.appendChild(inv);
+      }
+      veil.appendChild(card);
     });
-    veil.appendChild(box);
     mountRooms(veil);
     markRoomsButton();
   }
