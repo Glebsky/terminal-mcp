@@ -21,6 +21,8 @@ jobs:
           cache: npm
       - name: Reject tracked local files and generated builds
         run: node scripts/check-tracked.mjs
+      - name: Electron does not come back (SPEC-025)
+        run: node --test tests/electron-guard.test.mjs
       - run: npm ci
       - run: npm run check
       - run: npm run build
