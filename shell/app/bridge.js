@@ -404,6 +404,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
 Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be done. The coordinator gets it with the phrase and hands it out as the members join', advHint: 'Not needed to start: the task, the names of the roles, the limit of chats, the check of the result.', chatTitle: 'Conversation', chatHint: 'What was assigned, what was handed in and what you wrote. A chat hears your line when it is waiting, and answers here.', chatEmpty: 'Quiet so far. Write to one of the chats of the room.', chatPlaceholder: 'Write to the chosen chat (Enter sends)', chatSend: 'Send', chatYou: 'You', chatNobody: 'No chat in the room yet to write to.', chatAssign: 'task', chatAck: 'took the task', chatReport: 'report on the task', chatMore: 'Show all', chatLess: 'Fold' });  var roomAuto = false;
   Object.assign(RWORDS.en, { autoAccept: 'Accept by itself when the check passes' });
   Object.assign(RWORDS.ru, { autoAccept: 'Принимать самому, если проверка пройдена' });
+  Object.assign(RWORDS.en, { resultFailed: 'not done', advHint: 'Not needed to start: the task, role names, limit of chats.' });
+  Object.assign(RWORDS.ru, { resultFailed: 'не выполнено', advHint: 'Для старта не нужно: задача, имена ролей, лимит чатов.' });
   var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
@@ -979,7 +981,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     checkBox.appendChild(autoBox);
     checkBox.style.flexBasis = '100%';
     checkBox.appendChild(muted(w.checksHint));
-    advBody.appendChild(checkBox);
+    
     adv.appendChild(advBody);
     fresh.appendChild(adv);
     veil.appendChild(fresh);
@@ -1048,6 +1050,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
         tl.appendChild(ico('send', 14));
         tl.appendChild(element('div', 'flex:1;min-width:80px;word-break:break-word', String(t.to)));
         tl.appendChild(pill((w.phases && w.phases[t.phase]) || String(t.phase), PHASE_TONE[t.phase] || 'grey'));
+        if (t.result === 'failed') tl.appendChild(pill(w.resultFailed, 'red'));
         if (t.check) tl.appendChild(pill((w.checkNames && w.checkNames[t.check]) || String(t.check), CHECK_TONE[t.check] || 'grey'));
         tl.appendChild(iconButton('file', w.readReport, function () { roomDo({ type: 'room:report', room: room.room, id: t.id }); }));
         var accept = iconButton('check', w.acceptTip, function () { roomDo({ type: 'room:accept', room: room.room, id: t.id }); }, t.phase === 'reported' ? 'green' : null);

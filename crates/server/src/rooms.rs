@@ -504,6 +504,7 @@ struct Entry {
     feed: Vec<FeedItem>,
     /// The number of the last line of the feed.
     feed_seq: u64,
+    results: BTreeMap<u64, String>,
     /// SPEC-021-rooms-4 FR-16: the lines the owner wrote to members and they have not heard yet; in memory only.
     owner_msgs: Vec<OwnerMsg>,
     /// The state of the check of each reported task: running, passed, failed or not_run; kept on disk.
@@ -939,6 +940,9 @@ impl Entry {
                 if let Some(state) = self.check_state.get(&item.id.0) {
                     row["check"] = json!(state);
                 }
+                if let Some(result) = self.results.get(&item.id.0) {
+                    row["result"] = json!(result);
+                }
                 if !busy.is_empty() && phase(item.phase) != "reported" {
                     row["busy"] = json!(busy);
                 }
@@ -957,7 +961,7 @@ impl Entry {
         }
         if let Some(item) = items.iter().find(|i| i.phase == Phase::Received) {
             return format!(
-                "next: выполнить задание {} и сдать отчёт через room_report",
+                "next: выполнить задание {} и сдать отчёт через room_report (status: done, только если сделано, иначе failed)",
                 item.id.0
             );
         }
@@ -1429,6 +1433,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             member_events,
             feed: Vec::new(),
             feed_seq: 0,
+            results: BTreeMap::new(),
             owner_msgs: Vec::new(),
             seen_seq,
             empty_waits: BTreeMap::new(),
@@ -1943,7 +1948,7 @@ impl Rooms {
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
             json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
-            json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
+            json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once, and mark it with `status`: `done` only when the task is really finished, `failed` when it is not (say why in the body). `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 }, "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the task is really finished; failed: you could not do it (say why in the body)" } }), &["room", "id", "body"]) }),
             json!({ "name": "room_say", "description": "Write a line to the owner of the room: a question, a status or the answer to what the owner wrote. Only the owner reads it; no other member does.", "inputSchema": schema(json!({ "room": room, "text": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "text"]) }),
             json!({
                 "name": "room_wait",                "description": "Wait for your next room event (an assignment, a handoff, a line from the owner, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
@@ -2629,6 +2634,13 @@ impl Rooms {
                         entry.release_work(id);
                         let from = entry.who(actor);
                         entry.log("report", from, String::new(), id, text("body"), now);
+                        let status = text("status");
+                        if status == "done" || status == "failed" {
+                            entry.results.insert(id, status.to_owned());
+                            if status == "done" && entry.room.accept(OWNER, WorkId(id)).is_ok() {
+                                entry.settle();
+                            }
+                        }
                         entry.empty_waits.remove(&actor);
                         entry.bump_event(entry.coordinator);
                         for w in entry.room.snapshot().work {
@@ -2958,7 +2970,7 @@ impl Rooms {
                                 InviteTarget::Role(role) => vec![role.clone()],
                                 _ => Vec::new(),
                             }).collect::<Vec<_>>(),
-                            "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase), "check": entry.check_state.get(&t.id.0) })).collect::<Vec<_>>(),
+                            "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase), "check": entry.check_state.get(&t.id.0), "result": entry.results.get(&t.id.0) })).collect::<Vec<_>>(),
                             "handoffs": view.handoffs.iter().map(|h| json!({
                                 "next": h.next.0, "source": h.source.0, "to": name(h.to),
                                 "state": grant(h.state),
@@ -3105,6 +3117,7 @@ impl Rooms {
                                                 member_events: BTreeMap::new(),
                                                 feed: Vec::new(),
                                                 feed_seq: 0,
+                                                results: BTreeMap::new(),
                                                 owner_msgs: Vec::new(),
                                                 seen_seq: BTreeMap::new(),
                                                 empty_waits: BTreeMap::new(),

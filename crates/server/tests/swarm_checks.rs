@@ -253,3 +253,60 @@ async fn a_passed_check_accepts_the_task_when_the_owner_asked_for_it() {
     assert_eq!(row["tasks"][0]["phase"], "accepted", "{list}");
     s.stop().await;
 }
+
+/// AC19 (FR-20): the member hands task 1 in with `status`; returns the row of the task in the list of rooms.
+async fn handed_in_with(name: &str, status: Option<&str>) -> Value {
+    let profile = Profile::new(name);
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (room, pc, pm) = seated(&mut s, &me, json!({})).await;
+    s.call(
+        &me,
+        "room_assign",
+        json!({ "room": pc, "id": 1, "to": "m2", "brief": "do the work brief-8e40" }),
+    )
+    .await
+    .expect("assign");
+    s.call(&me, "room_wait", json!({ "room": pm }))
+        .await
+        .expect("hears");
+    s.call(&me, "room_ack", json!({ "room": pm, "id": 1 }))
+        .await
+        .expect("ack");
+    let mut args = json!({ "room": pm, "id": 1, "body": "report-body-2a9f" });
+    if let Some(status) = status {
+        args["status"] = json!(status);
+    }
+    s.call(&me, "room_report", args).await.expect("report");
+    let list = s.control(json!({ "type": "room:list" })).await;
+    s.stop().await;
+    let rooms = list["rooms"].as_array().expect("rooms").clone();
+    rooms
+        .iter()
+        .find(|r| r["room"].as_u64() == Some(room))
+        .expect("the room is listed")["tasks"][0]
+        .clone()
+}
+
+#[tokio::test]
+async fn a_report_marked_done_is_accepted_by_the_server() {
+    let task = handed_in_with("rs-done", Some("done")).await;
+    assert_eq!(task["phase"], "accepted", "{task}");
+    assert_eq!(task["result"], "done", "{task}");
+}
+
+#[tokio::test]
+async fn a_report_marked_failed_stays_red_and_is_not_accepted() {
+    let task = handed_in_with("rs-failed", Some("failed")).await;
+    assert_eq!(task["phase"], "reported", "{task}");
+    assert_eq!(task["result"], "failed", "{task}");
+}
+
+#[tokio::test]
+async fn a_report_without_a_known_status_waits_for_the_owner() {
+    for status in [None, Some("maybe")] {
+        let task = handed_in_with(&format!("rs-{}", status.unwrap_or("none")), status).await;
+        assert_eq!(task["phase"], "reported", "{status:?}: {task}");
+        assert!(task["result"].is_null(), "{status:?}: {task}");
+    }
+}
