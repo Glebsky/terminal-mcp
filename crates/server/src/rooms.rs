@@ -984,6 +984,9 @@ impl Entry {
                     .find(|t| {
                         phase(t.phase) == "reported"
                             && self.results.get(&t.id.0).is_some_and(|r| r == "failed")
+                            && !tasks
+                                .iter()
+                                .any(|o| o.recipient == t.recipient && o.id.0 > t.id.0)
                     })
                     .map(|t| t.id.0)
             });

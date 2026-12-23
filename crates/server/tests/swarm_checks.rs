@@ -347,7 +347,6 @@ async fn the_coordinator_board_tells_why_a_task_failed() {
         .call(&me, "room_board", json!({ "room": pc }))
         .await
         .expect("board");
-    s.stop().await;
     assert!(
         board.contains("reason-5c7e"),
         "the reason is on the board: {board}"
@@ -358,6 +357,22 @@ async fn the_coordinator_board_tells_why_a_task_failed() {
         "the report text stays closed: {board}"
     );
     assert!(board.contains("next: задание 1 не выполнено"), "{board}");
+    s.call(
+        &me,
+        "room_assign",
+        json!({ "room": pc, "id": 2, "to": "m2", "brief": "the same, fixed" }),
+    )
+    .await
+    .expect("assign again");
+    let board = s
+        .call(&me, "room_board", json!({ "room": pc }))
+        .await
+        .expect("board");
+    s.stop().await;
+    assert!(
+        !board.contains("next: задание 1 не выполнено"),
+        "a task given again is not named again: {board}"
+    );
 }
 
 /// AC20 (FR-21): a chat without a named token is never refused a file because a task booked it.
