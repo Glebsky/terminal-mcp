@@ -31,7 +31,6 @@ jobs:
   native-smoke:
     runs-on: windows-latest
     timeout-minutes: 20
-    env:
     steps:
       - uses: actions/checkout@v4
         with:
