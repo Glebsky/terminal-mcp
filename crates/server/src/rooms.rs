@@ -24,13 +24,14 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 /// The agent tools, listed only with `SWARM=on` (FR-5, FR-12).
-pub const TOOLS: [&str; 6] = [
+pub const TOOLS: [&str; 7] = [
     "room_join",
     "room_board",
     "room_assign",
     "room_ack",
     "room_report",
     "room_wait",
+    "room_say",
 ];
 /// The owner is the shell on the control pipe, never a token (FR-3).
 const OWNER: Subject = Subject(0);
@@ -110,6 +111,8 @@ fn room_name(number: u64, lang: &str) -> String {
         _ => format!("Комната {number}"),
     }
 }
+/// SPEC-021-rooms-4 FR-16: the line that comes with a word of the owner.
+const NEXT_OWNER_MSG: &str = "next: владелец написал тебе (messages): выполни это или ответь ему через room_say, затем продолжай ждать через room_wait";
 const NEXT_CHECK: &str = "next: проверить аргументы или состояние комнаты через room_board";
 
 fn with_next(body: &str, next: &str) -> String {
@@ -414,6 +417,27 @@ fn grant_of(word: &str) -> Option<GrantState> {
     }
 }
 
+/// SPEC-021-rooms-4 FR-17: one line of the feed. The text is a brief, a report or a line somebody wrote; the owner may
+/// read all of it, and nobody else ever sees the feed.
+struct FeedItem {
+    n: u64,
+    at: u64,
+    kind: &'static str,
+    from: String,
+    to: String,
+    task: u64,
+    text: String,
+}
+/// SPEC-021-rooms-4 FR-16: a line of the owner for one member, handed over once in `room_wait`.
+struct OwnerMsg {
+    to: Subject,
+    text: String,
+    n: u64,
+    heard: bool,
+}
+const FEED_MAX: usize = 500;
+const SAY_MAX: usize = 2048;
+
 struct Member {
     token: String,
     name: String,
@@ -474,6 +498,12 @@ struct Entry {
     pending: BTreeMap<u64, Pending>,
     /// SPEC-021-rooms-4 FR-1: the commands of the owner that check every report; kept on disk.
     checks: Vec<String>,
+    /// SPEC-021-rooms-4 FR-17: the feed of the room for the owner, newest last; in memory only.
+    feed: Vec<FeedItem>,
+    /// The number of the last line of the feed.
+    feed_seq: u64,
+    /// SPEC-021-rooms-4 FR-16: the lines the owner wrote to members and they have not heard yet; in memory only.
+    owner_msgs: Vec<OwnerMsg>,
     /// The state of the check of each reported task: running, passed, failed or not_run; kept on disk.
     check_state: BTreeMap<u64, String>,
 }
@@ -820,6 +850,61 @@ impl Entry {
             [] => Err(Error::Denied),
             _ => Err(Error::Conflict),
         }
+    }
+    fn who(&self, subject: Subject) -> String {
+        self.members
+            .get(&subject)
+            .map_or_else(String::new, |m| m.name.clone())
+    }
+    fn log(
+        &mut self,
+        kind: &'static str,
+        from: String,
+        to: String,
+        task: u64,
+        text: &str,
+        at: u64,
+    ) -> u64 {
+        self.feed_seq += 1;
+        self.feed.push(FeedItem {
+            n: self.feed_seq,
+            at,
+            kind,
+            from,
+            to,
+            task,
+            text: text.to_owned(),
+        });
+        if self.feed.len() > FEED_MAX {
+            self.feed.remove(0);
+        }
+        self.feed_seq
+    }
+    /// FR-16: the owner writes to one member; it wakes up with the line in `room_wait`.
+    fn say(&mut self, target: Subject, text: &str, at: u64) {
+        let to = self.who(target);
+        let n = self.log("owner", "owner".to_owned(), to, 0, text, at);
+        self.owner_msgs.push(OwnerMsg {
+            to: target,
+            text: text.to_owned(),
+            n,
+            heard: false,
+        });
+        self.bump_event(target);
+    }
+    /// The lines of the owner for `actor` that it has not heard, each handed over once.
+    fn take_messages(&mut self, actor: Subject) -> Vec<Value> {
+        let mut out = Vec::new();
+        for msg in self
+            .owner_msgs
+            .iter_mut()
+            .filter(|m| m.to == actor && !m.heard)
+        {
+            msg.heard = true;
+            out.push(json!({ "n": msg.n, "from": "owner", "text": msg.text }));
+        }
+        self.owner_msgs.retain(|m| !m.heard);
+        out
     }
     fn bump_event(&mut self, target: Subject) -> u64 {
         if target == UNBOUND_COORDINATOR {
@@ -1339,6 +1424,9 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             touched: v["touched_ms"].as_u64()?,
             seq,
             member_events,
+            feed: Vec::new(),
+            feed_seq: 0,
+            owner_msgs: Vec::new(),
             seen_seq,
             empty_waits: BTreeMap::new(),
             next_member,
@@ -1849,9 +1937,9 @@ impl Rooms {
             json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once. `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "id", "body"]) }),
+            json!({ "name": "room_say", "description": "Write a line to the owner of the room: a question, a status or the answer to what the owner wrote. Only the owner reads it; no other member does.", "inputSchema": schema(json!({ "room": room, "text": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "text"]) }),
             json!({
-                "name": "room_wait",
-                "description": "Wait for your next room event (an assignment, a handoff, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
+                "name": "room_wait",                "description": "Wait for your next room event (an assignment, a handoff, a line from the owner, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
                 "inputSchema": schema(
                     json!({
                         "room": room,
@@ -2479,6 +2567,8 @@ impl Rooms {
                                     entry.folders.insert(holder.clone(), folder);
                                 }
                                 entry.bump_event(target);
+                                let (from, to) = (entry.who(actor), entry.who(target));
+                                entry.log("assign", from, to, id, text("brief"), now);
                                 entry.empty_waits.remove(&actor);
                                 notify = true;
                             }
@@ -2507,6 +2597,8 @@ impl Rooms {
                     };
                     if res.is_ok() {
                         entry.empty_waits.remove(&actor);
+                        let from = entry.who(actor);
+                        entry.log("ack", from, String::new(), id, "", now);
                     }
                     res
                 }
@@ -2528,6 +2620,8 @@ impl Rooms {
                         .map(|()| json!({ "ok": true }));
                     if res.is_ok() {
                         entry.release_work(id);
+                        let from = entry.who(actor);
+                        entry.log("report", from, String::new(), id, text("body"), now);
                         entry.empty_waits.remove(&actor);
                         entry.bump_event(entry.coordinator);
                         for w in entry.room.snapshot().work {
@@ -2550,6 +2644,19 @@ impl Rooms {
                 }
                 None => Err(Error::Invalid),
             },
+            "room_say" => {
+                let line = text("text");
+                if line.trim().is_empty() || line.len() > SAY_MAX {
+                    Err(Error::Invalid)
+                } else if entry.room.seat_state(actor) != Some(SeatState::Joined) {
+                    Err(Error::Denied)
+                } else {
+                    let from = entry.who(actor);
+                    entry.log("member", from, "owner".to_owned(), 0, line, now);
+                    entry.empty_waits.remove(&actor);
+                    Ok(json!({ "ok": true }))
+                }
+            }
             _ => Err(Error::Invalid),
         };
         let next = entry.next_for(actor);
@@ -2648,7 +2755,12 @@ impl Rooms {
                     entry.seen_seq.insert(actor, latest);
                     entry.empty_waits.remove(&actor);
                     let tasks = entry.tasks_json(actor).unwrap_or_default();
-                    let next = entry.next_for(actor);
+                    let messages = entry.take_messages(actor);
+                    let next = if messages.is_empty() {
+                        entry.next_for(actor)
+                    } else {
+                        NEXT_OWNER_MSG.to_owned()
+                    };
                     let saved = self.keep(&inner, number, &who.name);
                     drop(inner);
                     self.note("ROOM_WAIT", number, &who.name, "event");
@@ -2658,6 +2770,9 @@ impl Rooms {
                         "seq": latest,
                         "tasks": tasks,
                     });
+                    if !messages.is_empty() {
+                        out["messages"] = json!(messages);
+                    }
                     if !saved {
                         out["warning"] = json!(UNSAVED);
                     }
@@ -2980,6 +3095,9 @@ impl Rooms {
                                                 touched: now,
                                                 seq: 0,
                                                 member_events: BTreeMap::new(),
+                                                feed: Vec::new(),
+                                                feed_seq: 0,
+                                                owner_msgs: Vec::new(),
                                                 seen_seq: BTreeMap::new(),
                                                 empty_waits: BTreeMap::new(),
                                                 checks,
@@ -3110,6 +3228,38 @@ impl Rooms {
                     }
                 }
             }
+            "room:say" => match inner.entry(room) {
+                Ok(entry) => {
+                    let line = text("text");
+                    if line.trim().is_empty() || line.len() > SAY_MAX {
+                        fail("INVALID", "The line is empty or longer than 2048 bytes")
+                    } else {
+                        match entry.resolve_member(text("to")) {
+                            Ok(target) => {
+                                entry.say(target, line, now);
+                                notify = true;
+                                json!({ "ok": true, "room": room })
+                            }
+                            Err(e) => model(e),
+                        }
+                    }
+                }
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
+            "room:feed" => match inner.entry(room) {
+                Ok(entry) => {
+                    let after = frame["after"].as_u64().unwrap_or(0);
+                    let rows: Vec<Value> = entry
+                        .feed
+                        .iter()
+                        .filter(|f| f.n > after)
+                        .take(200)
+                        .map(|f| json!({ "n": f.n, "at": f.at, "kind": f.kind, "from": f.from, "to": f.to, "task": f.task, "text": f.text }))
+                        .collect();
+                    json!({ "ok": true, "room": room, "last": entry.feed_seq, "feed": rows })
+                }
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
             "room:report" => match (inner.entry(room), id) {
                 (Ok(entry), Some(id)) => match entry.room.report(OWNER, WorkId(id)) {
                     Ok(body) => json!({ "ok": true, "id": id, "body": body }),
@@ -3257,6 +3407,7 @@ impl Rooms {
                     | "room:cancel"
                     | "room:revoke"
                     | "room:accept"
+                    | "room:say"
             );
         if changed {
             let number = answer["room"].as_u64().unwrap_or(room);

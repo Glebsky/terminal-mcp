@@ -976,8 +976,9 @@ async fn swarm_on_adds_room_wait_while_swarm_off_keeps_the_24_tools_unchanged() 
             "room_assign",
             "room_ack",
             "room_report",
+            "room_say",
             "room_wait",
         ],
-        "SWARM=on must expose room_wait alongside the 5 room tools"
+        "SWARM=on must expose room_wait and room_say alongside the 5 room tools"
     );
 }

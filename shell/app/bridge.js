@@ -400,7 +400,8 @@ Object.assign(RWORDS.en, { phraseTitle: 'Phrases for the chats. Copy them as man
 Object.assign(RWORDS.ru, { phraseTitle: 'Фразы для чатов. Копируйте сколько угодно раз: они работают, пока комната открыта.', phraseCopied: 'Скопировано', handoffTitle: 'Передать часть отчёта другому участнику (необязательно)', handoffHelp: 'Берёт кусок отчёта одного участника и отдаёт другому как новую задачу. Выберите задачу-источник, кому передать, номер новой задачи, что нужно сделать и точную цитату из отчёта.', brief: 'Что должен сделать получатель', excerpt: 'Цитата из отчёта, которую передать (точно, как в отчёте)', review: 'Сначала показать мне, потом отправить' });
 Object.assign(RWORDS.ru, { sub: 'Чаты вместе работают над одной задачей', swarmHint: 'Один чат раздаёт задачи, остальные делают', subagentsHint: 'Помощники на API-ключах работают сами', tableHint: 'Чаты договариваются друг с другом напрямую', advanced: 'Дополнительно', advHint: 'Для старта не нужно: кто координатор, имена ролей, лимит чатов, проверка результата.', checksLabel: 'Проверка результата', checks: 'cargo test', checksHint: 'Команды, по одной в строке. Сервер сам запустит их после отчёта участника, и «готово» не принимается на слово. Можно оставить пустым.', coordHint: 'Сюда пишите задачу', membersHint: 'Одна фраза на все остальные чаты', showText: 'Показать текст', hideText: 'Скрыть текст', phrasesMissing: 'Фразы этой комнаты не сохранились: она открыта до обновления. Откройте новую.', noTasks: 'Задач пока нет. Напишите задачу в чат координатора: он раздаст её участникам.', readReport: 'Прочитать отчёт', acceptTip: 'Принять результат', closeTip: 'Закрыть комнату', revokeTip: 'Отозвать место', chatsWord: 'Чатов', closedPill: 'закрыта', phases: { assigned: 'выдано', received: 'в работе', reported: 'отчёт сдан', accepted: 'принято' }, checkNames: { passed: 'проверка пройдена', failed: 'проверка не пройдена', running: 'проверяется', not_run: 'не запускалась' }, inviteTitle: 'Пригласить по токену', inviteHint: 'Для чатов с именным токеном. Обычным чатам хватает фраз.', handoffBad: 'Не получилось передать: участник не отметил эту часть отчёта к передаче, или цитата не совпадает с ней дословно.' });
 Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'One chat hands out tasks, the others do them', subagentsHint: 'Helpers on API keys work on their own', tableHint: 'Chats agree with each other directly', advanced: 'More', advHint: 'Not needed to start: who is the coordinator, role names, limit of chats, check of the result.', checksLabel: 'Check of the result', checks: 'cargo test', checksHint: 'Commands, one per line. The server runs them after a report, so "done" is not taken on trust. May stay empty.', coordHint: 'Write the task here', membersHint: 'One phrase for all the other chats', showText: 'Show the text', hideText: 'Hide the text', phrasesMissing: 'The phrases of this room are not kept: it was opened before the update. Open a new one.', noTasks: 'No tasks yet. Write the task in the chat of the coordinator: it hands it to the members.', readReport: 'Read the report', acceptTip: 'Accept the result', closeTip: 'Close the room', revokeTip: 'Revoke the seat', chatsWord: 'Chats', closedPill: 'closed', phases: { assigned: 'assigned', received: 'in work', reported: 'report in', accepted: 'accepted' }, checkNames: { passed: 'check passed', failed: 'check failed', running: 'checking', not_run: 'not run' }, inviteTitle: 'Invite by a token', inviteHint: 'For chats with a named token. Plain chats only need the phrases.', handoffBad: 'Could not pass it on: the member did not mark this part of the report for passing, or the quote does not match it word for word.' });Object.assign(RWORDS.ru, { taskLabel: 'Задача сразу', taskPlaceholder: 'Задача сразу (необязательно): координатор получит её вместе с фразой и раздаст участникам по мере их входа', taskIntro: '\n\nЗадача от владельца (она уже у тебя, ждать её от человека не нужно): ', taskOutro: '\nРаздай её участникам через room_assign по мере их входа: сначала посмотри room_board, каждому вошедшему без задания дай часть. Пока заняты не все места, жди через room_wait и снова смотри доску.', noModel: 'модель не указана', freeSeat: 'Место ждёт чат', chatName: 'Чат' });
-Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task right away (optional): the coordinator gets it with the phrase and hands it out as the members join', taskIntro: '\n\nTask from the owner (you already have it, do not wait for it from the human): ', taskOutro: '\nHand it to the members with room_assign as they join: read room_board first, give a part to every member that joined and has none. While not all seats are taken, wait with room_wait and read the board again.', noModel: 'model not given', freeSeat: 'Waiting for a chat', chatName: 'Chat' });  var roomsOpen = false;
+Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task right away (optional): the coordinator gets it with the phrase and hands it out as the members join', taskIntro: '\n\nTask from the owner (you already have it, do not wait for it from the human): ', taskOutro: '\nHand it to the members with room_assign as they join: read room_board first, give a part to every member that joined and has none. While not all seats are taken, wait with room_wait and read the board again.', noModel: 'model not given', freeSeat: 'Waiting for a chat', chatName: 'Chat' });Object.assign(RWORDS.ru, { taskLabel: 'Задача', taskPlaceholder: 'Что нужно сделать. Координатор получит это вместе с фразой и раздаст участникам по мере их входа', advHint: 'Не нужно для старта: задача, имена ролей, лимит чатов, проверка результата.', chatTitle: 'Переписка', chatHint: 'Что поручили, что сдали и что вы написали. Чат услышит вашу строку, когда будет в ожидании, и ответит сюда же.', chatEmpty: 'Пока тихо. Напишите кому-нибудь из чатов комнаты.', chatPlaceholder: 'Написать выбранному чату (Enter: отправить)', chatSend: 'Отправить', chatYou: 'Вы', chatNobody: 'В комнате пока нет чатов, кому можно написать.', chatAssign: 'задание', chatAck: 'принял задание', chatReport: 'отчёт по заданию', chatMore: 'Показать полностью', chatLess: 'Свернуть' });
+Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be done. The coordinator gets it with the phrase and hands it out as the members join', advHint: 'Not needed to start: the task, the names of the roles, the limit of chats, the check of the result.', chatTitle: 'Conversation', chatHint: 'What was assigned, what was handed in and what you wrote. A chat hears your line when it is waiting, and answers here.', chatEmpty: 'Quiet so far. Write to one of the chats of the room.', chatPlaceholder: 'Write to the chosen chat (Enter sends)', chatSend: 'Send', chatYou: 'You', chatNobody: 'No chat in the room yet to write to.', chatAssign: 'task', chatAck: 'took the task', chatReport: 'report on the task', chatMore: 'Show all', chatLess: 'Fold' });  var roomsOpen = false;
   var roomList = [];
   var roomTokens = [];
   var roomNote = '';
@@ -531,6 +532,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
         if (!frame.ok) return;
         var fresh = frame.rooms || [];
         if (roomsStale(roomList, fresh)) { roomList = fresh; roomDirty = true; }
+        roomList.forEach(function (r) { if (!r.closed && feedViews[r.room]) feedPull(r.room); });
         if (roomDirty && roomsOpen && !roomBusy()) { roomDirty = false; drawRooms(); }
       });
     }, 2000);
@@ -600,6 +602,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
     shield: '<path d="M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
     key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>'
   };
+  ICONS.chat = '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>';
   function ico(name, size) {
     var span = document.createElement('span');
     span.setAttribute('style', 'display:inline-flex;flex:none');
@@ -797,8 +800,90 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
     roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });
     return select;
   }
-  function drawRooms() {
-    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
+  // SPEC-021-rooms-4 FR-16, FR-17: the conversation of a room: the feed of the owner and a line to one chat.
+  var roomFeeds = {};
+  var feedViews = {};
+  function feedState(room) { return roomFeeds[room] || (roomFeeds[room] = { rows: [], last: 0 }); }
+  function feedPull(room) {
+    var st = feedState(room);
+    roomAsk({ type: 'room:feed', room: room, after: st.last }, function (frame) {
+      if (!frame.ok) return;
+      if (typeof frame.last === 'number' && frame.last < st.last) { roomFeeds[room] = { rows: [], last: 0 }; feedPull(room); return; }
+      var rows = frame.feed || [];
+      if (!rows.length) return;
+      rows.forEach(function (r) { if ((Number(r.n) || 0) <= st.last) return; st.rows.push(r); st.last = Number(r.n) || st.last; });
+      feedPaint(room);
+    });
+  }
+  function clock(at) {
+    var d = new Date(Number(at));
+    return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function bubble(room, r, w) {
+    var text = String(r.text || '');
+    var from = String(r.from || '');
+    var to = String(r.to || '');
+    if (r.kind === 'ack') return element('div', 'text-align:center;font-size:12px;opacity:.6', clock(r.at) + ' · ' + agentParts(from).service + ' ' + w.chatAck + ' #' + r.task);
+    var mine = r.kind === 'owner';
+    var tones = { owner: 'rgba(113,222,177,.16)', member: 'rgba(255,255,255,.08)', assign: 'rgba(122,167,255,.14)', report: 'rgba(245,165,36,.12)' };
+    var row = element('div', 'display:flex;gap:8px;align-items:flex-end;' + (mine ? 'justify-content:flex-end' : ''));
+    if (!mine) row.appendChild(avatar(agentParts(from).service, 28));
+    var body = element('div', 'max-width:78%;min-width:0;padding:8px 10px;border-radius:12px;background:' + (tones[r.kind] || tones.member));
+    var who = r.kind === 'owner' ? w.chatYou + ' \u2192 ' + agentParts(to).service : r.kind === 'assign' ? agentParts(from).service + ' \u2192 ' + agentParts(to).service + ' · ' + w.chatAssign + ' #' + r.task : r.kind === 'report' ? agentParts(from).service + ' · ' + w.chatReport + ' #' + r.task : agentParts(from).service + ' \u2192 ' + w.chatYou;
+    body.appendChild(element('div', 'font-size:11px;font-weight:600;opacity:.75;margin-bottom:3px;word-break:break-word', who));
+    var key = 'f' + room + ':' + r.n;
+    var long = text.length > 360;
+    var expanded = !!roomUi.shown[key];
+    body.appendChild(element('div', 'white-space:pre-wrap;word-break:break-word', long && !expanded ? text.slice(0, 360) + '\u2026' : text));
+    var foot = element('div', 'display:flex;justify-content:space-between;gap:10px;margin-top:4px;font-size:11px;opacity:.6');
+    if (long) {
+      var more = element('span', 'cursor:pointer;text-decoration:underline', expanded ? w.chatLess : w.chatMore);
+      more.onclick = function () { roomUi.shown[key] = !expanded; feedPaint(room); };
+      foot.appendChild(more);
+    } else foot.appendChild(element('span', '', ''));
+    foot.appendChild(element('span', '', clock(r.at)));
+    body.appendChild(foot);
+    row.appendChild(body);
+    return row;
+  }
+  function feedPaint(room) {
+    var view = feedViews[room];
+    if (!view || !document.body.contains(view.box)) return;
+    var w = rwords();
+    var rows = feedState(room).rows;
+    var box = view.box;
+    var stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!rows.length) { box.appendChild(muted(w.chatEmpty, 'text-align:center;padding:14px 0')); return; }
+    rows.forEach(function (r) { box.appendChild(bubble(room, r, w)); });
+    if (stick) box.scrollTop = box.scrollHeight;
+  }
+  function chatComposer(room, w) {
+    var joined = (room.members || []).filter(function (m) { return m.state === 'joined' && m.name; });
+    var wrap = element('div', 'display:flex;gap:6px;align-items:flex-end;margin-top:8px;flex-wrap:wrap');
+    if (!joined.length) { wrap.appendChild(muted(w.chatNobody)); return wrap; }
+    var who = element('select', FIELD + ';max-width:220px');
+    joined.forEach(function (m) { var o = element('option', '', String(m.name)); o.value = String(m.name); who.appendChild(o); });
+    var text = element('textarea', FIELD + ';flex:1;min-width:180px;min-height:34px;max-height:120px;resize:vertical');
+    text.placeholder = w.chatPlaceholder;
+    text.maxLength = 2000;
+    text.rows = 1;
+    var err = element('div', 'flex-basis:100%;color:#ffb0b0;font-size:12px', '');
+    function send() {
+      var typed = text.value.trim();
+      if (!typed) return;
+      roomAsk({ type: 'room:say', room: room.room, to: who.value, text: typed }, function (answer) {
+        if (answer.ok) { text.value = ''; err.textContent = ''; feedPull(room.room); } else err.textContent = roomFailure(answer);
+      });
+    }
+    text.onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+    wrap.appendChild(who);
+    wrap.appendChild(text);
+    wrap.appendChild(iconButton('send', w.chatSend, send, 'green'));
+    wrap.appendChild(err);
+    return wrap;
+  }
+  function drawRooms() {    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
     var old = document.getElementById('mcp-rooms');
     if (old) old.remove();
     if (!roomsOpen) { showDashboard(); markRoomsButton(); return; }
@@ -880,10 +965,12 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
     form.appendChild(goal);
     form.appendChild(open);
     fresh.appendChild(form);
-    fresh.appendChild(task);
     var adv = fold('adv', 'sliders', w.advanced, w.advHint);
     var advBody = element('div', 'display:flex;flex-wrap:wrap;gap:10px');
-    advBody.appendChild(labelled(w.coordLabel, coordinator));
+    var taskBox = labelled(w.taskLabel, task);
+    taskBox.style.flexBasis = '100%';
+    advBody.appendChild(taskBox);
+    if (roomTokens.length) advBody.appendChild(labelled(w.coordLabel, coordinator));
     advBody.appendChild(labelled(w.names, names));
     advBody.appendChild(labelled(w.rolesCount, count));
     var checkBox = labelled(w.checksLabel, checks);
@@ -925,6 +1012,18 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
         var stateWords = roomText(String(document.documentElement.lang || 'ru'));
         (room.members || []).forEach(function (m) { grid.appendChild(agentCard(m, room, w, stateWords)); });
         card.appendChild(grid);
+      }
+      if (!room.closed || feedState(room.room).rows.length) {
+        var chatKey = 'feed' + room.room;
+        if (roomUi.open[chatKey] === undefined) roomUi.open[chatKey] = true;
+        var chatBox = fold(chatKey, 'chat', w.chatTitle, w.chatHint);
+        var feedBox = element('div', 'max-height:300px;min-height:60px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:8px;border-radius:12px;background:rgba(0,0,0,.18)');
+        chatBox.appendChild(feedBox);
+        feedViews[room.room] = { box: feedBox };
+        if (!room.closed) chatBox.appendChild(chatComposer(room, w));
+        card.appendChild(chatBox);
+        feedPaint(room.room);
+        if (!room.closed) feedPull(room.room);
       }
       var freeText = lines.free.concat(room.more ? [w.noLimit] : []);
       if (freeText.length && !room.closed) card.appendChild(muted(w.free + ': ' + freeText.join(', '), 'margin-top:8px'));

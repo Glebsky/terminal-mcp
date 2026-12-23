@@ -368,6 +368,8 @@ impl Manager {
             "room:handoff",
             "room:cancel",
             "room:close",
+            "room:say",
+            "room:feed",
         ]
         .contains(&kind)
         {
@@ -389,6 +391,7 @@ impl Manager {
             "excerpt",
             "lang",
             "path",
+            "text",
         ] {
             if let Some(text) = frame[key].as_str() {
                 command[key] = json!(text);
@@ -423,6 +426,7 @@ impl Manager {
             "source",
             "next",
             "id",
+            "after",
         ] {
             if let Some(number) = frame[key].as_u64() {
                 command[key] = json!(number);
