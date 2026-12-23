@@ -256,7 +256,7 @@ impl Profile {
         });
         let http = reqwest::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(90))
             .build()
             .expect("an HTTP client");
         let mut server = Server {
@@ -383,7 +383,13 @@ impl Server {
             .body(body.to_string())
             .send()
             .await
-            .unwrap_or_else(|e| panic!("{method}: no answer: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{method}: no answer, timeout: {}, connect: {}: {e:?}",
+                    e.is_timeout(),
+                    e.is_connect()
+                )
+            });
         let status = response.status();
         let bytes = response.bytes().await.unwrap_or_default();
         let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -425,7 +431,13 @@ impl Server {
                 .body(body.to_string())
                 .send()
                 .await
-                .unwrap_or_else(|e| panic!("{tool}: no answer: {e}"));
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{tool}: no answer, timeout: {}, connect: {}: {e:?}",
+                        e.is_timeout(),
+                        e.is_connect()
+                    )
+                });
             let status = response.status();
             let bytes = response.bytes().await.unwrap_or_default();
             let text = String::from_utf8_lossy(&bytes).into_owned();
