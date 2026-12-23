@@ -82,11 +82,7 @@ ALLOWED_HOSTS=localhost:3000;127.0.0.1:3000;*.ngrok-free.app;*.ngrok.app;*.ngrok
 
 ### 3. Build & Run
 
-#### Option A: Quick Windows Batch Scripts
-- Double-click **`build.bat`** to open an interactive Windows build menu (Portable .exe, Setup installer, both, unpacked dir, or clean).
-- Double-click **`build-portable.bat`** to compile and generate `release\MCP Terminal Portable.exe` in one click.
-
-#### Option B: Terminal (Node.js & npm)
+#### Terminal (Node.js & npm)
 ```bash
 # Build TypeScript
 npm run build
@@ -279,10 +275,6 @@ notion-terminal-mcp/
 │       └── ngrok.ts           # Ngrok SDK manager & Notion connection banner
 ├── AGENTS.md                  # Detailed AI Agent Specification & JSON schemas
 ├── USER_GUIDE_RU.md           # Comprehensive Russian documentation & guide
-├── build.bat                  # Interactive Windows build menu launcher
-├── build-portable.bat         # 1-click portable .exe builder
-├── build.ps1                  # Automated PowerShell build script (portable/installer/all/dir/clean)
-├── electron-builder.yml       # Windows packaging configuration (Portable + NSIS)
 ├── package.json
 ├── setup.ps1                  # PowerShell initial environment setup script
 ├── start-public.ps1           # Zero-config Cloudflare Quick Tunnel launcher
@@ -299,53 +291,19 @@ The **Monitor** tab shows recent clients, open SSE streams, active HTTP requests
 
 Monitor test: `npm run test:monitor`. Visual bench for the band: `npx vite --port 5174`, then open `http://localhost:5174/preview/flow.html#heavy`.
 
-## Windows Batch & PowerShell Build Scripts
-
-For fast execution without remembering npm commands:
-
-- **`build.bat`** — Interactive command prompt menu:
-  - `[1]` Build Portable version (`release\MCP Terminal Portable.exe`)
-  - `[2]` Build Setup wizard installer (`release\MCP Terminal Setup 2.0.0.exe`)
-  - `[3]` Build Both (Portable + Setup)
-  - `[4]` Unpack to `release\win-unpacked`
-  - `[5]` Clean `release/` directory
-  - Supports CLI arguments: `build.bat portable`, `build.bat installer`, `build.bat all`, `build.bat dir`, `build.bat clean`.
-- **`build-portable.bat`** — Direct double-click shortcut to build the Portable `.exe` in one step.
-- **`build.ps1`** — Underlying automated PowerShell build engine with error handling and colored logging.
-
----
-
 ## NPM Scripts
 
-- `npm run app:start` — Build and launch the **Desktop GUI App** (Electron + Liquid Glass UI) for local testing without packaging.
-- `npm run app:dev` — Launch the Desktop App in live development mode with hot-reload (Vite + Electron).
-- `npm run package:portable` — Build standalone **Portable `.exe`**. Output: `release/MCP Terminal Portable.exe`.
-- `npm run package:installer` — Build Windows **Setup/Installer `.exe`** (NSIS wizard). Output: `release/MCP Terminal Setup 2.0.0.exe`.
-- `npm run package:exe` — Build **both** Portable and Installer executable packages at once.
-- `npm run build` — Compile TypeScript server, Electron main/preload, and Vite React renderer.
+- `npm run build` — Compile the TypeScript server and the Vite React interface.
 - `npm run start` — Run headless MCP server from `dist/index.js` (CLI mode).
 - `npm run dev` — Run headless MCP server with `tsx watch` (CLI dev mode).
-- `npm run check` — Type-check all TypeScript configurations (server, desktop, electron).
+- `npm run check` — Type-check all TypeScript configurations (server, desktop).
 - `npm run token` — Generate a cryptographically secure random 32-byte hex token for `MCP_API_KEY`.
 
 ---
 
 ## Packaging Executables (.exe)
 
-When you need standalone Windows binaries (`.exe`), run `build.bat`, `build-portable.bat`, or use npm:
-
-| Command | Method | Target | Output in `release/` |
-|---|---|---|---|
-| `build-portable.bat` / `npm run package:portable` | Batch / npm | Portable single executable | `MCP Terminal Portable.exe` |
-| `npm run package:installer` | Batch / npm | NSIS Setup Wizard (Start Menu & Desktop shortcuts) | `MCP Terminal Setup 2.0.0.exe` |
-| `build.bat all` / `npm run package:exe` | Batch / npm | Both targets (Portable + Installer) | Both files above |
-
-> [!TIP]
-> **True Portable Mode**: When running `MCP Terminal Portable.exe`, configuration (`.env`) and the `workspace/` folder are stored in `MCP Terminal Data/` next to the executable. If the portable folder is moved, check the configured absolute workspace path. When installed via Setup wizard, configuration resides in `%APPDATA%\mcp-terminal\config\.env`.
-
-> [!NOTE]
-> `npm run app:start` only compiles TypeScript and runs Electron live in development/test mode. It does **not** create `.exe` files in `release/`. To generate `.exe` binaries, always use `build.bat`, `build-portable.bat`, or `npm run package:*`.
-
+The Windows delivery is built by the Tauri shell: `node shell/scripts/package.mjs` writes an NSIS installer and a portable ZIP into `shell/out/` (details and checks in [PACKAGING.md](PACKAGING.md)). The command signs nothing.
 
 ---
 

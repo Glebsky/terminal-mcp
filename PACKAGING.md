@@ -1,21 +1,29 @@
 # Windows packaging and HTTP 504
 
-Run `build-portable.bat` or `npm run package:portable` from the project directory. The default output is `release/MCP Terminal Portable.exe`. No running MCP server needs to be restarted for packaging.
+The delivery is built by the Tauri shell. From the project directory:
 
-## Reuse the installed Electron runtime
+```powershell
+npm ci
+node shell/scripts/package.mjs           # builds an NSIS installer and a portable ZIP into shell/out/
+node shell/scripts/package.mjs --check   # only checks an existing shell/out/
+```
 
-`electron-builder.yml` sets `electronDist: node_modules/electron/dist`. The Windows x64 build reuses Electron already installed by npm instead of downloading another copy during packaging. The installed Electron version must match `node_modules/electron/package.json`, and its architecture must match the x64 target.
+Needed: Node 24, the Rust toolchain `1.100.1-x86_64-pc-windows-msvc` (rustup) and the locked npm dependencies. The program lies beside a `server\` folder: `node.exe`, the built TS server with its runtime dependencies by `package-lock.json`, and the Rust server. Nothing is signed by this command; signing is a step of the Release workflow ([SPEC-020](docs/spec/SPEC-020-releases.md)). The check inside the script fails the build if anything of Electron lands in the delivery.
 
-If that directory or `electron.exe` is missing, install the project dependencies normally (`npm ci`) with access to the official package/download services. Do not point `electronDist` at an unrelated application or a different Electron version.
+## Check what was built
+
+```powershell
+node shell/scripts/smoke.mjs --zip auto                    # portable ZIP with the TS server, no Node on PATH
+node shell/scripts/smoke.mjs --engine=rust --zip auto      # portable ZIP with the Rust server
+node shell/scripts/smoke.mjs --installer auto              # install, run and remove
+```
 
 ## If a gateway timeout occurs
 
-HTTP 504 is a response from a remote gateway, not a TypeScript compilation error. Preserve the log lines immediately before the stack trace: they identify the requested artifact and stage. Reusing local Electron avoids its redundant download, but first-time packaging can still need official builder helpers (NSIS, icons, compression tools) unless they are already cached.
+HTTP 504 is a response from a remote gateway, not a compilation error. Keep the log lines right before the stack trace: they name the requested artifact and the stage. First-time packaging may need official helpers (NSIS, WiX) that Tauri downloads and caches.
 
-Do not clear working caches as the first response, disable TLS/certificate validation, disable integrity checks, or download replacement binaries from an untrusted mirror. If an official helper download fails, retry after the service or network recovers and keep the original error/URL.
+Do not clear working caches as the first response, disable TLS or certificate validation, or download replacement binaries from an untrusted mirror. Retry after the service or the network recovers and keep the original error and URL.
 
-Portable compression can take several minutes, depending on disk and CPU. A message saying `building target=portable` means work has started, not that the final EXE is complete. Wait for electron-builder to exit with code 0 before copying or launching the result.
+## An older release folder
 
-## Isolated verification
-
-To avoid overwriting an existing or running release, use `node node_modules/electron-builder/cli.js --win portable --x64 --publish never --config.directories.output=release/packaging-diagnostic`. A successful diagnostic build writes its EXE into that separate folder. Never delete the entire release directory to fix a download error: it may contain portable user data.
+A `release/` folder left by an earlier build is not touched by the commands above. Never delete it as a way to fix a build error: it may hold the portable data of a program that is in use.

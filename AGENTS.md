@@ -441,11 +441,11 @@ Select by `index`, `url_contains`, or `title_contains`. Without a selector, foll
 
 ## 5. Working on This Repository (Coding Agents)
 
-Rules for agents that change the code of MCP Terminal itself (server, Electron shell, desktop UI).
+Rules for agents that change the code of MCP Terminal itself (server, Tauri shell, desktop UI).
 
 ### 5.1 Layout
 - `src/`: headless MCP server (Node.js, Express, ESM, `tsconfig.json`). Tools live in `src/tools/`, registrations in `src/tools/index.ts`.
-- `desktop/src/main/`: Electron main process, preload and server manager (`tsconfig.electron.json`).
+- `shell/`: the Tauri shell in Rust. `shell/app` is the window, `shell/manager` starts and follows the server, `shell/app/bridge.js` gives the interface its `window.shellAPI`.
 - `desktop/src/renderer/`: React 19 + Tailwind 4 UI (`tsconfig.desktop.json`, Vite root is `desktop/`).
   - `components/Monitor.tsx`: connection monitor. `components/flow/`: DATA FLOW band (`flowRibbonEngine.ts` canvas engine without React, `FlowRibbon.tsx` wrapper, `EasedValue.tsx` eased counters).
   - `i18n/en.ts` is the reference dictionary: its keys type `uk.ts` and `ru.ts`, so every new key goes into all three files.
@@ -456,10 +456,10 @@ Rules for agents that change the code of MCP Terminal itself (server, Electron s
 ### 5.2 Commands
 | Task | Command |
 |---|---|
-| Type-check server, desktop UI and Electron | `npm run check` |
+| Type-check the server and the desktop UI | `npm run check` |
 | Build the renderer | `npm run build:renderer` |
 | Full build | `npm run build` |
-| Desktop dev mode (Vite on 5173 + Electron) | `npm run app:dev` |
+| Package the shell (installer and portable ZIP) | `node shell/scripts/package.mjs` |
 | Monitor server test | `npm run test:monitor` |
 | Check the spec set in `docs/spec/` | `node scripts/spec-check/spec-check.mjs` |
 | Data flow band bench | `npx vite --port 5174`, open `http://localhost:5174/preview/flow.html#heavy` (scenarios: `idle`, `trickle`, `steady`, `bursts`, `heavy`, `upload`, `offline`) |

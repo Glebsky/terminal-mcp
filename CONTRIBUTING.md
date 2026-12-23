@@ -18,10 +18,7 @@ npm run token
   ```powershell
   npm run dev
   ```
-- **Desktop Application (Electron + Vite React)**:
-  ```powershell
-  npm run app:dev
-  ```
+- **Desktop Application (Tauri shell)**: build the interface and the delivery with `node shell/scripts/package.mjs` (see [PACKAGING.md](PACKAGING.md)). The interface alone is `npx vite`; its `window.shellAPI` exists only inside the shell.
 
 ### 3. Verification & Type Checking
 
