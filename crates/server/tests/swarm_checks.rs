@@ -315,6 +315,51 @@ async fn a_report_without_a_known_status_waits_for_the_owner() {
     }
 }
 
+/// AC23 (FR-26): the coordinator sees `result` and `reason` of a failed task on its board, never the report text,
+/// and `next:` names the failed task.
+#[tokio::test]
+async fn the_coordinator_board_tells_why_a_task_failed() {
+    let profile = Profile::new("rs-why");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_, pc, pm) = seated(&mut s, &me, json!({})).await;
+    s.call(
+        &me,
+        "room_assign",
+        json!({ "room": pc, "id": 1, "to": "m2", "brief": "do the work brief-8e40" }),
+    )
+    .await
+    .expect("assign");
+    s.call(&me, "room_wait", json!({ "room": pm }))
+        .await
+        .expect("hears");
+    s.call(&me, "room_ack", json!({ "room": pm, "id": 1 }))
+        .await
+        .expect("ack");
+    s.call(
+        &me,
+        "room_report",
+        json!({ "room": pm, "id": 1, "body": "report-body-2a9f", "status": "failed", "reason": "reason-5c7e" }),
+    )
+    .await
+    .expect("report");
+    let board = s
+        .call(&me, "room_board", json!({ "room": pc }))
+        .await
+        .expect("board");
+    s.stop().await;
+    assert!(
+        board.contains("reason-5c7e"),
+        "the reason is on the board: {board}"
+    );
+    assert!(board.contains("\"result\":\"failed\""), "{board}");
+    assert!(
+        !board.contains("report-body-2a9f"),
+        "the report text stays closed: {board}"
+    );
+    assert!(board.contains("next: задание 1 не выполнено"), "{board}");
+}
+
 /// AC20 (FR-21): a chat without a named token is never refused a file because a task booked it.
 #[tokio::test]
 async fn a_chat_without_a_token_writes_a_booked_file() {

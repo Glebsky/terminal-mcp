@@ -966,7 +966,7 @@ impl Entry {
         }
         if let Some(item) = items.iter().find(|i| i.phase == Phase::Received) {
             return format!(
-                "next: выполнить задание {} и сдать отчёт через room_report (status: done, только если сделано, иначе failed)",
+                "next: выполнить задание {} и сдать отчёт через room_report (status: done, если нужный результат есть к концу, даже если он был раньше; иначе failed и причина в reason)",
                 item.id.0
             );
         }
@@ -977,6 +977,20 @@ impl Entry {
                 .is_ok_and(|tasks| tasks.is_empty())
             {
                 return NEXT_COORD_IDLE.to_owned();
+            }
+            let failed = self.room.progress(actor).ok().and_then(|tasks| {
+                tasks
+                    .iter()
+                    .find(|t| {
+                        phase(t.phase) == "reported"
+                            && self.results.get(&t.id.0).is_some_and(|r| r == "failed")
+                    })
+                    .map(|t| t.id.0)
+            });
+            if let Some(id) = failed {
+                return format!(
+                    "next: задание {id} не выполнено, причина в reason в room_board: исправь задание и выдай его заново новым номером через room_assign; если выполнить нельзя, объясни владельцу через room_say, что мешает и что нужно изменить"
+                );
             }
             "next: раздать задания через room_assign или ждать события через room_wait".to_owned()
         } else {
@@ -1965,7 +1979,7 @@ impl Rooms {
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
             json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
-            json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once, and mark it with `status`: `done` when the result you were asked for exists at the end, even if it was there before you started, `failed` when it is not (and say why in `reason`: the coordinator reads only that). `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 }, "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the task is really finished; failed: you could not do it (and say why in `reason`: the coordinator reads only that)" } , "reason": { "type": "string", "maxLength": 300, "description": "With status failed: why, in one or two sentences. The coordinator reads only this." } }), &["room", "id", "body"]) }),
+            json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once, and mark it with `status`: `done` when the result you were asked for exists at the end, even if it was there before you started, `failed` when it is not (and say why in `reason`: the coordinator reads only that). `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 }, "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the result you were asked for exists at the end, even if it was there before; failed: it does not (and say why in `reason`: the coordinator reads only that)" } , "reason": { "type": "string", "maxLength": 300, "description": "With status failed: why, in one or two sentences. The coordinator reads only this." } }), &["room", "id", "body"]) }),
             json!({ "name": "room_say", "description": "Write a line to the owner of the room: a question, a status or the answer to what the owner wrote. Only the owner reads it; no other member does.", "inputSchema": schema(json!({ "room": room, "text": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "text"]) }),
             json!({
                 "name": "room_wait",                "description": "Wait for your next room event (an assignment, a handoff, a line from the owner, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
@@ -2533,6 +2547,12 @@ impl Rooms {
                                     let mut row = json!({ "id": t.id.0, "phase": phase(t.phase) });
                                     if let Some(state) = entry.check_state.get(&t.id.0) {
                                         row["check"] = json!(state);
+                                    }
+                                    if let Some(result) = entry.results.get(&t.id.0) {
+                                        row["result"] = json!(result);
+                                    }
+                                    if let Some(reason) = entry.reasons.get(&t.id.0) {
+                                        row["reason"] = json!(reason);
                                     }
                                     if entry.stalled.contains(&t.id.0) {
                                         row["stalled"] = json!(true);
