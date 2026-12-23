@@ -8,7 +8,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       TUNNEL_PROVIDER: none
       NGROK_ENABLED: 'false'
       FULL_ACCESS: 'false'
@@ -26,5 +25,4 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm run test:conformance
-      - run: npm run test:desktop-control
       - run: npm run test:monitor

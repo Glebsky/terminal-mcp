@@ -38,8 +38,6 @@ jobs:
           node-version: '24'
       - name: Install the locked JS dependencies (no install hooks)
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build the Electron manager, the reference of the comparisons below
-        run: npm run build:electron
       - name: The shell workspace is present
         shell: pwsh
         run: |

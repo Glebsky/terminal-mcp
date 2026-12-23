@@ -1,11 +1,10 @@
 const { fork, execFileSync } = require('node:child_process');
-const { mkdtempSync, writeFileSync, readFileSync, rmSync } = require('node:fs');
+const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
 const assert = require('node:assert/strict');
-const { pathToFileURL } = require('node:url');
 const sleep = ms => new Promise(r => setTimeout(r,ms));
 async function freePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))});s.on('error',reject)})}
 async function waitFor(fn,ms=10000){const end=Date.now()+ms;while(Date.now()<end){const x=fn();if(x)return x;await sleep(30)}throw Error('timed out waiting for expected event')}
@@ -14,16 +13,6 @@ async function main(){
  const dir=mkdtempSync(path.join(tmpdir(),'mcp-tunnel-test-'));
  const key='test-'+'x'.repeat(40);
  try {
-  // Migration keeps legacy ngrok credentials and unrelated .env entries.
-  const envFile=path.join(dir,'.env'); writeFileSync(envFile,`# keep me\nMCP_API_KEY=${key}\nNGROK_ENABLED=true\nNGROK_AUTHTOKEN=legacy-test-token\nNGROK_DOMAIN=example.ngrok.app\nCUSTOM_KEEP=value\n`);
-  const {ServerManager}=await import(pathToFileURL(path.resolve('dist-desktop/main/server-manager.js')));
-  const manager=new ServerManager(process.cwd(),dir); let cfg=await manager.getEnvConfig();
-  assert.equal(cfg.TUNNEL_PROVIDER,'ngrok');
-  assert.equal((await manager.saveEnvConfig({TUNNEL_PROVIDER:'tuna',TUNA_SUBDOMAIN:'sample'})).success,true);
-  cfg=await manager.getEnvConfig(); assert.equal(cfg.TUNNEL_PROVIDER,'tuna'); assert.equal(cfg.NGROK_AUTHTOKEN,'legacy-test-token'); assert.equal(cfg.NGROK_DOMAIN,'example.ngrok.app');
-  assert.match(readFileSync(envFile,'utf8'),/CUSTOM_KEEP=value/); assert.match(readFileSync(envFile,'utf8'),/# keep me/);
-  assert.equal((await manager.saveEnvConfig({TUNNEL_PROVIDER:'ngrok'})).success,true); assert.equal((await manager.getEnvConfig()).NGROK_ENABLED,'true');
-  console.log('settings migration and preservation: OK');
   // Build a local fixture executable. It does not connect to the internet.
   if(process.platform!=='win32') { console.log('CLI fixture skipped: Windows-only compiler'); return; }
   const csc=path.join(process.env.WINDIR,'Microsoft.NET','Framework64','v4.0.30319','csc.exe');

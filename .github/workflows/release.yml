@@ -21,7 +21,6 @@ jobs:
       id-token: write
       attestations: write
     env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,8 +40,6 @@ jobs:
           "version=$($env:TAG.Substring(1))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Install the locked JS dependencies (no install hooks)
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build the interface the shell embeds
-        run: npm run build:electron
       - name: Select the tested Windows toolchain
         run: rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal --no-self-update
       - name: Build the delivery and check what is inside (FR-3)
