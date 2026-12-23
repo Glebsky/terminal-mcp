@@ -885,6 +885,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }
   function drawRooms() {    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
     var old = document.getElementById('mcp-rooms');
+    var keepTop = old ? old.scrollTop : 0;
     if (old) old.remove();
     if (!roomsOpen) { showDashboard(); markRoomsButton(); return; }
     var w = rwords();
@@ -917,16 +918,6 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       shownCode.appendChild(codeTop);
       shownCode.appendChild(element('div', 'margin-top:8px;font-family:Consolas,monospace;word-break:break-all', roomCode));
       veil.appendChild(shownCode);
-    }
-    if (roomReport) {
-      var rep = panelCard();
-      var repTop = line();
-      repTop.appendChild(badgeBox('file', 'blue'));
-      repTop.appendChild(element('div', 'flex:1;min-width:0;font-weight:600', '#' + roomReport.room + ' · ' + w.report + ' ' + roomReport.id));
-      repTop.appendChild(iconButton('x', w.hide, function () { roomReport = null; drawRooms(); }));
-      rep.appendChild(repTop);
-      rep.appendChild(element('div', 'margin-top:8px;white-space:pre-wrap;word-break:break-word', roomReport.body == null ? w.noreport : String(roomReport.body)));
-      veil.appendChild(rep);
     }
 
     // A new room: a name (or none) and one button; the rest is folded.
@@ -1052,6 +1043,16 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
         if (accept.disabled) accept.style.opacity = '.4';
         tl.appendChild(accept);
         item.appendChild(tl);
+        if (roomReport && Number(roomReport.room) === Number(room.room) && Number(roomReport.id) === Number(t.id)) {
+          var rep = element('div', 'margin-top:8px;padding:10px;border-radius:10px;background:rgba(0,0,0,.2)');
+          var repHead = line('margin-bottom:6px');
+          repHead.appendChild(ico('file', 14));
+          repHead.appendChild(element('div', 'flex:1;font-weight:600', w.report + ' #' + t.id));
+          repHead.appendChild(iconButton('x', w.hide, function () { roomReport = null; drawRooms(); }));
+          rep.appendChild(repHead);
+          rep.appendChild(element('div', 'white-space:pre-wrap;word-break:break-word', roomReport.body == null ? w.noreport : String(roomReport.body)));
+          item.appendChild(rep);
+        }
         card.appendChild(item);
       });
 
@@ -1115,6 +1116,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       veil.appendChild(card);
     });
     mountRooms(veil);
+    veil.scrollTop = keepTop;
     markRoomsButton();
   }
   function roomAnswer(message) {
