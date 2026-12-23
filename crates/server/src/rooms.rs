@@ -1579,6 +1579,12 @@ impl Rooms {
     }
     /// SPEC-021-rooms-4 FR-3: the check of task `id` ended with `state`; the coordinator and the holder are woken.
     /// Only the state is kept, never the output of a command.
+    /// SPEC-021-rooms-4 FR-25: a room changed. Waiting chats wake up and the window is told, so that it redraws
+    /// without asking on a timer.
+    fn changed(&self) {
+        self.wake.notify_waiters();
+        let _ = crate::control::emit(json!({ "type": "room:changed" }));
+    }
     pub fn finish_check(&self, room: u64, id: u64, state: &str) {
         let mut inner = self.lock();
         let Some(entry) = inner.rooms.get_mut(&room) else {
@@ -1606,7 +1612,7 @@ impl Rooms {
         let _ = self.keep(&inner, room, "check");
         drop(inner);
         self.note("ROOM_CHECK", room, "server", state);
-        self.wake.notify_waiters();
+        self.changed();
     }
     fn released(&self, token: &str) {
         let hook = self
@@ -1828,7 +1834,7 @@ impl Rooms {
             let now = now_ms();
             self.revoke_token_seats(&mut inner, token_id, now);
         }
-        self.wake.notify_waiters();
+        self.changed();
     }
 
     fn revoke_token_seats(&self, inner: &mut Inner, token_id: &str, now: u64) {
@@ -1903,7 +1909,7 @@ impl Rooms {
             }
         }
         if erased_any {
-            self.wake.notify_waiters();
+            self.changed();
         }
     }
 
@@ -2700,7 +2706,7 @@ impl Rooms {
         let saved = !changed || self.keep(&inner, number, &who.name);
         drop(inner);
         if notify {
-            self.wake.notify_waiters();
+            self.changed();
         }
         if let Some(job) = job {
             self.start_check(job);
@@ -3474,7 +3480,7 @@ impl Rooms {
     ) -> Value {
         drop(inner);
         if notify {
-            self.wake.notify_waiters();
+            self.changed();
         }
         let outcome = if answer["ok"] == true {
             "ok"

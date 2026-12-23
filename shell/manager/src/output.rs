@@ -258,6 +258,8 @@ pub fn event(frame: &str) -> Option<Event> {
             .get("request_id")
             .is_some_and(Value::is_string)
             .then(|| Event::HistoryResult(serde_json::json!(message))),
+        // SPEC-021-rooms-4 FR-25: a room changed; the window asks for the list again.
+        "room:changed" => Some(Event::HistoryResult(serde_json::json!(message))),
         "approval:closed" => Some(Event::ApprovalClosed {
             id: approval_id(message.get("id"))?.to_owned(),
             outcome: text("outcome").unwrap_or("unavailable").to_owned(),

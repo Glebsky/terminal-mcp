@@ -530,18 +530,29 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     var on = document.activeElement;
     return !!(on && panel.contains(on) && /^(INPUT|TEXTAREA|SELECT)$/.test(on.tagName) && on.type !== 'checkbox' && on.type !== 'button');
   }
+  var roomPulseTimer = null;
+  function roomPoll() {
+    if (!roomsOpen) return;
+    roomAsk({ type: 'room:list' }, function (frame) {
+      if (!frame.ok) return;
+      var fresh = frame.rooms || [];
+      if (roomsStale(roomList, fresh)) { roomList = fresh; roomDirty = true; }
+      roomList.forEach(function (r) { if (!r.closed && feedViews[r.room]) feedPull(r.room); });
+      if (roomDirty && roomsOpen && !roomBusy()) { roomDirty = false; drawRooms(); }
+    });
+  }
+  function roomPulse() {
+    if (!roomsOpen || roomPulseTimer || typeof setTimeout !== 'function') return;
+    roomPulseTimer = setTimeout(function () { roomPulseTimer = null; roomPoll(); }, 120);
+  }
+  if (typeof document !== 'undefined') document.addEventListener('focusout', function () { roomPulse(); });
   function roomWatch() {
     if (roomTimer || typeof setInterval !== 'function') return;
+    // Only a safety net: the server tells the window when a room changes (room:changed).
     roomTimer = setInterval(function () {
       if (!roomsOpen) { clearInterval(roomTimer); roomTimer = null; return; }
-      roomAsk({ type: 'room:list' }, function (frame) {
-        if (!frame.ok) return;
-        var fresh = frame.rooms || [];
-        if (roomsStale(roomList, fresh)) { roomList = fresh; roomDirty = true; }
-        roomList.forEach(function (r) { if (!r.closed && feedViews[r.room]) feedPull(r.room); });
-        if (roomDirty && roomsOpen && !roomBusy()) { roomDirty = false; drawRooms(); }
-      });
-    }, 2000);
+      roomPoll();
+    }, 15000);
   }
   function roomDo(frame) {
     if (frame.type === 'room:open' && roomAuto) frame.auto_accept = true;
@@ -1173,6 +1184,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     markRoomsButton();
   }
   function roomAnswer(message) {
+    if (message && message.type === 'room:changed') { roomPulse(); return; }
     var frame = message.payload || {};
     var then = roomWaiting[frame.request_id];
     if (!then) return;

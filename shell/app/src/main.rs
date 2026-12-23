@@ -86,7 +86,7 @@ impl Sink for ToWindow {
         }
         let name = if frame["type"] == "token:result" {
             "token:event"
-        } else if frame["type"] == "room:result" {
+        } else if frame["type"] == "room:result" || frame["type"] == "room:changed" {
             "room:event"
         } else {
             "history:event"
