@@ -15,7 +15,7 @@
 
 ## Возможности
 
-- 🖥️ **Десктопное приложение Liquid Glass Dark**: Современный графический интерфейс на Electron + React с интеграцией в системный трей (сворачивание с панели задач, работа в фоне), карточками статуса, журналом действий в реальном времени, кнопками копирования данных подключения и визуальным редактором настроек.
+- 🖥️ **Десктопное приложение Liquid Glass Dark**: Современный графический интерфейс на Tauri + React с интеграцией в системный трей (сворачивание с панели задач, работа в фоне), карточками статуса, журналом действий в реальном времени, кнопками копирования данных подключения и визуальным редактором настроек.
 - ⚡ **Двойная поддержка транспортов MCP**: Поддержка современного **Streamable HTTP** (`/mcp`) и стандартного **Server-Sent Events** (`/sse` + `/messages`) для совместимости с Notion, Claude, Cursor и другими клиентами.
 - 🌐 **Встроенный туннель Ngrok**: Проброс локального сервера наружу одной командой (`npm run start` или `npm run dev`) благодаря SDK `@ngrok/ngrok`.
 - 💻 **Выполнение терминальных команд**: Запуск команд в PowerShell или CMD с настраиваемыми таймаутами, рабочими директориями и гарантированным завершением дерева дочерних процессов.
@@ -81,11 +81,7 @@ ALLOWED_HOSTS=localhost:3000;127.0.0.1:3000;*.ngrok-free.app;*.ngrok.app;*.ngrok
 
 ### 3. Сборка и запуск
 
-#### Вариант А: Быстрые батники Windows (.bat)
-- Запустите двойным кликом **`build.bat`** для интерактивного меню сборщика (Portable .exe, Setup инсталлятор, оба сразу, распаковка или очистка).
-- Запустите **`build-portable.bat`** для мгновенной сборки портативного `release\MCP Terminal Portable.exe` в один клик.
-
-#### Вариант Б: Консоль (Node.js & npm)
+#### Консоль (Node.js & npm)
 ```bash
 # Сборка TypeScript
 npm run build
@@ -238,30 +234,10 @@ Authentication Header:
 
 ¹ Без явного `TUNNEL_PROVIDER` учитывается прежний `NGROK_ENABLED`. Подробности: [туннели](TUNNELS.md), [границы защиты](SECURITY.md).
 
-## Пакетные файлы Windows и скрипты сборки
-
-Для быстрой работы без ввода команд вручную в корень добавлены:
-
-- **`build.bat`** — Интерактивное меню сборки:
-  - `[1]` Собрать Portable версию (`release\MCP Terminal Portable.exe`)
-  - `[2]` Собрать Установщик Setup (`release\MCP Terminal Setup 2.0.0.exe`)
-  - `[3]` Собрать Всё (Portable + Setup)
-  - `[4]` Распаковать в `release\win-unpacked`
-  - `[5]` Очистить папку `release/`
-  - Поддерживает вызовы из командной строки: `build.bat portable`, `build.bat installer`, `build.bat all`, `build.bat dir`, `build.bat clean`.
-- **`build-portable.bat`** — Быстрый запуск сборки портативной версии в один клик.
-- **`build.ps1`** — Автоматизированный скрипт сборки на PowerShell.
-
----
 
 ## NPM-скрипты
 
-- `npm run app:start` — Сборка и запуск графического приложения Desktop GUI (Electron + Liquid Glass UI).
-- `npm run app:dev` — Запуск Desktop приложения в режиме разработки с горячей перезагрузкой (Vite + Electron).
-- `npm run package:portable` — Сборка автономной **Portable `.exe`** версии. Выход: `release/MCP Terminal Portable.exe`.
-- `npm run package:installer` — Сборка инсталлятора Windows **Setup `.exe`** (NSIS мастер). Выход: `release/MCP Terminal Setup 2.0.0.exe`.
-- `npm run package:exe` — Одновременная сборка **обоих** вариантов (Portable + Installer).
-- `npm run build` — Компиляция TypeScript сервера, Electron процессов и Vite React интерфейса.
+- `npm run build` — Компиляция TypeScript сервера и Vite React интерфейса.
 - `npm run start` — Запуск консольного MCP-сервера из `dist/index.js`.
 - `npm run dev` — Запуск консольного MCP-сервера с автоматической перезагрузкой (`tsx watch`).
 - `npm run check` — Полная проверка типов TypeScript.
@@ -271,11 +247,7 @@ Authentication Header:
 
 ## Сборка исполняемых файлов (.exe)
 
-| Команда | Способ | Результат в `release/` |
-|---|---|---|
-| `build-portable.bat` / `npm run package:portable` | Батник / npm | `MCP Terminal Portable.exe` |
-| `npm run package:installer` | Батник / npm | `MCP Terminal Setup 2.0.0.exe` |
-| `build.bat all` / `npm run package:exe` | Батник / npm | Оба файла выше |
+Windows-поставку собирает оболочка Tauri: `node shell/scripts/package.mjs` кладёт установщик NSIS и портативный ZIP в `shell/out/` (подробности и проверки в [PACKAGING.md](PACKAGING.md)). Команда ничего не подписывает.
 
 > [!TIP]
 > **Настоящий Portable режим**: При запуске `MCP Terminal Portable.exe` конфигурация (`.env`) и папка проектов `workspace/` создаются в папке `MCP Terminal Data` рядом с `.exe`. При переносе проверьте абсолютный путь к рабочей папке в настройках. Для версии из инсталлятора настройки хранятся в `%APPDATA%\mcp-terminal\config\.env`.

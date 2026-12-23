@@ -11,9 +11,8 @@ Complete illustrated guide to installation, configuration, architecture, and usa
 1. [Introduction and Capabilities](#1-introduction-and-capabilities)
 2. [Launch and Build Methods](#2-launch-and-build-methods)
    - [Option A: Desktop Application (.exe)](#option-a-desktop-application-exe-recommended)
-   - [Option B: Quick Windows Batch Scripts (.bat)](#option-b-quick-windows-batch-scripts-bat)
-   - [Option C: Command Line (Node.js & npm)](#option-c-command-line-nodejs--npm)
-   - [Option D: Free Cloudflare Tunnel (start-public.ps1)](#option-d-free-cloudflare-tunnel-start-publicps1-no-account-required)
+   - [Option B: Command Line (Node.js & npm)](#option-b-command-line-nodejs--npm)
+   - [Option C: Free Cloudflare Tunnel (start-public.ps1)](#option-c-free-cloudflare-tunnel-start-publicps1-no-account-required)
 3. [Desktop GUI Overview](#3-desktop-gui-overview)
 4. [Connecting to Notion (Step-by-Step)](#4-connecting-to-notion-step-by-step)
 5. [Architecture and Security](#5-architecture-and-security)
@@ -30,7 +29,7 @@ Complete illustrated guide to installation, configuration, architecture, and usa
 **MCP Terminal** is a bridge between artificial intelligence agents (Notion Custom Agents, Claude, Cursor, Antigravity) and your local operating system. The server conforms to the official **Model Context Protocol (MCP)** specification via **Streamable HTTP** and **Server-Sent Events (SSE)** transports.
 
 ### Key Capabilities:
-- 🖥️ **Desktop GUI (Liquid Glass Dark)**: Sleek Electron + React desktop interface featuring real-time server controls, live audit logs, and one-click copy buttons for Notion endpoints.
+- 🖥️ **Desktop GUI (Liquid Glass Dark)**: Sleek Tauri + React desktop interface featuring real-time server controls, live audit logs, and one-click copy buttons for Notion endpoints.
 - ⚡ **Terminal Execution**: Run PowerShell or CMD commands with native UTF-8 encoding (preserving non-Latin characters and symbols).
 - 📁 **Filesystem Operations**: Read, write, safe targeted code replacement (`file_replace`), regex grep and glob search (`file_search`), directory creation, file moving, and recursive deletion.
 - 🗂️ **Workspace Management**: Dynamic working directory switching (`workspace_set_cwd`), enabling agents to work across multiple projects within a repository using short relative paths.
@@ -58,39 +57,8 @@ Windows binaries are available in the `release/` folder:
 
 ---
 
-### Option B: Quick Windows Batch Scripts (.bat)
 
-To build and compile binaries easily without typing long terminal commands:
-
-- **`build.bat`** — Launches an interactive Windows build menu:
-  ```text
-  =======================================================
-          MCP Terminal - Build Wizard
-  =======================================================
-
-   [1] Build Portable version (Portable.exe)
-   [2] Build Setup wizard installer (Setup.exe)
-   [3] Build Both (Portable + Setup)
-   [4] Unpack to release\win-unpacked
-   [5] Clean release\ directory
-
-   [0] Exit
-  =======================================================
-  ```
-  Also supports command-line arguments:
-  ```cmd
-  build.bat portable    rem Build only Portable.exe
-  build.bat installer   rem Build Setup.exe installer
-  build.bat all         rem Build both packages
-  build.bat dir         rem Unpack into win-unpacked directory
-  build.bat clean       rem Clean release directory
-  ```
-
-- **`build-portable.bat`** — One-click shortcut to build the Portable executable. Simply double-click the file, and `MCP Terminal Portable.exe` will be generated in `release/`.
-
----
-
-### Option C: Command Line (Node.js & npm)
+### Option B: Command Line (Node.js & npm)
 
 If you prefer running from the command line or are developing the project:
 
@@ -106,18 +74,13 @@ npm run token # prints a secure 32-byte hex key for your .env
 npm run build
 npm run start
 
-# 4. Launch Desktop GUI app (Electron)
-npm run app:start
-
-# 5. Build executable packages via npm
-npm run package:portable   # Build Portable.exe
-npm run package:installer  # Build Setup wizard installer
-npm run package:exe        # Build both packages
+# 4. Build the delivery (installer and portable ZIP) with the Tauri shell
+node shell/scripts/package.mjs
 ```
 
 ---
 
-### Option D: Free Cloudflare Tunnel (`start-public.ps1`) *(No Account Required)*
+### Option C: Free Cloudflare Tunnel (`start-public.ps1`) *(No Account Required)*
 
 If you don't have an Ngrok account, run the zero-config Cloudflare Quick Tunnel script:
 
@@ -218,7 +181,7 @@ Click **Settings (.env)** to configure server options visually:
  Public Tunnel (Ngrok or Cloudflare)
          │
          ▼
- MCP Terminal (Local Node.js/Electron Engine)
+ MCP Terminal (Local Node.js Engine)
   ├── 1. Host Header Check (DNS Rebinding guard)
   ├── 2. Timing-Safe Auth Check (side-channel attack prevention)
   ├── 3. Structured Audit Logger (real-time UI log stream)
@@ -314,4 +277,4 @@ Over SSE each connected agent has its own working directory, so two agents in di
 - **Development / CLI**: Stored in `.env` in the repository root.
 
 #### Q: How can I quickly recompile executables on Windows?
-**A**: Run **`build.bat`** for the interactive menu or **`build-portable.bat`** to generate `release\MCP Terminal Portable.exe` in one click.
+**A**: Run `node shell/scripts/package.mjs`: it writes an installer and a portable ZIP into `shell/out/`.

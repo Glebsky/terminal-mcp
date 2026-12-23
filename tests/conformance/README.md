@@ -1,6 +1,6 @@
 # Conformance: verify the observable MCP API
 
-Run on Windows with project dependencies installed. No tunnel, provider account, API secret, packaged Electron app, or Rust installation is required. These tests must **not** target a live MCP installation.
+Run on Windows with project dependencies installed. No tunnel, provider account, API secret, packaged desktop app, or Rust installation is required. These tests must **not** target a live MCP installation.
 
 - `npm run test:conformance`: from source, builds the TS server and starts isolated children. They bind loopback on free ports, use scratch roots, random keys, `FULL_ACCESS=false`, all tools enabled with standard limits, and no tunnels. No production `.env` is loaded. Each functional scenario owns and cleans only its test directory. The suite checks Streamable HTTP, legacy SSE, auth and Host policy, files and scope, fixed PowerShell results and the 1 second timeout / 3 second return bound. Windows PowerShell is required for the three fixed terminal checks.
 - Set `CONFORMANCE_BROWSER=1` to also launch a new headless Chrome/Edge against a loopback HTML fixture; do not attach a real browser or reuse a logged-in profile. Browser binaries are optional in normal CI.

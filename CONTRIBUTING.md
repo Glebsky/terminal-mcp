@@ -34,7 +34,7 @@ npm run build
 To verify that packaging of Windows binaries functions correctly:
 
 ```powershell
-npm run package:portable   # Test Portable binary in release/
+node shell/scripts/package.mjs   # Build the installer and the portable ZIP into shell/out/
 npm run package:installer  # Test NSIS setup installer in release/
 npm run package:exe        # Test both
 ```
