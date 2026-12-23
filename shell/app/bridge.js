@@ -854,7 +854,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }
   function feedPaint(room) {
     var view = feedViews[room];
-    if (!view || !document.body.contains(view.box)) return;
+    if (!view) return;
     var w = rwords();
     var rows = feedState(room).rows;
     var box = view.box;

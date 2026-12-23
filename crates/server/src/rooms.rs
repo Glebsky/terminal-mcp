@@ -1774,6 +1774,11 @@ impl Rooms {
         if !self.on {
             return false;
         }
+        // SPEC-021-rooms-4 FR-21: a call without a named token cannot be told from the holder, so it is
+        // never refused; the bookings only keep named tokens apart.
+        if token.is_none() {
+            return false;
+        }
         let mut inner = self.lock();
         self.expire_all(&mut inner, now_ms());
         let keys: Vec<String> = paths.iter().map(|p| lease_key(p)).collect();
@@ -2634,7 +2639,16 @@ impl Rooms {
                         entry.release_work(id);
                         let from = entry.who(actor);
                         entry.log("report", from, String::new(), id, text("body"), now);
-                        let status = text("status");
+                        let from_body = text("body").lines().next().and_then(|l| {
+                            let low = l.trim().to_ascii_lowercase();
+                            low.strip_prefix("status:").map(|s| s.trim().to_owned())
+                        });
+                        let status = if text("status").is_empty() {
+                            from_body.unwrap_or_default()
+                        } else {
+                            text("status").to_owned()
+                        };
+                        let status = status.as_str();
                         if status == "done" || status == "failed" {
                             entry.results.insert(id, status.to_owned());
                             if status == "done" && entry.room.accept(OWNER, WorkId(id)).is_ok() {

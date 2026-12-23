@@ -310,3 +310,30 @@ async fn a_report_without_a_known_status_waits_for_the_owner() {
         assert!(task["result"].is_null(), "{status:?}: {task}");
     }
 }
+
+/// AC20 (FR-21): a chat without a named token is never refused a file because a task booked it.
+#[tokio::test]
+async fn a_chat_without_a_token_writes_a_booked_file() {
+    let profile = Profile::new("lease-owner-key");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+    let (_room, pc, _pm) = seated(&mut s, &me, json!({})).await;
+    s.call(
+        &me,
+        "room_assign",
+        json!({ "room": pc, "id": 1, "to": "m2", "brief": "book a file", "paths": ["lease-probe.txt"] }),
+    )
+    .await
+    .expect("assign with a booking");
+    let wrote = s
+        .call(
+            &me,
+            "file_write",
+            json!({ "path": "lease-probe.txt", "data": "x" }),
+        )
+        .await;
+    if let Err(e) = &wrote {
+        assert!(!e.contains("FILE_LEASED"), "not refused by a booking: {e}");
+    }
+    s.stop().await;
+}
