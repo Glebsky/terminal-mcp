@@ -200,7 +200,7 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
     if tag.starts_with("en") {
         if is_coord {
             format!(
-                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space your service and model, like: ClickUp (Sonnet 5.5)). Then follow the next: line on every step: tell the human in this chat that you are in the room and wait for their task; when it comes, split it between the members with room_assign and call room_wait until it answers CLOSED."
+                "Join the agent room as the coordinator: call room_join right now with code {code} (add after a space your service and model, like: ClickUp (Sonnet 5.5)). Then follow the next: line on every step: tell the human in this chat that you are in the room and wait for their task; when it comes, split it between the members with room_assign and call room_wait until it answers CLOSED. If a task shows result: failed on the board, read its reason: fix the task and give it again under a new number, or tell the owner what is in the way."
             )
         } else {
             format!(
@@ -219,7 +219,7 @@ fn phrase_for(code: &str, role: &str, lang: &str) -> String {
         }
     } else if is_coord {
         format!(
-            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел свой сервис и модель, например: ClickUp (Sonnet 5.5)). Дальше на каждом шаге следуй строке next: скажи человеку в этом чате, что ты в комнате, и жди его задачу; получив её, раздай части участникам через room_assign и вызывай room_wait до ответа CLOSED."
+            "Войди в комнату агентов как координатор: сразу вызови room_join с кодом {code} (допиши через пробел свой сервис и модель, например: ClickUp (Sonnet 5.5)). Дальше на каждом шаге следуй строке next: скажи человеку в этом чате, что ты в комнате, и жди его задачу; получив её, раздай части участникам через room_assign и вызывай room_wait до ответа CLOSED. Если у задачи в доске result: failed, прочитай reason: исправь задание и выдай его заново новым номером, или объясни владельцу, что мешает."
         )
     } else {
         format!(
@@ -505,6 +505,8 @@ struct Entry {
     /// The number of the last line of the feed.
     feed_seq: u64,
     results: BTreeMap<u64, String>,
+    /// SPEC-021-rooms-4 FR-26: why a task was reported as failed, at most 300 signs; the coordinator reads only this.
+    reasons: BTreeMap<u64, String>,
     /// SPEC-021-rooms-4 FR-16: the lines the owner wrote to members and they have not heard yet; in memory only.
     owner_msgs: Vec<OwnerMsg>,
     /// The state of the check of each reported task: running, passed, failed or not_run; kept on disk.
@@ -942,6 +944,9 @@ impl Entry {
                 }
                 if let Some(result) = self.results.get(&item.id.0) {
                     row["result"] = json!(result);
+                }
+                if let Some(reason) = self.reasons.get(&item.id.0) {
+                    row["reason"] = json!(reason);
                 }
                 if !busy.is_empty() && phase(item.phase) != "reported" {
                     row["busy"] = json!(busy);
@@ -1434,6 +1439,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             feed: Vec::new(),
             feed_seq: 0,
             results: BTreeMap::new(),
+            reasons: BTreeMap::new(),
             owner_msgs: Vec::new(),
             seen_seq,
             empty_waits: BTreeMap::new(),
@@ -1959,7 +1965,7 @@ impl Rooms {
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
             json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
-            json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once, and mark it with `status`: `done` only when the task is really finished, `failed` when it is not (say why in the body). `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 }, "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the task is really finished; failed: you could not do it (say why in the body)" } }), &["room", "id", "body"]) }),
+            json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once, and mark it with `status`: `done` when the result you were asked for exists at the end, even if it was there before you started, `failed` when it is not (and say why in `reason`: the coordinator reads only that). `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 }, "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the task is really finished; failed: you could not do it (and say why in `reason`: the coordinator reads only that)" } , "reason": { "type": "string", "maxLength": 300, "description": "With status failed: why, in one or two sentences. The coordinator reads only this." } }), &["room", "id", "body"]) }),
             json!({ "name": "room_say", "description": "Write a line to the owner of the room: a question, a status or the answer to what the owner wrote. Only the owner reads it; no other member does.", "inputSchema": schema(json!({ "room": room, "text": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "text"]) }),
             json!({
                 "name": "room_wait",                "description": "Wait for your next room event (an assignment, a handoff, a line from the owner, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
@@ -2657,6 +2663,10 @@ impl Rooms {
                         let status = status.as_str();
                         if status == "done" || status == "failed" {
                             entry.results.insert(id, status.to_owned());
+                            let reason = text("reason").trim();
+                            if status == "failed" && !reason.is_empty() {
+                                entry.reasons.insert(id, reason.chars().take(300).collect());
+                            }
                             if status == "done" && entry.room.accept(OWNER, WorkId(id)).is_ok() {
                                 entry.settle();
                             }
@@ -2990,7 +3000,7 @@ impl Rooms {
                                 InviteTarget::Role(role) => vec![role.clone()],
                                 _ => Vec::new(),
                             }).collect::<Vec<_>>(),
-                            "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase), "check": entry.check_state.get(&t.id.0), "result": entry.results.get(&t.id.0) })).collect::<Vec<_>>(),
+                            "tasks": view.tasks.iter().map(|t| json!({ "id": t.id.0, "to": name(t.recipient), "phase": phase(t.phase), "check": entry.check_state.get(&t.id.0), "result": entry.results.get(&t.id.0), "reason": entry.reasons.get(&t.id.0) })).collect::<Vec<_>>(),
                             "handoffs": view.handoffs.iter().map(|h| json!({
                                 "next": h.next.0, "source": h.source.0, "to": name(h.to),
                                 "state": grant(h.state),
@@ -3138,6 +3148,7 @@ impl Rooms {
                                                 feed: Vec::new(),
                                                 feed_seq: 0,
                                                 results: BTreeMap::new(),
+                                                reasons: BTreeMap::new(),
                                                 owner_msgs: Vec::new(),
                                                 seen_seq: BTreeMap::new(),
                                                 empty_waits: BTreeMap::new(),
@@ -3296,7 +3307,7 @@ impl Rooms {
                         .iter()
                         .filter(|f| f.n > after)
                         .take(200)
-                        .map(|f| json!({ "n": f.n, "at": f.at, "kind": f.kind, "from": f.from, "to": f.to, "task": f.task, "text": f.text }))
+                        .map(|f| json!({ "n": f.n, "at": f.at, "kind": f.kind, "from": f.from, "to": f.to, "task": f.task, "text": f.text, "status": entry.results.get(&f.task) }))
                         .collect();
                     json!({ "ok": true, "room": room, "last": entry.feed_seq, "feed": rows })
                 }

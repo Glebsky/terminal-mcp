@@ -276,6 +276,9 @@ async fn handed_in_with(name: &str, status: Option<&str>) -> Value {
     let mut args = json!({ "room": pm, "id": 1, "body": "report-body-2a9f" });
     if let Some(status) = status {
         args["status"] = json!(status);
+        if status == "failed" {
+            args["reason"] = json!("reason-5c7e");
+        }
     }
     s.call(&me, "room_report", args).await.expect("report");
     let list = s.control(json!({ "type": "room:list" })).await;
@@ -300,6 +303,7 @@ async fn a_report_marked_failed_stays_red_and_is_not_accepted() {
     let task = handed_in_with("rs-failed", Some("failed")).await;
     assert_eq!(task["phase"], "reported", "{task}");
     assert_eq!(task["result"], "failed", "{task}");
+    assert_eq!(task["reason"], "reason-5c7e", "{task}");
 }
 
 #[tokio::test]
