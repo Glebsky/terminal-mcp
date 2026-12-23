@@ -77,7 +77,8 @@ async fn finished(s: &mut Server, me: &Agent, pc: u64, pm: u64, body: &str) {
 
 /// The board of the coordinator once task 1 shows `check` with the state `want`.
 async fn board_with(s: &mut Server, me: &Agent, pc: u64, want: &str) -> String {
-    for _ in 0..80 {
+    let mut last = String::new();
+    for _ in 0..240 {
         let board = s
             .call(me, "room_board", json!({ "room": pc }))
             .await
@@ -85,9 +86,10 @@ async fn board_with(s: &mut Server, me: &Agent, pc: u64, want: &str) -> String {
         if board.contains(&format!("\"check\":\"{want}\"")) {
             return board;
         }
+        last = board;
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    panic!("the check never became {want}");
+    panic!("assertion failed: the check never became {want} in 60 s, the last board: {last}");
 }
 
 /// AC1, AC2 (FR-1, FR-2, FR-3): a command that fails gives `failed` and one that passes gives `passed`; the

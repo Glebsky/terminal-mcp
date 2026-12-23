@@ -65,7 +65,8 @@ async function until(what, check, ms = 30000) {
 const webviewData = path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'com.mcpterminal.shell.pilot');
 const hadWebviewData = existsSync(webviewData);
 
-const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-'));
+// The runner's temporary folder is told by its short name (RUNNER~1), the program says the long one: compare the long one.
+const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-shell-smoke-')));
 const [debugPort, serverPort] = [await freePort(), await freePort()];
 // A profile of this run, so that no browser process of an earlier run is reused.
 const environment = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`, WEBVIEW2_USER_DATA_FOLDER: path.join(temporary, 'webview2') };
