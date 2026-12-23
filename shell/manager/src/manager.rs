@@ -408,6 +408,9 @@ impl Manager {
         if let Some(shared) = frame["shared"].as_bool() {
             command["shared"] = json!(shared);
         }
+        if let Some(auto) = frame["auto_accept"].as_bool() {
+            command["auto_accept"] = json!(auto);
+        }
         if let Some(names) = frame["roles"].as_array() {
             let names: Vec<&str> = names.iter().filter_map(Value::as_str).take(7).collect();
             command["roles"] = json!(names);

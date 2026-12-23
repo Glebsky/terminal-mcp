@@ -227,3 +227,29 @@ async fn the_owner_sees_the_state_of_the_check_in_the_list_of_rooms() {
     );
     s.stop().await;
 }
+
+/// AC18 (FR-19): with `auto_accept` a task whose check passed is accepted by the server; a failed one is not.
+#[tokio::test]
+async fn a_passed_check_accepts_the_task_when_the_owner_asked_for_it() {
+    let profile = Profile::new("checks-auto-accept");
+    let mut s = profile.launch(T0, &[], false).await;
+    let me = owner(&profile);
+
+    let (room, pc, pm) = seated(
+        &mut s,
+        &me,
+        json!({ "checks": ["exit 0"], "auto_accept": true }),
+    )
+    .await;
+    finished(&mut s, &me, pc, pm, "all green report-aa01").await;
+    board_with(&mut s, &me, pc, "passed").await;
+    let list = s.control(json!({ "type": "room:list" })).await;
+    let row = list["rooms"]
+        .as_array()
+        .expect("rooms")
+        .iter()
+        .find(|r| r["room"].as_u64() == Some(room))
+        .expect("the room is listed");
+    assert_eq!(row["tasks"][0]["phase"], "accepted", "{list}");
+    s.stop().await;
+}

@@ -498,6 +498,8 @@ struct Entry {
     pending: BTreeMap<u64, Pending>,
     /// SPEC-021-rooms-4 FR-1: the commands of the owner that check every report; kept on disk.
     checks: Vec<String>,
+    /// SPEC-021-rooms-4 FR-19: a task whose check passed is accepted by the server itself; kept on disk.
+    auto_accept: bool,
     /// SPEC-021-rooms-4 FR-17: the feed of the room for the owner, newest last; in memory only.
     feed: Vec<FeedItem>,
     /// The number of the last line of the feed.
@@ -1149,7 +1151,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "leases": entry.leases.iter().map(|l| json!({ "path": l.path, "holder": l.holder, "work": l.work })).collect::<Vec<_>>(),
         "task_paths": entry.task_paths.iter().map(|(w, p)| json!({ "work": w, "paths": p })).collect::<Vec<_>>(),
         "stalled": entry.stalled.iter().collect::<Vec<_>>(),
-        "checks": entry.checks,
+        "checks": entry.checks, "auto_accept": entry.auto_accept,
         "check_state": entry.check_state.iter().map(|(id, s)| (id.to_string(), json!(s))).collect::<Map<String, Value>>(),
         "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked, "keys": p.keys, "folder": p.folder })).collect::<Vec<_>>(),
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
@@ -1308,6 +1310,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                 .collect()
         })
         .unwrap_or_default();
+    let auto_accept = v["auto_accept"].as_bool().unwrap_or(false);
     // A check that was running when the server stopped did not end: it is not_run, never passed.
     let check_state: BTreeMap<u64, String> = v["check_state"]
         .as_object()
@@ -1438,6 +1441,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             scopes: BTreeMap::new(),
             pending,
             checks,
+            auto_accept,
             check_state,
         },
     ))
@@ -1579,6 +1583,9 @@ impl Rooms {
             return;
         }
         entry.check_state.insert(id, state.to_owned());
+        if state == "passed" && entry.auto_accept && entry.room.accept(OWNER, WorkId(id)).is_ok() {
+            entry.settle();
+        }
         let coordinator = entry.coordinator;
         entry.bump_event(coordinator);
         let holder = entry
@@ -2962,6 +2969,7 @@ impl Rooms {
                 json!({ "ok": true, "rooms": rooms })
             }
             "room:open" => {
+                let auto_accept = frame.get("auto_accept").and_then(Value::as_bool) == Some(true);
                 let checks = match parse_checks(frame.get("checks")) {
                     Ok(checks) => checks,
                     Err(err) => return self.finish_owner(inner, kind, room, err, false),
@@ -3101,6 +3109,7 @@ impl Rooms {
                                                 seen_seq: BTreeMap::new(),
                                                 empty_waits: BTreeMap::new(),
                                                 checks,
+                                                auto_accept,
                                                 check_state: BTreeMap::new(),
                                             },
                                         );
