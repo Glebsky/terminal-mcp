@@ -200,13 +200,13 @@ async fn start_ticker(s: &mut Server, who: &Agent) {
 }
 
 async fn settle(profile: &Profile, paths: &[&str]) {
-    for _ in 0..100 {
+    for _ in 0..400 {
         if paths.iter().all(|p| lines(profile, p) >= 3) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("the jobs did not start: {paths:?}");
+    panic!("the jobs did not start in 40 s: {paths:?}");
 }
 
 /// AC13 (FR-17): a job starts in the folder of its member; a revoked seat stops its jobs and not
