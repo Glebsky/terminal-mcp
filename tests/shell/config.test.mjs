@@ -8,6 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { ServerManager } from '../../dist-desktop/main/server-manager.js';
 import { rustManager } from './_harness.mjs';
+import { golden } from './_golden.mjs';
+
+const recorded = golden('config');
 
 const ACK = 'I_UNDERSTAND_ANYONE_CAN_CONTROL_THIS_PC';
 const KEY = 'a'.repeat(64);
@@ -128,6 +131,7 @@ for (const [name, change] of SAVES) {
       seen[kind] = { saved: plain(saved, dir), file: await file(dir), read: plain(await outcome(() => manager.getEnvConfig()), dir) };
     }
     assert.deepEqual(seen.shell, seen.electron);
+    recorded.check(t, { shell: seen.shell, reference: seen.electron });
   });
 }
 
@@ -137,6 +141,7 @@ for (const [name, content] of READS) {
     const seen = {};
     for (const [kind, { dir, manager }] of Object.entries(made)) seen[kind] = plain(await outcome(() => manager.getEnvConfig()), dir);
     assert.deepEqual(seen.shell, seen.electron);
+    recorded.check(t, { shell: seen.shell, reference: seen.electron });
   });
 }
 
@@ -151,6 +156,7 @@ test('a missing .env is created with the same keys, a fresh key and the workspac
     seen[kind] = { config: plain({ ...config, MCP_API_KEY: '<KEY>' }, dir), file: text.replace(/^MCP_API_KEY=[0-9a-f]{64}$/m, 'MCP_API_KEY=<KEY>') };
   }
   assert.deepEqual(seen.shell, seen.electron);
+    recorded.check(t, { shell: seen.shell, reference: seen.electron });
 });
 
 test('the status after reading the settings agrees', async (t) => {
@@ -163,4 +169,5 @@ test('the status after reading the settings agrees', async (t) => {
     seen[kind] = plain(manager.getStatus(), dir);
   }
   assert.deepEqual(seen.shell, seen.electron);
+    recorded.check(t, { shell: seen.shell, reference: seen.electron });
 });

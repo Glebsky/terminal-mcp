@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { ServerManager } from '../../dist-desktop/main/server-manager.js';
 import { rustManager } from './_harness.mjs';
+import { golden } from './_golden.mjs';
+
+const recorded = golden('swarm-config');
 
 const KEY = 'a'.repeat(64);
 const seed = (dir, extra = []) => [
@@ -57,6 +60,7 @@ async function onBoth(t, extra, step) {
     seen[kind] = { result, file: await envFile(dir), read: (await outcome(() => manager.getEnvConfig())).value?.SWARM };
   }
   assert.deepEqual(seen.shell, seen.electron);
+  recorded.check(t, { shell: seen.shell, reference: seen.electron });
   return seen.electron;
 }
 

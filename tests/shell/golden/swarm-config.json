@@ -1,0 +1,56 @@
+{
+  "ACCESS_TOKENS is off by default, on or off only, normalised, and written by a save": {
+    "result": {
+      "success": true
+    },
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='on'\nACCESS_TOKENS='on'\n",
+    "read": "on"
+  },
+  "ACCESS_TOKENS is off by default, on or off only, normalised, and written by a save #2": {
+    "result": {
+      "success": true
+    },
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": "off"
+  },
+  "ACCESS_TOKENS is off by default, on or off only, normalised, and written by a save #3": {
+    "result": {
+      "success": false,
+      "error": "Access tokens must be on or off"
+    },
+    "file": "# kept comment\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": "off"
+  },
+  "ACCESS_TOKENS written by hand is read as it is and survives the save of another setting": {
+    "result": {
+      "success": true
+    },
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3101'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='on'\n",
+    "read": "off"
+  },
+  "SWARM is normalised: capitals and spaces, an empty value is off": {
+    "result": true,
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='on'\nACCESS_TOKENS='off'\n",
+    "read": "on"
+  },
+  "SWARM is normalised: capitals and spaces, an empty value is off #2": {
+    "result": true,
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": "off"
+  },
+  "SWARM written by hand is read as it is and survives the save of another setting": {
+    "result": true,
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='31234'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='on'\nACCESS_TOKENS='off'\n",
+    "read": "on"
+  },
+  "SWARM=on is saved, written and read back": {
+    "result": true,
+    "file": "# kept comment\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='on'\nACCESS_TOKENS='off'\n",
+    "read": "on"
+  },
+  "a value other than on and off is refused and nothing is written": {
+    "result": false,
+    "file": "# kept comment\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": "off"
+  }
+}

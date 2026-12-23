@@ -1,0 +1,1932 @@
+{
+  "a missing .env is created with the same keys, a fresh key and the workspace folder": {
+    "config": {
+      "PORT": "3100",
+      "HOST": "127.0.0.1",
+      "MCP_API_KEY": "<KEY>",
+      "AUTH_METHODS": "bearer",
+      "BASIC_AUTH_USER": "",
+      "BASIC_AUTH_PASSWORD": "",
+      "ALLOW_NO_AUTH": "",
+      "FULL_ACCESS": "false",
+      "FILES_ROOT": "<DIR>\\workspace",
+      "TUNNEL_PROVIDER": "none",
+      "TUNA_EXECUTABLE": "",
+      "TUNA_API_KEY": "",
+      "TUNA_SUBDOMAIN": "",
+      "CLOUDFLARED_EXECUTABLE": "",
+      "CLOUDFLARE_MODE": "quick",
+      "CLOUDFLARE_TUNNEL_TOKEN": "",
+      "CLOUDFLARE_PUBLIC_URL": "",
+      "LOCALTUNNEL_EXECUTABLE": "",
+      "LOCALTUNNEL_SUBDOMAIN": "",
+      "NGROK_ENABLED": "false",
+      "NGROK_AUTHTOKEN": "",
+      "NGROK_DOMAIN": "",
+      "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+      "COMMAND_TIMEOUT_MS": "120000",
+      "MAX_OUTPUT_BYTES": "1048576",
+      "MAX_FILE_BYTES": "10485760",
+      "DISABLED_TOOLS": "",
+      "SWARM": "off",
+      "ACCESS_TOKENS": "off"
+    },
+    "file": "MCP_API_KEY=<KEY>\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nNGROK_ENABLED=false\nNGROK_AUTHTOKEN=\nNGROK_DOMAIN=\nFULL_ACCESS=false\nFILES_ROOT=<DIR>\\workspace\nCOMMAND_TIMEOUT_MS=120000\nMAX_OUTPUT_BYTES=1048576\nMAX_FILE_BYTES=10485760\n"
+  },
+  "read: NGROK_TOKEN as the old name": {
+    "value": {
+      "PORT": "3100",
+      "HOST": "127.0.0.1",
+      "MCP_API_KEY": "",
+      "AUTH_METHODS": "bearer",
+      "BASIC_AUTH_USER": "",
+      "BASIC_AUTH_PASSWORD": "",
+      "ALLOW_NO_AUTH": "",
+      "FULL_ACCESS": "false",
+      "FILES_ROOT": "<DIR>\\workspace",
+      "TUNNEL_PROVIDER": "none",
+      "TUNA_EXECUTABLE": "",
+      "TUNA_API_KEY": "",
+      "TUNA_SUBDOMAIN": "",
+      "CLOUDFLARED_EXECUTABLE": "",
+      "CLOUDFLARE_MODE": "quick",
+      "CLOUDFLARE_TUNNEL_TOKEN": "",
+      "CLOUDFLARE_PUBLIC_URL": "",
+      "LOCALTUNNEL_EXECUTABLE": "",
+      "LOCALTUNNEL_SUBDOMAIN": "",
+      "NGROK_ENABLED": "false",
+      "NGROK_AUTHTOKEN": "old-token",
+      "NGROK_DOMAIN": "",
+      "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+      "COMMAND_TIMEOUT_MS": "120000",
+      "MAX_OUTPUT_BYTES": "1048576",
+      "MAX_FILE_BYTES": "10485760",
+      "DISABLED_TOOLS": "",
+      "SWARM": "off",
+      "ACCESS_TOKENS": "off",
+      "NGROK_TOKEN": "old-token"
+    }
+  },
+  "read: cloudflare mode other than named": {
+    "value": {
+      "PORT": "3100",
+      "HOST": "127.0.0.1",
+      "MCP_API_KEY": "",
+      "AUTH_METHODS": "bearer",
+      "BASIC_AUTH_USER": "",
+      "BASIC_AUTH_PASSWORD": "",
+      "ALLOW_NO_AUTH": "",
+      "FULL_ACCESS": "false",
+      "FILES_ROOT": "<DIR>\\workspace",
+      "TUNNEL_PROVIDER": "none",
+      "TUNA_EXECUTABLE": "",
+      "TUNA_API_KEY": "",
+      "TUNA_SUBDOMAIN": "",
+      "CLOUDFLARED_EXECUTABLE": "",
+      "CLOUDFLARE_MODE": "quick",
+      "CLOUDFLARE_TUNNEL_TOKEN": "",
+      "CLOUDFLARE_PUBLIC_URL": "",
+      "LOCALTUNNEL_EXECUTABLE": "",
+      "LOCALTUNNEL_SUBDOMAIN": "",
+      "NGROK_ENABLED": "false",
+      "NGROK_AUTHTOKEN": "",
+      "NGROK_DOMAIN": "",
+      "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+      "COMMAND_TIMEOUT_MS": "120000",
+      "MAX_OUTPUT_BYTES": "1048576",
+      "MAX_FILE_BYTES": "10485760",
+      "DISABLED_TOOLS": "",
+      "SWARM": "off",
+      "ACCESS_TOKENS": "off"
+    }
+  },
+  "read: dotenv syntax": {
+    "value": {
+      "PORT": "3100",
+      "HOST": "127.0.0.1",
+      "MCP_API_KEY": "",
+      "AUTH_METHODS": "bearer",
+      "BASIC_AUTH_USER": "",
+      "BASIC_AUTH_PASSWORD": "",
+      "ALLOW_NO_AUTH": "",
+      "FULL_ACCESS": "false",
+      "FILES_ROOT": "<DIR>\\workspace",
+      "TUNNEL_PROVIDER": "none",
+      "TUNA_EXECUTABLE": "",
+      "TUNA_API_KEY": "",
+      "TUNA_SUBDOMAIN": "",
+      "CLOUDFLARED_EXECUTABLE": "",
+      "CLOUDFLARE_MODE": "quick",
+      "CLOUDFLARE_TUNNEL_TOKEN": "",
+      "CLOUDFLARE_PUBLIC_URL": "",
+      "LOCALTUNNEL_EXECUTABLE": "",
+      "LOCALTUNNEL_SUBDOMAIN": "",
+      "NGROK_ENABLED": "false",
+      "NGROK_AUTHTOKEN": "",
+      "NGROK_DOMAIN": "",
+      "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+      "COMMAND_TIMEOUT_MS": "120000",
+      "MAX_OUTPUT_BYTES": "1048576",
+      "MAX_FILE_BYTES": "10485760",
+      "DISABLED_TOOLS": "",
+      "SWARM": "off",
+      "ACCESS_TOKENS": "off",
+      "EXPORTED": "yes",
+      "SPACED": "around",
+      "SINGLE": "it has # no comment",
+      "DOUBLE": "line\none\rtwo",
+      "BACK": "back",
+      "INLINE": "value",
+      "EMPTY": "",
+      "DUP": "second",
+      "MULTI": "first\nsecond",
+      "COLON": "yes",
+      "UNTERMINATED": "'open",
+      "dotted.name-1": "ok"
+    }
+  },
+  "read: provider from NGROK_ENABLED": {
+    "value": {
+      "PORT": "3100",
+      "HOST": "127.0.0.1",
+      "MCP_API_KEY": "",
+      "AUTH_METHODS": "bearer",
+      "BASIC_AUTH_USER": "",
+      "BASIC_AUTH_PASSWORD": "",
+      "ALLOW_NO_AUTH": "",
+      "FULL_ACCESS": "false",
+      "FILES_ROOT": "<DIR>\\workspace",
+      "TUNNEL_PROVIDER": "ngrok",
+      "TUNA_EXECUTABLE": "",
+      "TUNA_API_KEY": "",
+      "TUNA_SUBDOMAIN": "",
+      "CLOUDFLARED_EXECUTABLE": "",
+      "CLOUDFLARE_MODE": "quick",
+      "CLOUDFLARE_TUNNEL_TOKEN": "",
+      "CLOUDFLARE_PUBLIC_URL": "",
+      "LOCALTUNNEL_EXECUTABLE": "",
+      "LOCALTUNNEL_SUBDOMAIN": "",
+      "NGROK_ENABLED": "true",
+      "NGROK_AUTHTOKEN": "",
+      "NGROK_DOMAIN": "",
+      "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+      "COMMAND_TIMEOUT_MS": "120000",
+      "MAX_OUTPUT_BYTES": "1048576",
+      "MAX_FILE_BYTES": "10485760",
+      "DISABLED_TOOLS": "",
+      "SWARM": "off",
+      "ACCESS_TOKENS": "off"
+    }
+  },
+  "read: provider in capitals": {
+    "value": {
+      "PORT": "3100",
+      "HOST": "127.0.0.1",
+      "MCP_API_KEY": "",
+      "AUTH_METHODS": "bearer",
+      "BASIC_AUTH_USER": "",
+      "BASIC_AUTH_PASSWORD": "",
+      "ALLOW_NO_AUTH": "",
+      "FULL_ACCESS": "false",
+      "FILES_ROOT": "<DIR>\\workspace",
+      "TUNNEL_PROVIDER": "cloudflare",
+      "TUNA_EXECUTABLE": "",
+      "TUNA_API_KEY": "",
+      "TUNA_SUBDOMAIN": "",
+      "CLOUDFLARED_EXECUTABLE": "",
+      "CLOUDFLARE_MODE": "quick",
+      "CLOUDFLARE_TUNNEL_TOKEN": "",
+      "CLOUDFLARE_PUBLIC_URL": "",
+      "LOCALTUNNEL_EXECUTABLE": "",
+      "LOCALTUNNEL_SUBDOMAIN": "",
+      "NGROK_ENABLED": "false",
+      "NGROK_AUTHTOKEN": "",
+      "NGROK_DOMAIN": "",
+      "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+      "COMMAND_TIMEOUT_MS": "120000",
+      "MAX_OUTPUT_BYTES": "1048576",
+      "MAX_FILE_BYTES": "10485760",
+      "DISABLED_TOOLS": "",
+      "SWARM": "off",
+      "ACCESS_TOKENS": "off"
+    }
+  },
+  "read: unknown provider": {
+    "error": "Unable to read local configuration. Check the provider name and file permissions."
+  },
+  "save: acknowledgement cleared without none": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: all three quotes": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "A setting contains an unsupported combination of quotes"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: auth methods are normalised": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer;query'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer;query",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: basic accepted": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='basic'\nBASIC_AUTH_USER='owner'\nBASIC_AUTH_PASSWORD='long-enough-pass'\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "basic",
+        "BASIC_AUTH_USER": "owner",
+        "BASIC_AUTH_PASSWORD": "long-enough-pass",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: basic login with a colon": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Basic authentication needs a login without ':'"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: basic short password": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Basic authentication password must contain at least 12 characters"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: basic without a login": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Basic authentication needs a login without ':'"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: bearer key of 31 letters and one astral character": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk😀'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk😀",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: cloudflare mode": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Invalid Cloudflare mode"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: disabled tools normalised": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS='file_read;terminal_execute'\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "file_read;terminal_execute",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: disabled tools with a dash": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Disabled tools must be tool names separated by semicolons"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: files root is a drive": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Files root cannot be a drive or filesystem root"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: files root is the root of the current drive": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Files root cannot be a drive or filesystem root"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: files root relative": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='sub dir'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "sub dir",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: full access empty": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: full access true": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='true'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "true",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: full access yes": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Full access must be true or false"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: hash and spaces survive": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN='  a # b  '\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "  a # b  ",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: huge limit": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='9999999999999999999999999999999999999999'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "9999999999999999999999999999999999999999",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: known key that is not text": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Settings must contain text values only"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: limit as text": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Server limits must be positive integers"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: limit zero": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Server limits must be positive integers"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: line break": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Settings cannot contain line breaks"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: line break in an unknown key": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Settings cannot contain line breaks"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: ngrok enabled follows the provider": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='ngrok'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='true'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "ngrok",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "true",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: none with the acknowledgement": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='none'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH='I_UNDERSTAND_ANYONE_CAN_CONTROL_THIS_PC'\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "none",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "I_UNDERSTAND_ANYONE_CAN_CONTROL_THIS_PC",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: none without the acknowledgement": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Turning authentication off needs the risk confirmation"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: nothing changed": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: port": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='31234'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "31234",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: port too big": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Port must be between 1 and 65535"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: port with letters": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Port must be between 1 and 65535"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: port with many leading zeros": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='00000000000000000000080'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "00000000000000000000080",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: port zero": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Port must be between 1 and 65535"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: short bearer key": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "MCP Bearer key must contain at least 32 characters"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: single and back quotes": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=\"a'b`c\"\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "a'b`c",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: tunnel provider": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Invalid tunnel provider"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: tunnel provider in capitals": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Invalid tunnel provider"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: unknown auth method": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Unknown authentication method"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: unknown key that is not text": {
+    "saved": {
+      "value": {
+        "success": true
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\n\nMCP_API_KEY='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nAUTH_METHODS='bearer'\nBASIC_AUTH_USER=''\nBASIC_AUTH_PASSWORD=''\nALLOW_NO_AUTH=''\nPORT='3100'\nHOST='127.0.0.1'\nALLOWED_HOSTS='localhost:3100;127.0.0.1:3100'\nTUNNEL_PROVIDER='none'\nTUNA_EXECUTABLE=''\nTUNA_API_KEY=''\nTUNA_SUBDOMAIN=''\nCLOUDFLARED_EXECUTABLE=''\nCLOUDFLARE_MODE='quick'\nCLOUDFLARE_TUNNEL_TOKEN=''\nCLOUDFLARE_PUBLIC_URL=''\nLOCALTUNNEL_EXECUTABLE=''\nLOCALTUNNEL_SUBDOMAIN=''\nNGROK_ENABLED='false'\nNGROK_AUTHTOKEN=''\nNGROK_DOMAIN=''\nFULL_ACCESS='false'\nFILES_ROOT='<DIR>\\workspace'\nCOMMAND_TIMEOUT_MS='120000'\nMAX_OUTPUT_BYTES='1048576'\nMAX_FILE_BYTES='10485760'\nDISABLED_TOOLS=''\nSWARM='off'\nACCESS_TOKENS='off'\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "save: wildcard host": {
+    "saved": {
+      "value": {
+        "success": false,
+        "error": "Use specific allowed Host names, not a global wildcard"
+      }
+    },
+    "file": "# kept comment\nCUSTOM_SETTING=keep me\nMCP_API_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nPORT=3100\nHOST=127.0.0.1\nALLOWED_HOSTS=localhost:3100;127.0.0.1:3100\nFILES_ROOT=<DIR>\\workspace\n",
+    "read": {
+      "value": {
+        "PORT": "3100",
+        "HOST": "127.0.0.1",
+        "MCP_API_KEY": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "AUTH_METHODS": "bearer",
+        "BASIC_AUTH_USER": "",
+        "BASIC_AUTH_PASSWORD": "",
+        "ALLOW_NO_AUTH": "",
+        "FULL_ACCESS": "false",
+        "FILES_ROOT": "<DIR>\\workspace",
+        "TUNNEL_PROVIDER": "none",
+        "TUNA_EXECUTABLE": "",
+        "TUNA_API_KEY": "",
+        "TUNA_SUBDOMAIN": "",
+        "CLOUDFLARED_EXECUTABLE": "",
+        "CLOUDFLARE_MODE": "quick",
+        "CLOUDFLARE_TUNNEL_TOKEN": "",
+        "CLOUDFLARE_PUBLIC_URL": "",
+        "LOCALTUNNEL_EXECUTABLE": "",
+        "LOCALTUNNEL_SUBDOMAIN": "",
+        "NGROK_ENABLED": "false",
+        "NGROK_AUTHTOKEN": "",
+        "NGROK_DOMAIN": "",
+        "ALLOWED_HOSTS": "localhost:3100;127.0.0.1:3100",
+        "COMMAND_TIMEOUT_MS": "120000",
+        "MAX_OUTPUT_BYTES": "1048576",
+        "MAX_FILE_BYTES": "10485760",
+        "DISABLED_TOOLS": "",
+        "SWARM": "off",
+        "ACCESS_TOKENS": "off",
+        "CUSTOM_SETTING": "keep me"
+      }
+    }
+  },
+  "the status after reading the settings agrees": {
+    "state": "offline",
+    "port": 31,
+    "host": "127.0.0.1",
+    "tunnelProvider": "ngrok",
+    "tunnelState": "disabled",
+    "ngrokEnabled": true,
+    "apiKey": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "fullAccess": true,
+    "filesRoot": "<DIR>\\workspace",
+    "ngrokDomain": "example.invalid"
+  }
+}
