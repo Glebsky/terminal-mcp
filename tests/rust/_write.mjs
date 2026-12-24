@@ -32,7 +32,7 @@ export async function plant() {
   const put = async (rel, data) => { await fs.mkdir(path.dirname(at(rel)), { recursive: true }); await fs.writeFile(at(rel), data); };
   const cleanup = async () => {
     await fs.chmod(at('ro.txt'), 0o666).catch(() => {});
-    for (const dir of [root, outside]) await fs.rm(dir, { recursive: true, force: true, maxRetries: 4 });
+    for (const dir of [root, outside]) await fs.rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
   };
   try {
     await put('a.txt', 'Привет, ёж!\n');
