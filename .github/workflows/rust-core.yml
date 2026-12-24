@@ -37,7 +37,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          # The TS server is the reference of the Rust server: pin it, because how Node reads base64 with a letter outside Latin changes between 24.x patches.
+          node-version: '24.16.0'
       - name: Install the locked JS dependencies (no install hooks)
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build the TS reference server, the oracle of the comparison below
