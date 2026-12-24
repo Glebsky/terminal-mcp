@@ -10,7 +10,8 @@ import { scene, deep, delay } from './_write.mjs';
 import { HOST, needTerminal } from './_terminal.mjs';
 
 // A cold PowerShell on a hosted runner takes seconds to start, and the child is a second one: 3 s ended the tree before it wrote its number.
-const LIMIT = 10000;
+// Each side is warmed up with one plain command first, and the limit leaves room for the two cold starts that remain (the child and the first command of a tree).
+const LIMIT = 20000;
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 async function number(file, ms = 20000) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(50)) {
@@ -54,7 +55,10 @@ async function each(sides, run) {
   await needTerminal(sides.rust.client);
   const found = [];
   try {
-    for (const side of ['ts', 'rust']) await run(side, sides[side], pid => found.push(pid));
+    for (const side of ['ts', 'rust']) {
+      await ask(sides[side].client, 'terminal_execute', { command: 'Write-Output warm', timeout_ms: 60000 });
+      await run(side, sides[side], pid => found.push(pid));
+    }
   } finally {
     for (const pid of found) if (alive(pid)) { try { process.kill(pid); } catch { /* already gone */ } }
   }
