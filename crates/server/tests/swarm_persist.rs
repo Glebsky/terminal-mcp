@@ -1004,3 +1004,115 @@ async fn the_result_the_reason_and_the_feed_survive_a_restart() {
     );
     s.stop().await;
 }
+
+/// SPEC-026 AC1 (FR-1): every member shows its wait, by default the old 45 s, and it is the same after a restart.
+#[tokio::test]
+async fn every_member_has_a_wait_by_default_and_keeps_it_after_a_restart() {
+    let profile = Profile::new("roles-wait");
+    let mut s = profile.start(T0).await;
+    let a = s.token("wait-a").await;
+    let b = s.token("wait-b").await;
+    let (room, code_a) = s.open(&a, GOAL).await;
+    let code_b = s.invite(room, &b, "QA").await;
+    s.call(&a, "room_join", json!({ "code": code_a }))
+        .await
+        .expect("the coordinator joins");
+    s.call(&b, "room_join", json!({ "code": code_b }))
+        .await
+        .expect("B joins");
+    let before = s.list().await.to_string();
+    assert_eq!(before.matches("\"wait\":45").count(), 2, "{before}");
+    s.kill().await;
+    let mut s = profile.start(T0).await;
+    let after = s.list().await.to_string();
+    assert_eq!(after.matches("\"wait\":45").count(), 2, "{after}");
+    s.stop().await;
+}
+
+const ROLE_MARK: &str = "prompt-4f2a";
+
+/// SPEC-026 AC2 (FR-2): four built-in roles, one of the owner's, kept after a restart; a long prompt and a built-in name are refused.
+#[tokio::test]
+async fn the_owner_adds_a_role_and_it_stays_after_a_restart() {
+    let profile = Profile::new("roles-add");
+    let mut s = profile.start(T0).await;
+    let a = s.token("roles-a").await;
+    let (room, _code) = s.open(&a, GOAL).await;
+    let listed = s
+        .control(json!({ "type": "room:roles", "room": room }))
+        .await;
+    assert_eq!(
+        listed["roles"].as_array().map(Vec::len),
+        Some(4),
+        "{listed}"
+    );
+    let saved = s
+        .control(json!({ "type": "room:role", "room": room, "name": "QA", "prompt": format!("Check as QA {ROLE_MARK}") }))
+        .await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    let long = s
+        .control(json!({ "type": "room:role", "room": room, "name": "Long", "prompt": "x".repeat(4001) }))
+        .await;
+    assert_eq!(long["ok"], false, "{long}");
+    let builtin = s
+        .control(json!({ "type": "room:role", "room": room, "name": "Tester", "prompt": "mine" }))
+        .await;
+    assert_eq!(builtin["ok"], false, "{builtin}");
+    s.kill().await;
+    let mut s = profile.start(T0).await;
+    let again = s
+        .control(json!({ "type": "room:roles", "room": room }))
+        .await;
+    assert_eq!(again["roles"].as_array().map(Vec::len), Some(5), "{again}");
+    assert!(again.to_string().contains(ROLE_MARK), "{again}");
+    s.stop().await;
+}
+
+/// SPEC-026 AC3 (FR-3): the prompt of a role reaches its agent at the join and at the recovery of the seat, and nobody else.
+#[tokio::test]
+async fn the_prompt_of_a_role_reaches_only_its_agent() {
+    let profile = Profile::new("roles-prompt");
+    let mut s = profile.start(T0).await;
+    let a = s.token("prompt-a").await;
+    let b = s.token("prompt-b").await;
+    let (room, code_a) = s.open(&a, GOAL).await;
+    let saved = s
+        .control(json!({ "type": "room:role", "room": room, "name": "QA", "prompt": format!("Check as QA {ROLE_MARK}") }))
+        .await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    let code_b = s.invite(room, &b, "QA").await;
+    let joined_a = s
+        .call(&a, "room_join", json!({ "code": code_a }))
+        .await
+        .expect("the coordinator joins");
+    let joined_b = s
+        .call(&b, "room_join", json!({ "code": code_b }))
+        .await
+        .expect("B joins");
+    assert!(
+        joined_b.contains(ROLE_MARK),
+        "B gets its prompt: {joined_b}"
+    );
+    assert!(!joined_a.contains(ROLE_MARK), "A does not: {joined_a}");
+    let recovered = s
+        .call(&b, "room_join", json!({ "room": room }))
+        .await
+        .expect("B recovers its seat");
+    assert!(recovered.contains(ROLE_MARK), "{recovered}");
+    let board = s
+        .call(&a, "room_board", json!({ "room": room }))
+        .await
+        .expect("board");
+    assert!(
+        !board.contains(ROLE_MARK),
+        "the board does not show it: {board}"
+    );
+    let feed = s
+        .control(json!({ "type": "room:feed", "room": room, "after": 0 }))
+        .await;
+    assert!(
+        !feed.to_string().contains(ROLE_MARK),
+        "the feed does not: {feed}"
+    );
+    s.stop().await;
+}

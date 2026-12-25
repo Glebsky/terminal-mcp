@@ -82,6 +82,44 @@ fn requested_folder(
 /// SPEC-021-rooms-2 FR-6, SPEC-021-rooms-3 FR-13: `room_wait` holds 45 s for its first empty pulse and longer ones after it
 /// (see `wait_pulse`), and tells the chat to end its turn only after 30 minutes without an event on the clock.
 const WAIT_MS: u64 = 45_000;
+
+/// SPEC-026 FR-1: the wait of an agent by default, in seconds; it cannot be changed yet.
+const WAIT_DEFAULT_SECS: u64 = WAIT_MS / 1000;
+/// SPEC-026 FR-2: a role is a name and a system prompt; the owner adds at most 20 of his own.
+const ROLE_PROMPT_MAX: usize = 4000;
+const ROLE_NAME_MAX: usize = 40;
+const ROLES_MAX: usize = 20;
+const BUILTIN_ROLES: [(&str, &str); 4] = [
+    (
+        "coordinator",
+        "Ты координатор комнаты: разбивай задачу владельца на шаги, выдавай их участникам, читай причины неудач и возвращай или правь задания.",
+    ),
+    (
+        "executor",
+        "Ты исполнитель: делай выданное задание в своей папке и сдавай отчёт со статусом done или failed и причиной.",
+    ),
+    (
+        "tester",
+        "Ты тестер: проверяй чужую работу по критериям задания, ничего не чини сам, сообщай, что не прошло и почему.",
+    ),
+    (
+        "reviewer",
+        "Ты ревьюер: читай изменения, ищи ошибки и нарушения критериев, пиши короткое заключение.",
+    ),
+];
+
+/// The roles of a room for the owner: the four of the server first, then his own.
+fn roles_json(custom: &BTreeMap<String, String>) -> Vec<Value> {
+    BUILTIN_ROLES
+        .iter()
+        .map(|(n, p)| json!({ "name": n, "prompt": p, "builtin": true }))
+        .chain(
+            custom
+                .iter()
+                .map(|(n, p)| json!({ "name": n, "prompt": p, "builtin": false })),
+        )
+        .collect()
+}
 const PARK_IDLE_MS: u64 = 30 * 60 * 1000;
 const ROLE: usize = 96;
 const CLOSED_HISTORY: usize = 256;
@@ -494,6 +532,10 @@ struct Entry {
     last_call: BTreeMap<String, u64>,
     /// The folder each token works in while it is a member (FR-17); kept on disk.
     folders: BTreeMap<String, String>,
+    /// SPEC-026 FR-1: the wait of each token in seconds; empty means the default; kept on disk.
+    waits: BTreeMap<String, u64>,
+    /// SPEC-026 FR-2: the roles the owner added, name to system prompt; kept on disk.
+    roles: BTreeMap<String, String>,
     /// The working directory of each such token, shared by all its calls; in memory only.
     scopes: BTreeMap<String, Arc<Mutex<String>>>,
     /// FR-18: tasks with `after` that the model does not know yet; kept on disk.
@@ -858,6 +900,21 @@ impl Entry {
             _ => Err(Error::Conflict),
         }
     }
+    /// SPEC-026 FR-3: the system prompt of a role: the one the owner wrote, or the one of the server.
+    fn role_prompt(&self, role: &str) -> Option<String> {
+        let key = role.trim().to_lowercase();
+        self.roles
+            .iter()
+            .find(|(n, _)| n.to_lowercase() == key)
+            .map(|(_, p)| p.clone())
+            .or_else(|| {
+                BUILTIN_ROLES
+                    .iter()
+                    .find(|(n, _)| *n == key)
+                    .map(|(_, p)| (*p).to_owned())
+            })
+    }
+
     fn who(&self, subject: Subject) -> String {
         self.members
             .get(&subject)
@@ -1187,6 +1244,8 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "check_state": entry.check_state.iter().map(|(id, s)| (id.to_string(), json!(s))).collect::<Map<String, Value>>(),
         "pending": entry.pending.iter().map(|(id, p)| json!({ "id": id, "to": p.to, "brief": p.brief, "after": p.after, "blocked": p.blocked, "keys": p.keys, "folder": p.folder })).collect::<Vec<_>>(),
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
+        "waits": entry.waits.iter().map(|(t, w)| json!({ "token": t, "wait": w })).collect::<Vec<_>>(),
+        "roles": entry.roles.iter().map(|(n, p)| json!({ "name": n, "prompt": p })).collect::<Vec<_>>(),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -1402,6 +1461,29 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                 .collect()
         })
         .unwrap_or_default();
+    let waits: BTreeMap<String, u64> = v["waits"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| Some((x["token"].as_str()?.to_owned(), x["wait"].as_u64()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let roles: BTreeMap<String, String> = v["roles"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some((
+                        x["name"].as_str()?.to_owned(),
+                        x["prompt"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let folders: BTreeMap<String, String> = v["folders"]
         .as_array()
         .map(|items| {
@@ -1520,6 +1602,8 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             checks,
             auto_accept,
             check_state,
+            waits,
+            roles,
         },
     ))
 }
@@ -2363,6 +2447,10 @@ impl Rooms {
                     "reports": reports,
                     "leases": [],
                 });
+                let mut card = card;
+                if let Some(p) = entry.role_prompt(&role) {
+                    card["role_prompt"] = json!(p);
+                }
                 Some((card, next))
             });
             drop(inner);
@@ -2514,6 +2602,10 @@ impl Rooms {
                 _ => invite.used = true,
             }
         }
+        let role_prompt = inner
+            .entry(room_number)
+            .ok()
+            .and_then(|e| e.role_prompt(&role));
         let saved = joined.is_err() || self.keep(&inner, room_number, &who.name);
         drop(inner);
         match joined {
@@ -2523,6 +2615,9 @@ impl Rooms {
                 }
                 self.note("ROOM_JOIN", room_number, &who.name, "ok");
                 let mut answer = json!({ "room": room_number, "goal": goal, "coordinator": coordinator, "role": role });
+                if let Some(p) = role_prompt {
+                    answer["role_prompt"] = json!(p);
+                }
                 if !saved {
                     answer["warning"] = json!(UNSAVED);
                 }
@@ -3065,6 +3160,7 @@ impl Rooms {
                                 "name": name(m.subject),
                                 "token": entry.members.get(&m.subject).map(|x| x.token.clone()),
                                 "role": m.role,
+                                "wait": entry.members.get(&m.subject).and_then(|x| entry.waits.get(&x.token)).copied().unwrap_or(WAIT_DEFAULT_SECS),
                                 "state": seat(m.state),
                             })).collect::<Vec<_>>(),
                             "more": inner.invites.iter().any(|i| i.room == *number && !i.used && i.expires > now && matches!(i.target, InviteTarget::Any { .. })), "free": inner.invites.iter().filter(|i| i.room == *number && !i.used && i.expires > now).flat_map(|i| match &i.target {
@@ -3211,6 +3307,8 @@ impl Rooms {
                                                 stalled: BTreeSet::new(),
                                                 last_call: BTreeMap::new(),
                                                 folders: BTreeMap::new(),
+                                                waits: BTreeMap::new(),
+                                                roles: BTreeMap::new(),
                                                 scopes: BTreeMap::new(),
                                                 pending: BTreeMap::new(),
                                                 members,
@@ -3353,6 +3451,38 @@ impl Rooms {
                     }
                 }
             }
+            "room:roles" => match inner.entry(room) {
+                Ok(entry) => json!({ "ok": true, "room": room, "roles": roles_json(&entry.roles) }),
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
+            "room:role" => match inner.entry(room) {
+                Ok(entry) => {
+                    let name = text("name").trim().to_owned();
+                    let prompt = text("prompt").to_owned();
+                    let known = BUILTIN_ROLES
+                        .iter()
+                        .any(|(n, _)| n.eq_ignore_ascii_case(&name));
+                    if name.is_empty()
+                        || name.chars().count() > ROLE_NAME_MAX
+                        || known
+                        || prompt.chars().count() > ROLE_PROMPT_MAX
+                    {
+                        fail(
+                            "INVALID",
+                            "The name is empty, too long or a built-in one, or the prompt is longer than 4000 signs",
+                        )
+                    } else if prompt.trim().is_empty() {
+                        entry.roles.remove(&name);
+                        json!({ "ok": true, "room": room, "roles": roles_json(&entry.roles) })
+                    } else if !entry.roles.contains_key(&name) && entry.roles.len() >= ROLES_MAX {
+                        fail("LIMIT", "There are already 20 roles of the owner")
+                    } else {
+                        entry.roles.insert(name, prompt);
+                        json!({ "ok": true, "room": room, "roles": roles_json(&entry.roles) })
+                    }
+                }
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
             "room:say" => match inner.entry(room) {
                 Ok(entry) => {
                     let line = text("text");
@@ -3533,6 +3663,7 @@ impl Rooms {
                     | "room:revoke"
                     | "room:accept"
                     | "room:say"
+                    | "room:role"
             );
         if changed {
             let number = answer["room"].as_u64().unwrap_or(room);
