@@ -488,6 +488,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
   }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip } });
+  Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
+  Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -814,6 +816,80 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     var face = element('div', 'width:' + size + 'px;height:' + size + 'px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:' + Math.round(size * 0.44) + 'px;color:' + (look.dark ? '#0b0d12' : '#fff') + ';background:' + look.color + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.25),0 2px 8px rgba(0,0,0,.35)', (service || '?').charAt(0).toUpperCase());
     return face;
   }
+  // SPEC-026 FR-4: the card of an agent opens an editor of its role: the choice of a role, the text of its prompt and the
+  // roles of the owner. The server refuses a change while the agent has a task in work.
+  var seatEditors = {};
+  var seatRoles = {};
+  function seatRolesLoad(number) {
+    seatRoles[number] = seatRoles[number] || [];
+    roomAsk({ type: 'room:roles', room: number }, function (frame) {
+      if (frame.ok) { seatRoles[number] = frame.roles || []; drawRooms(); }
+    });
+  }
+  function textButton(text, onclick) {
+    var b = document.createElement('button');
+    b.className = 'glass-button glass-button-outline';
+    b.setAttribute('style', 'min-height:32px;padding:0 12px;font:inherit');
+    b.textContent = text;
+    b.onclick = onclick;
+    return b;
+  }
+  function seatEditor(m, room, w) {
+    var list = seatRoles[room.room];
+    if (!list) { seatRolesLoad(room.room); return element('div', '', ''); }
+    var box = element('div', SUB + ';display:flex;flex-direction:column;gap:8px');
+    var suffix = ' \u00b7 ' + String(m.name);
+    var pick = element('select', FIELD);
+    var invited = element('option', '', w.seatInvited);
+    invited.value = '';
+    pick.appendChild(invited);
+    var known = false;
+    list.forEach(function (r) {
+      var opt = element('option', '', String(r.name) + (r.builtin ? ' (' + w.seatBuiltin + ')' : ''));
+      opt.value = String(r.name);
+      pick.appendChild(opt);
+      if (String(r.name) === String(m.role)) known = true;
+    });
+    pick.value = known ? String(m.role) : '';
+    var name = element('input', FIELD);
+    name.placeholder = w.seatName + suffix;
+    name.maxLength = 40;
+    var prompt = element('textarea', FIELD + ';min-height:90px;resize:vertical');
+    prompt.placeholder = w.seatPrompt + suffix;
+    prompt.maxLength = 4000;
+    function chosen() { return list.filter(function (r) { return String(r.name) === pick.value; })[0]; }
+    function fill() {
+      var r = chosen();
+      prompt.value = r ? String(r.prompt) : '';
+      name.value = r && !r.builtin ? String(r.name) : '';
+    }
+    fill();
+    pick.onchange = fill;
+    var note = element('div', 'color:#ffb0b0;font-size:12px', '');
+    function done(answer) {
+      if (answer.ok) { note.textContent = ''; return true; }
+      note.textContent = answer.error === 'CONFLICT' ? w.seatBusy : answer.error === 'INVALID' ? w.seatBad : roomFailure(answer);
+      return false;
+    }
+    var row = line('flex-wrap:wrap;gap:6px');
+    row.appendChild(primaryButton('check', w.seatApply, function () {
+      roomAsk({ type: 'room:seat', room: room.room, to: String(m.name), role: pick.value }, function (answer) { if (done(answer)) roomRefresh(); });
+    }));
+    row.appendChild(textButton(w.seatSave, function () {
+      roomAsk({ type: 'room:role', room: room.room, name: name.value.trim(), prompt: prompt.value }, function (answer) { if (done(answer)) seatRolesLoad(room.room); });
+    }));
+    row.appendChild(textButton(w.seatDelete, function () {
+      var r = chosen();
+      if (!r || r.builtin) return;
+      roomAsk({ type: 'room:role', room: room.room, name: String(r.name), prompt: '' }, function (answer) { if (done(answer)) seatRolesLoad(room.room); });
+    }));
+    box.appendChild(pick);
+    box.appendChild(name);
+    box.appendChild(prompt);
+    box.appendChild(row);
+    box.appendChild(note);
+    return box;
+  }
   function agentCard(m, room, w, stateWords) {
     var p = agentParts(m.name);
     var isCoord = m.role === 'coordinator';
@@ -834,9 +910,15 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     tags.appendChild(pill(stateWords[m.state] || String(m.state), SEAT_TONE[m.state] || 'grey'));
     text.appendChild(tags);
     item.appendChild(text);
+    var seatKey = String(room.room) + '|' + String(m.token);
+    var seatable = !!m.token && m.state !== 'revoked' && !room.closed;
+    if (seatable) item.appendChild(iconButton('sliders', w.seatTip, function () { seatEditors[seatKey] = !seatEditors[seatKey]; drawRooms(); }));
     if (m.token && m.state !== 'revoked' && !room.closed) item.appendChild(iconButton('userOff', w.revokeTip, function () { roomDo({ type: 'room:revoke', room: room.room, token: String(m.token) }); }));
-    return item;
-  }  function tokenSelect(byPhrase) {
+    if (!(seatable && seatEditors[seatKey])) return item;
+    var card = element('div', 'display:flex;flex-direction:column;gap:6px;min-width:0');
+    card.appendChild(item);
+    card.appendChild(seatEditor(m, room, w));
+    return card;  }  function tokenSelect(byPhrase) {
     var select = element('select', FIELD);
     if (byPhrase) { var none = element('option', '', rwords().byPhrase); none.value = ''; select.appendChild(none); }
     roomTokens.forEach(function (t) { var opt = element('option', '', String(t.name)); opt.value = String(t.id); select.appendChild(opt); });

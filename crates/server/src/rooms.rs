@@ -536,6 +536,8 @@ struct Entry {
     waits: BTreeMap<String, u64>,
     /// SPEC-026 FR-2: the roles the owner added, name to system prompt; kept on disk.
     roles: BTreeMap<String, String>,
+    /// SPEC-026 FR-4: the role the owner gave to the seat of a token instead of the one of its invitation; kept on disk.
+    seat_roles: BTreeMap<String, String>,
     /// The working directory of each such token, shared by all its calls; in memory only.
     scopes: BTreeMap<String, Arc<Mutex<String>>>,
     /// FR-18: tasks with `after` that the model does not know yet; kept on disk.
@@ -900,6 +902,15 @@ impl Entry {
             _ => Err(Error::Conflict),
         }
     }
+    /// SPEC-026 FR-4: the prompt of the role of a seat: the one the owner gave to it, or the one of its invitation.
+    fn prompt_of(&self, actor: Subject, invited: &str) -> Option<String> {
+        let given = self
+            .members
+            .get(&actor)
+            .and_then(|m| self.seat_roles.get(&m.token));
+        self.role_prompt(given.map_or(invited, String::as_str))
+    }
+
     /// SPEC-026 FR-3: the system prompt of a role: the one the owner wrote, or the one of the server.
     fn role_prompt(&self, role: &str) -> Option<String> {
         let key = role.trim().to_lowercase();
@@ -1246,6 +1257,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "folders": entry.folders.iter().map(|(t, f)| json!({ "token": t, "folder": f })).collect::<Vec<_>>(),
         "waits": entry.waits.iter().map(|(t, w)| json!({ "token": t, "wait": w })).collect::<Vec<_>>(),
         "roles": entry.roles.iter().map(|(n, p)| json!({ "name": n, "prompt": p })).collect::<Vec<_>>(),
+        "seat_roles": entry.seat_roles.iter().map(|(t, r)| json!({ "token": t, "role": r })).collect::<Vec<_>>(),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -1484,6 +1496,20 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                 .collect()
         })
         .unwrap_or_default();
+    let seat_roles: BTreeMap<String, String> = v["seat_roles"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some((
+                        x["token"].as_str()?.to_owned(),
+                        x["role"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let folders: BTreeMap<String, String> = v["folders"]
         .as_array()
         .map(|items| {
@@ -1604,6 +1630,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             check_state,
             waits,
             roles,
+            seat_roles,
         },
     ))
 }
@@ -2448,7 +2475,7 @@ impl Rooms {
                     "leases": [],
                 });
                 let mut card = card;
-                if let Some(p) = entry.role_prompt(&role) {
+                if let Some(p) = entry.prompt_of(actor, &role) {
                     card["role_prompt"] = json!(p);
                 }
                 Some((card, next))
@@ -2605,7 +2632,7 @@ impl Rooms {
         let role_prompt = inner
             .entry(room_number)
             .ok()
-            .and_then(|e| e.role_prompt(&role));
+            .and_then(|e| e.prompt_of(actor, &role));
         let saved = joined.is_err() || self.keep(&inner, room_number, &who.name);
         drop(inner);
         match joined {
@@ -3159,7 +3186,7 @@ impl Rooms {
                             "members": view.members.iter().map(|m| json!({
                                 "name": name(m.subject),
                                 "token": entry.members.get(&m.subject).map(|x| x.token.clone()),
-                                "role": m.role,
+                                "role": entry.members.get(&m.subject).and_then(|x| entry.seat_roles.get(&x.token)).cloned().unwrap_or_else(|| m.role.to_string()),
                                 "wait": entry.members.get(&m.subject).and_then(|x| entry.waits.get(&x.token)).copied().unwrap_or(WAIT_DEFAULT_SECS),
                                 "state": seat(m.state),
                             })).collect::<Vec<_>>(),
@@ -3309,6 +3336,7 @@ impl Rooms {
                                                 folders: BTreeMap::new(),
                                                 waits: BTreeMap::new(),
                                                 roles: BTreeMap::new(),
+                                                seat_roles: BTreeMap::new(),
                                                 scopes: BTreeMap::new(),
                                                 pending: BTreeMap::new(),
                                                 members,
@@ -3451,6 +3479,37 @@ impl Rooms {
                     }
                 }
             }
+            "room:seat" => match inner.entry(room) {
+                Ok(entry) => match entry.resolve_member(text("to")) {
+                    Ok(target) => {
+                        let role = text("role").trim().to_owned();
+                        let known = role.is_empty()
+                            || entry.roles.contains_key(&role)
+                            || BUILTIN_ROLES.iter().any(|(n, _)| *n == role);
+                        let in_work = entry.room.inbox(target).is_ok_and(|items| {
+                            items
+                                .iter()
+                                .any(|i| matches!(i.phase, Phase::Assigned | Phase::Received))
+                        });
+                        let token = entry.members.get(&target).map(|m| m.token.clone());
+                        match token {
+                            _ if !known => fail("INVALID", "No such role"),
+                            _ if in_work => fail("CONFLICT", "The agent has a task in work"),
+                            None => fail("NOT_FOUND", "No such member"),
+                            Some(token) => {
+                                if role.is_empty() {
+                                    entry.seat_roles.remove(&token);
+                                } else {
+                                    entry.seat_roles.insert(token, role);
+                                }
+                                json!({ "ok": true, "room": room })
+                            }
+                        }
+                    }
+                    Err(e) => model(e),
+                },
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
             "room:roles" => match inner.entry(room) {
                 Ok(entry) => json!({ "ok": true, "room": room, "roles": roles_json(&entry.roles) }),
                 Err(_) => fail("NOT_FOUND", "No such room"),
@@ -3664,6 +3723,7 @@ impl Rooms {
                     | "room:accept"
                     | "room:say"
                     | "room:role"
+                    | "room:seat"
             );
         if changed {
             let number = answer["room"].as_u64().unwrap_or(room);

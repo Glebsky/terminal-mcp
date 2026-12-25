@@ -75,6 +75,20 @@ test('the panel opens a room through the manager: the phrases come back and carr
   for (const role of frame.roles) assert.match(role.phrase, /room_join/);
   assert.ok(![frame.phrase, ...frame.roles.map((r) => r.phrase)].some((p) => p.includes(goal)), 'a phrase does not carry the goal');
 
+  const roomNumber = frame.room;
+  const ask = async (id, extra) => {
+    send({ id, cmd: 'history', frame: { request_id: `rooms-live-${id}`, room: roomNumber, ...extra } });
+    assert.equal((await wait((m) => m.id === id)).value, true, `the manager hands ${extra.type} to the server`);
+    return (await wait((m) => m.event === 'history' && m.frame && m.frame.request_id === `rooms-live-${id}`)).frame;
+  };
+  const saved = await ask(4, { type: 'room:role', name: 'QA', prompt: 'Check as QA prompt-7c1d' });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const listed = await ask(5, { type: 'room:roles' });
+  assert.equal(listed.roles.length, 5, 'four of the server and one of the owner');
+  assert.ok(JSON.stringify(listed).includes('prompt-7c1d'), 'the text of the prompt reaches the server');
+  const seat = await ask(6, { type: 'room:seat', to: 'nobody', role: 'tester' });
+  assert.equal(seat.ok, false, 'a seat that does not exist is refused by the server, not by the manager');
+
   send({ id: 3, cmd: 'history', frame: { type: 'server:stop' } });
   assert.equal((await wait((m) => m.id === 3)).value, false, 'a command that is not known does not reach the server');
 });

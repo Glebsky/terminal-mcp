@@ -1116,3 +1116,60 @@ async fn the_prompt_of_a_role_reaches_only_its_agent() {
     );
     s.stop().await;
 }
+
+/// SPEC-026 AC4 (FR-4): the role of a seat changes by the command, its prompt follows, and it is refused while the agent has a task in work.
+#[tokio::test]
+async fn the_role_of_a_seat_changes_only_while_it_has_no_task_in_work() {
+    let profile = Profile::new("roles-seat");
+    let mut s = profile.start(T0).await;
+    let a = s.token("seat-a").await;
+    let b = s.token("seat-b").await;
+    let (room, code_a) = s.open(&a, GOAL).await;
+    let code_b = s.invite(room, &b, "QA").await;
+    s.call(&a, "room_join", json!({ "code": code_a }))
+        .await
+        .expect("the coordinator joins");
+    s.call(&b, "room_join", json!({ "code": code_b }))
+        .await
+        .expect("B joins");
+    let seat =
+        |role: &str| json!({ "type": "room:seat", "room": room, "to": b.name, "role": role });
+    let unknown = s.control(seat("nobody")).await;
+    assert_eq!(unknown["ok"], false, "an unknown role: {unknown}");
+    let changed = s.control(seat("reviewer")).await;
+    assert_eq!(changed["ok"], true, "{changed}");
+    let card = s
+        .call(&b, "room_join", json!({ "room": room }))
+        .await
+        .expect("B recovers its seat");
+    assert!(
+        card.contains("Ты ревьюер"),
+        "the prompt of the new role: {card}"
+    );
+    assert!(s.list().await.to_string().contains("\"role\":\"reviewer\""));
+    s.call(
+        &a,
+        "room_assign",
+        json!({ "room": room, "id": 1, "to": b.name, "brief": BRIEF }),
+    )
+    .await
+    .expect("assign");
+    let busy = s.control(seat("executor")).await;
+    assert_eq!(busy["ok"], false, "a task is in work: {busy}");
+    s.call(&b, "room_ack", json!({ "room": room, "id": 1 }))
+        .await
+        .expect("ack");
+    s.call(
+        &b,
+        "room_report",
+        json!({ "room": room, "id": 1, "body": BODY, "status": "done" }),
+    )
+    .await
+    .expect("report");
+    let free = s.control(seat("executor")).await;
+    assert_eq!(free["ok"], true, "the task is reported: {free}");
+    s.kill().await;
+    let mut s = profile.start(T0).await;
+    assert!(s.list().await.to_string().contains("\"role\":\"executor\""));
+    s.stop().await;
+}

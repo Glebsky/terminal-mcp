@@ -370,6 +370,9 @@ impl Manager {
             "room:close",
             "room:say",
             "room:feed",
+            "room:roles",
+            "room:role",
+            "room:seat",
         ]
         .contains(&kind)
         {
@@ -392,6 +395,7 @@ impl Manager {
             "lang",
             "path",
             "text",
+            "prompt",
         ] {
             if let Some(text) = frame[key].as_str() {
                 command[key] = json!(text);
