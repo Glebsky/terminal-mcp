@@ -11,9 +11,10 @@ import { HOST, needTerminal } from './_terminal.mjs';
 
 // A cold PowerShell on a hosted runner takes seconds to start, and the child is a second one: 3 s ended the tree before it wrote its number.
 // Each side is warmed up with one plain command first, and the limit leaves room for the two cold starts that remain (the child and the first command of a tree).
-const LIMIT = 20000;
+// On a hosted runner the first command of the TS oracle sometimes took more than 20 s to start, so the limit is 45 s.
+const LIMIT = 45000;
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
-async function number(file, ms = 20000) {
+async function number(file, ms = LIMIT) {
   for (const until = Date.now() + ms; Date.now() < until; await delay(50)) {
     const text = await fs.readFile(file, 'utf8').catch(() => '');
     if (/^\d+\s*$/.test(text)) return Number(text);
@@ -64,7 +65,7 @@ async function each(sides, run) {
   }
 }
 
-test('R4a: at the time limit the whole tree of the command ends and the answer comes in time', { timeout: 120000 }, async t => {
+test('R4a: at the time limit the whole tree of the command ends and the answer comes in time', { timeout: 240000 }, async t => {
   await scene(t, HOST, async (c, sides) => {
     const answers = {};
     await each(sides, async (side, s, learnt) => {
@@ -83,7 +84,7 @@ test('R4a: at the time limit the whole tree of the command ends and the answer c
   }, true);
 });
 
-test('R4a: at the time limit the Rust server also ends a process whose parent has already exited', { timeout: 120000 }, async t => {
+test('R4a: at the time limit the Rust server also ends a process whose parent has already exited', { timeout: 240000 }, async t => {
   await scene(t, HOST, async (c, sides) => {
     const left = {};
     await each(sides, async (side, s, learnt) => {
@@ -100,7 +101,7 @@ test('R4a: at the time limit the Rust server also ends a process whose parent ha
   }, true);
 });
 
-test('R4a: a cancelled call ends the tree of its command', { timeout: 120000 }, async t => {
+test('R4a: a cancelled call ends the tree of its command', { timeout: 240000 }, async t => {
   await scene(t, HOST, async (c, sides) => {
     // AC10 since 15.12: what TS leaves is recorded; the Rust server must end the tree.
     const left = {};
@@ -121,7 +122,7 @@ test('R4a: a cancelled call ends the tree of its command', { timeout: 120000 }, 
   }, true);
 });
 
-test('R4a: a background process outlives the command and the server, and the answer does not wait for it', { timeout: 120000 }, async t => {
+test('R4a: a background process outlives the command and the server, and the answer does not wait for it', { timeout: 240000 }, async t => {
   await scene(t, HOST, async (c, sides) => {
     const answers = {};
     await each(sides, async (side, s, learnt) => {
