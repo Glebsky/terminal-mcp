@@ -1280,3 +1280,108 @@ async fn the_plan_gates_its_steps_follows_the_reports_and_survives_a_restart() {
         .expect("step 2 opens when step 1 is done");
     s.stop().await;
 }
+
+/// SPEC-026 AC7, AC8 (FR-7, FR-8): a failed step goes back to its executor under a new number; after three returns it is not
+/// handed out again until the owner has edited it.
+#[tokio::test]
+async fn a_failed_step_goes_back_three_times_and_then_waits_for_the_owner() {
+    let profile = Profile::new("plan-return");
+    let mut s = profile.start(T0).await;
+    let a = s.token("ret-a").await;
+    let b = s.token("ret-b").await;
+    let (room, code_a) = s.open(&a, GOAL).await;
+    let code_b = s.invite(room, &b, "QA").await;
+    s.call(&a, "room_join", json!({ "code": code_a }))
+        .await
+        .expect("the coordinator joins");
+    s.call(&b, "room_join", json!({ "code": code_b }))
+        .await
+        .expect("B joins");
+    let steps = json!([
+        { "text": "Write the code", "to": b.name },
+        { "text": "Test it", "to": b.name, "after": [1] }
+    ]);
+    s.call(&a, "room_plan", json!({ "room": room, "steps": steps }))
+        .await
+        .expect("the plan");
+    let step = |id: u64, n: u64| json!({ "room": room, "id": id, "to": b.name, "brief": BRIEF, "step": n });
+    for id in 1..=4u64 {
+        s.call(&a, "room_assign", step(id, 1))
+            .await
+            .expect("the step is handed out, and again after a failure");
+        s.call(&b, "room_ack", json!({ "room": room, "id": id }))
+            .await
+            .expect("ack");
+        s.call(
+            &b,
+            "room_report",
+            json!({ "room": room, "id": id, "body": BODY, "status": "failed", "reason": "reason-4b7a" }),
+        )
+        .await
+        .expect("report");
+        let board = s
+            .call(&a, "room_board", json!({ "room": room }))
+            .await
+            .expect("board");
+        assert!(
+            board.contains("reason-4b7a"),
+            "the coordinator reads the reason: {board}"
+        );
+        if id == 1 {
+            assert!(
+                board.contains("step: 1") && board.contains("room_assign"),
+                "the coordinator is told to hand the step out again: {board}"
+            );
+        }
+    }
+    let board = s
+        .call(&a, "room_board", json!({ "room": room }))
+        .await
+        .expect("board");
+    assert!(
+        board.contains("\"returns\":3"),
+        "three returns are counted: {board}"
+    );
+    assert!(
+        board.contains("больше не возвращается"),
+        "the coordinator is told that the owner decides: {board}"
+    );
+    assert!(
+        s.call(&a, "room_assign", step(5, 1)).await.is_err(),
+        "a fourth return is refused"
+    );
+    let edited = s
+        .control(json!({ "type": "room:step", "room": room, "id": 1, "text": "Write the code again", "to": b.name }))
+        .await;
+    assert_eq!(edited["ok"], true, "{edited}");
+    s.call(&a, "room_assign", step(5, 1))
+        .await
+        .expect("after the edit of the owner the step goes out again");
+    s.call(&b, "room_ack", json!({ "room": room, "id": 5 }))
+        .await
+        .expect("ack");
+    s.call(
+        &b,
+        "room_report",
+        json!({ "room": room, "id": 5, "body": BODY, "status": "failed", "reason": "reason-4b7a" }),
+    )
+    .await
+    .expect("report");
+    s.call(&a, "room_assign", step(6, 1))
+        .await
+        .expect("the count started over: the step goes back once more");
+    s.call(&b, "room_ack", json!({ "room": room, "id": 6 }))
+        .await
+        .expect("ack");
+    s.call(
+        &b,
+        "room_report",
+        json!({ "room": room, "id": 6, "body": BODY, "status": "done" }),
+    )
+    .await
+    .expect("report");
+    s.call(&a, "room_assign", step(7, 2))
+        .await
+        .expect("the step after it opens when it is done");
+    s.stop().await;
+}

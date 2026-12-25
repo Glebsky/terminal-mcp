@@ -89,6 +89,8 @@ const WAIT_DEFAULT_SECS: u64 = WAIT_MS / 1000;
 /// SPEC-026 FR-5: a plan has at most 12 steps, a step has a text of at most 300 signs.
 const PLAN_MAX: usize = 12;
 const STEP_TEXT_MAX: usize = 300;
+/// SPEC-026 FR-8: a failed step goes back to an executor at most three times; then the owner decides.
+const RETURNS_MAX: u32 = 3;
 
 /// One step of the plan of a room: `state` is todo, doing, done or failed; `work` is the task it was handed out as.
 #[derive(Clone)]
@@ -99,6 +101,8 @@ struct Step {
     after: Vec<u64>,
     state: String,
     work: Option<u64>,
+    /// How many times the step was handed out again after a failure.
+    returns: u32,
 }
 
 /// The steps the coordinator wrote; `None` when there are none, too many, or one of them is wrong.
@@ -141,6 +145,7 @@ fn parse_plan(rows: &[Value]) -> Option<Vec<Step>> {
             after,
             state: "todo".to_owned(),
             work: None,
+            returns: 0,
         });
     }
     Some(steps)
@@ -967,7 +972,7 @@ impl Entry {
     fn plan_json(&self) -> Vec<Value> {
         self.plan
             .iter()
-            .map(|s| json!({ "n": s.n, "text": s.text, "to": s.to, "after": s.after, "state": s.state, "work": s.work }))
+            .map(|s| json!({ "n": s.n, "text": s.text, "to": s.to, "after": s.after, "state": s.state, "work": s.work, "returns": s.returns }))
             .collect()
     }
 
@@ -982,6 +987,9 @@ impl Entry {
         let Some(step) = self.plan.iter().find(|s| s.n == n) else {
             return Some(Error::Invalid);
         };
+        if step.state == "failed" && step.returns >= RETURNS_MAX {
+            return Some(Error::Conflict);
+        }
         if step.state != "todo" && step.state != "failed" {
             return Some(Error::Conflict);
         }
@@ -992,6 +1000,9 @@ impl Entry {
         if let Some(n) = args.get("step").and_then(Value::as_u64)
             && let Some(step) = self.plan.iter_mut().find(|s| s.n == n)
         {
+            if step.state == "failed" {
+                step.returns += 1;
+            }
             step.state = "doing".to_owned();
             step.work = Some(work);
         }
@@ -1170,6 +1181,19 @@ impl Entry {
                     .map(|t| t.id.0)
             });
             if let Some(id) = failed {
+                if let Some(step) = self.plan.iter().find(|s| s.work == Some(id)) {
+                    return if step.returns >= RETURNS_MAX {
+                        format!(
+                            "next: шаг {} провалился {} раза подряд и больше не возвращается сам: объясни владельцу через room_say, что мешает, и жди его решения через room_wait",
+                            step.n, step.returns
+                        )
+                    } else {
+                        format!(
+                            "next: шаг {} не выполнен, причина в reason в room_board: поправь текст и выдай шаг заново тому же исполнителю новым номером через room_assign со step: {}, или передай другому; если нельзя, объясни владельцу через room_say",
+                            step.n, step.n
+                        )
+                    };
+                }
                 return format!(
                     "next: задание {id} не выполнено, причина в reason в room_board: исправь задание и выдай его заново новым номером через room_assign; если выполнить нельзя, объясни владельцу через room_say, что мешает и что нужно изменить"
                 );
@@ -1626,6 +1650,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                             .unwrap_or_default(),
                         state: x["state"].as_str().unwrap_or("todo").to_owned(),
                         work: x["work"].as_u64(),
+                        returns: x["returns"].as_u64().unwrap_or(0) as u32,
                     })
                 })
                 .collect()
@@ -3664,6 +3689,10 @@ impl Rooms {
                         }
                         Some(step) => {
                             step.text = line;
+                            if step.state == "failed" {
+                                step.state = "todo".to_owned();
+                                step.returns = 0;
+                            }
                             step.to = to;
                             json!({ "ok": true, "room": room })
                         }
