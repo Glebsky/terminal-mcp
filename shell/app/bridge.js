@@ -490,6 +490,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip } });
   Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
   Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
+  Object.assign(RWORDS.ru, { planTitle: 'План выполнения', planAfter: 'после', planEdit: 'Править шаг', planText: 'Текст шага', planTo: 'Исполнитель шага', planSave: 'Сохранить шаг', planStarted: 'Шаг уже начат: его нельзя править.', plan_todo: 'не начат', plan_doing: 'в работе', plan_done: 'готов', plan_failed: 'не выполнен' });
+  Object.assign(RWORDS.en, { planTitle: 'Plan', planAfter: 'after', planEdit: 'Edit the step', planText: 'Text of the step', planTo: 'Who does the step', planSave: 'Save the step', planStarted: 'The step has started: it cannot be edited.', plan_todo: 'not started', plan_doing: 'in work', plan_done: 'done', plan_failed: 'failed' });
   function rwords() {
     var lang = String(document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
     return RWORDS[lang] || RWORDS.en;
@@ -815,6 +817,47 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     var look = agentLook(service);
     var face = element('div', 'width:' + size + 'px;height:' + size + 'px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:' + Math.round(size * 0.44) + 'px;color:' + (look.dark ? '#0b0d12' : '#fff') + ';background:' + look.color + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.25),0 2px 8px rgba(0,0,0,.35)', (service || '?').charAt(0).toUpperCase());
     return face;
+  }
+  // SPEC-026 FR-5: the plan of a room: its steps with their state; the owner edits a step that has not started.
+  var planEditors = {};
+  var STEP_TONE = { todo: 'grey', doing: 'blue', done: 'green', failed: 'red' };
+  function planBlock(room, w) {
+    var box = element('div', SUB + ';margin-top:10px;display:flex;flex-direction:column;gap:6px');
+    box.appendChild(element('div', 'font-weight:600', w.planTitle));
+    room.plan.forEach(function (s) {
+      var key = String(room.room) + '|' + String(s.n);
+      var row = line('align-items:flex-start;flex-wrap:wrap;gap:6px');
+      row.appendChild(pill(String(s.n), 'grey'));
+      row.appendChild(element('div', 'flex:1;min-width:160px;word-break:break-word', String(s.text)));
+      if (s.to) row.appendChild(muted(String(s.to)));
+      if (s.after && s.after.length) row.appendChild(muted(w.planAfter + ' ' + s.after.join(', ')));
+      row.appendChild(pill(w['plan_' + s.state] || String(s.state), STEP_TONE[s.state] || 'grey'));
+      var editable = !room.closed && s.state !== 'doing' && s.state !== 'done';
+      if (editable) row.appendChild(iconButton('sliders', w.planEdit, function () { planEditors[key] = !planEditors[key]; drawRooms(); }));
+      box.appendChild(row);
+      if (editable && planEditors[key]) {
+        var edit = line('gap:6px;flex-wrap:wrap');
+        var text = element('input', FIELD + ';flex:1;min-width:200px');
+        text.value = String(s.text);
+        text.maxLength = 300;
+        text.placeholder = w.planText + ' ' + s.n;
+        var to = element('input', FIELD + ';width:140px');
+        to.value = String(s.to || '');
+        to.maxLength = 64;
+        to.placeholder = w.planTo + ' ' + s.n;
+        var err = element('div', 'color:#ffb0b0;font-size:12px', '');
+        edit.appendChild(text);
+        edit.appendChild(to);
+        edit.appendChild(primaryButton('check', w.planSave, function () {
+          roomAsk({ type: 'room:step', room: room.room, id: s.n, text: text.value.trim(), to: to.value.trim() }, function (answer) {
+            if (answer.ok) { planEditors[key] = false; roomRefresh(); } else err.textContent = answer.error === 'CONFLICT' ? w.planStarted : roomFailure(answer);
+          });
+        }));
+        box.appendChild(edit);
+        box.appendChild(err);
+      }
+    });
+    return box;
   }
   // SPEC-026 FR-4: the card of an agent opens an editor of its role: the choice of a role, the text of its prompt and the
   // roles of the owner. The server refuses a change while the agent has a task in work.
@@ -1150,6 +1193,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
         (room.members || []).forEach(function (m) { grid.appendChild(agentCard(m, room, w, stateWords)); });
         card.appendChild(grid);
       }
+      if ((room.plan || []).length) card.appendChild(planBlock(room, w));
       if (!room.closed || feedState(room.room).rows.length) {
         var chatKey = 'feed' + room.room;
         if (roomUi.open[chatKey] === undefined) roomUi.open[chatKey] = true;

@@ -373,6 +373,7 @@ impl Manager {
             "room:roles",
             "room:role",
             "room:seat",
+            "room:step",
         ]
         .contains(&kind)
         {

@@ -1173,3 +1173,110 @@ async fn the_role_of_a_seat_changes_only_while_it_has_no_task_in_work() {
     assert!(s.list().await.to_string().contains("\"role\":\"executor\""));
     s.stop().await;
 }
+
+/// SPEC-026 AC5, AC6, AC9 (FR-5, FR-6, FR-9): the coordinator writes a plan of three steps; a step whose dependency is not done is
+/// not handed out; a report changes the step; the plan stays after a restart; the text of a report is not shown.
+#[tokio::test]
+async fn the_plan_gates_its_steps_follows_the_reports_and_survives_a_restart() {
+    let profile = Profile::new("plan-steps");
+    let mut s = profile.start(T0).await;
+    let a = s.token("plan-a").await;
+    let b = s.token("plan-b").await;
+    let (room, code_a) = s.open(&a, GOAL).await;
+    let code_b = s.invite(room, &b, "QA").await;
+    s.call(&a, "room_join", json!({ "code": code_a }))
+        .await
+        .expect("the coordinator joins");
+    s.call(&b, "room_join", json!({ "code": code_b }))
+        .await
+        .expect("B joins");
+    let steps = json!([
+        { "text": "Write the code step-one-3c1f", "to": b.name },
+        { "text": "Test it", "to": b.name, "after": [1] },
+        { "text": "Ship it", "after": [1, 2] }
+    ]);
+    assert!(
+        s.call(&b, "room_plan", json!({ "room": room, "steps": steps }))
+            .await
+            .is_err(),
+        "only the coordinator writes the plan"
+    );
+    s.call(&a, "room_plan", json!({ "room": room, "steps": steps }))
+        .await
+        .expect("the coordinator writes the plan");
+    let step = |id: u64, n: u64| json!({ "room": room, "id": id, "to": b.name, "brief": BRIEF, "step": n });
+    assert!(
+        s.call(&a, "room_assign", step(2, 2)).await.is_err(),
+        "step 2 waits for step 1"
+    );
+    s.call(&a, "room_assign", step(1, 1))
+        .await
+        .expect("step 1 has no dependency");
+    let board = s
+        .call(&a, "room_board", json!({ "room": room }))
+        .await
+        .expect("board");
+    assert!(
+        board.contains("step-one-3c1f") && board.contains("\"state\":\"doing\""),
+        "{board}"
+    );
+    s.call(&b, "room_ack", json!({ "room": room, "id": 1 }))
+        .await
+        .expect("ack");
+    s.call(
+        &b,
+        "room_report",
+        json!({ "room": room, "id": 1, "body": BODY, "status": "failed", "reason": "reason-9d2e" }),
+    )
+    .await
+    .expect("report");
+    let board = s
+        .call(&a, "room_board", json!({ "room": room }))
+        .await
+        .expect("board");
+    assert!(
+        board.contains("\"state\":\"failed\"") && board.contains("reason-9d2e"),
+        "{board}"
+    );
+    assert!(
+        !board.contains(BODY_MARK),
+        "the text of a report stays closed: {board}"
+    );
+    assert!(
+        s.call(&a, "room_assign", step(2, 2)).await.is_err(),
+        "a failed step 1 does not open step 2"
+    );
+    let other = s
+        .call(&b, "room_board", json!({ "room": room }))
+        .await
+        .expect("board of B");
+    assert!(
+        !other.contains("step-one-3c1f"),
+        "a member does not read the plan: {other}"
+    );
+    s.kill().await;
+
+    let mut s = profile.start(T0).await;
+    let rooms = s.list().await.to_string();
+    assert!(
+        rooms.contains("step-one-3c1f") && rooms.contains("\"state\":\"failed\""),
+        "the plan stays: {rooms}"
+    );
+    s.call(&a, "room_assign", step(3, 1))
+        .await
+        .expect("a failed step is handed out again");
+    s.call(&b, "room_ack", json!({ "room": room, "id": 3 }))
+        .await
+        .expect("ack");
+    s.call(
+        &b,
+        "room_report",
+        json!({ "room": room, "id": 3, "body": BODY, "status": "done" }),
+    )
+    .await
+    .expect("report");
+    s.call(&a, "room_assign", step(4, 2))
+        .await
+        .expect("step 2 opens when step 1 is done");
+    s.stop().await;
+}

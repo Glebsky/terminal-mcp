@@ -88,6 +88,8 @@ test('the panel opens a room through the manager: the phrases come back and carr
   assert.ok(JSON.stringify(listed).includes('prompt-7c1d'), 'the text of the prompt reaches the server');
   const seat = await ask(6, { type: 'room:seat', to: 'nobody', role: 'tester' });
   assert.equal(seat.ok, false, 'a seat that does not exist is refused by the server, not by the manager');
+  const step = await ask(7, { type: 'room:step', id: 1, text: 'Edit', to: '' });
+  assert.equal(step.error, 'NOT_FOUND', 'the number of the step reaches the server: ' + JSON.stringify(step));
 
   send({ id: 3, cmd: 'history', frame: { type: 'server:stop' } });
   assert.equal((await wait((m) => m.id === 3)).value, false, 'a command that is not known does not reach the server');

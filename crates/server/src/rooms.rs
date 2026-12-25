@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 /// The agent tools, listed only with `SWARM=on` (FR-5, FR-12).
-pub const TOOLS: [&str; 7] = [
+pub const TOOLS: [&str; 8] = [
     "room_join",
     "room_board",
     "room_assign",
@@ -32,6 +32,7 @@ pub const TOOLS: [&str; 7] = [
     "room_report",
     "room_wait",
     "room_say",
+    "room_plan",
 ];
 /// The owner is the shell on the control pipe, never a token (FR-3).
 const OWNER: Subject = Subject(0);
@@ -85,6 +86,65 @@ const WAIT_MS: u64 = 45_000;
 
 /// SPEC-026 FR-1: the wait of an agent by default, in seconds; it cannot be changed yet.
 const WAIT_DEFAULT_SECS: u64 = WAIT_MS / 1000;
+/// SPEC-026 FR-5: a plan has at most 12 steps, a step has a text of at most 300 signs.
+const PLAN_MAX: usize = 12;
+const STEP_TEXT_MAX: usize = 300;
+
+/// One step of the plan of a room: `state` is todo, doing, done or failed; `work` is the task it was handed out as.
+#[derive(Clone)]
+struct Step {
+    n: u64,
+    text: String,
+    to: String,
+    after: Vec<u64>,
+    state: String,
+    work: Option<u64>,
+}
+
+/// The steps the coordinator wrote; `None` when there are none, too many, or one of them is wrong.
+fn parse_plan(rows: &[Value]) -> Option<Vec<Step>> {
+    if rows.is_empty() || rows.len() > PLAN_MAX {
+        return None;
+    }
+    let mut steps = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let n = i as u64 + 1;
+        let text = row.get("text").and_then(Value::as_str)?.trim().to_owned();
+        let to = row
+            .get("to")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if text.is_empty() || text.chars().count() > STEP_TEXT_MAX || to.chars().count() > 64 {
+            return None;
+        }
+        let mut after: Vec<u64> = Vec::new();
+        for a in row
+            .get("after")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            let a = a.as_u64()?;
+            if a == 0 || a >= n {
+                return None;
+            }
+            if !after.contains(&a) {
+                after.push(a);
+            }
+        }
+        steps.push(Step {
+            n,
+            text,
+            to,
+            after,
+            state: "todo".to_owned(),
+            work: None,
+        });
+    }
+    Some(steps)
+}
 /// SPEC-026 FR-2: a role is a name and a system prompt; the owner adds at most 20 of his own.
 const ROLE_PROMPT_MAX: usize = 4000;
 const ROLE_NAME_MAX: usize = 40;
@@ -538,6 +598,8 @@ struct Entry {
     roles: BTreeMap<String, String>,
     /// SPEC-026 FR-4: the role the owner gave to the seat of a token instead of the one of its invitation; kept on disk.
     seat_roles: BTreeMap<String, String>,
+    /// SPEC-026 FR-5: the plan of the room, written by the coordinator; kept on disk.
+    plan: Vec<Step>,
     /// The working directory of each such token, shared by all its calls; in memory only.
     scopes: BTreeMap<String, Arc<Mutex<String>>>,
     /// FR-18: tasks with `after` that the model does not know yet; kept on disk.
@@ -902,6 +964,53 @@ impl Entry {
             _ => Err(Error::Conflict),
         }
     }
+    fn plan_json(&self) -> Vec<Value> {
+        self.plan
+            .iter()
+            .map(|s| json!({ "n": s.n, "text": s.text, "to": s.to, "after": s.after, "state": s.state, "work": s.work }))
+            .collect()
+    }
+
+    fn step_done(&self, n: u64) -> bool {
+        self.plan.iter().any(|s| s.n == n && s.state == "done")
+    }
+
+    /// SPEC-026 FR-5: why a task of a step cannot be handed out now: the step is not in the plan, is already
+    /// started or done, or follows a step that is not done.
+    fn step_blocked(&self, args: &Map<String, Value>) -> Option<Error> {
+        let n = args.get("step").and_then(Value::as_u64)?;
+        let Some(step) = self.plan.iter().find(|s| s.n == n) else {
+            return Some(Error::Invalid);
+        };
+        if step.state != "todo" && step.state != "failed" {
+            return Some(Error::Conflict);
+        }
+        (!step.after.iter().all(|a| self.step_done(*a))).then_some(Error::Conflict)
+    }
+
+    fn step_started(&mut self, args: &Map<String, Value>, work: u64) {
+        if let Some(n) = args.get("step").and_then(Value::as_u64)
+            && let Some(step) = self.plan.iter_mut().find(|s| s.n == n)
+        {
+            step.state = "doing".to_owned();
+            step.work = Some(work);
+        }
+    }
+
+    fn step_reported(&mut self, work: u64, status: &str) {
+        if let Some(step) = self.plan.iter_mut().find(|s| s.work == Some(work)) {
+            step.state = status.to_owned();
+        }
+    }
+
+    /// The first step that has not started and whose dependencies are done.
+    fn next_step(&self) -> Option<u64> {
+        self.plan
+            .iter()
+            .find(|s| s.state == "todo" && s.after.iter().all(|a| self.step_done(*a)))
+            .map(|s| s.n)
+    }
+
     /// SPEC-026 FR-4: the prompt of the role of a seat: the one the owner gave to it, or the one of its invitation.
     fn prompt_of(&self, actor: Subject, invited: &str) -> Option<String> {
         let given = self
@@ -1065,7 +1174,11 @@ impl Entry {
                     "next: задание {id} не выполнено, причина в reason в room_board: исправь задание и выдай его заново новым номером через room_assign; если выполнить нельзя, объясни владельцу через room_say, что мешает и что нужно изменить"
                 );
             }
-            "next: раздать задания через room_assign или ждать события через room_wait".to_owned()
+            match self.next_step() {
+                Some(n) => format!("next: выдать шаг {n} плана через room_assign со step: {n}"),
+                None => "next: раздать задания через room_assign или ждать события через room_wait"
+                    .to_owned(),
+            }
         } else {
             "next: ждать задание через room_wait".to_owned()
         }
@@ -1258,6 +1371,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "waits": entry.waits.iter().map(|(t, w)| json!({ "token": t, "wait": w })).collect::<Vec<_>>(),
         "roles": entry.roles.iter().map(|(n, p)| json!({ "name": n, "prompt": p })).collect::<Vec<_>>(),
         "seat_roles": entry.seat_roles.iter().map(|(t, r)| json!({ "token": t, "role": r })).collect::<Vec<_>>(),
+        "plan": entry.plan_json(),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -1496,6 +1610,27 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
                 .collect()
         })
         .unwrap_or_default();
+    let plan: Vec<Step> = v["plan"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|x| {
+                    Some(Step {
+                        n: x["n"].as_u64()?,
+                        text: x["text"].as_str()?.to_owned(),
+                        to: x["to"].as_str().unwrap_or_default().to_owned(),
+                        after: x["after"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(Value::as_u64).collect())
+                            .unwrap_or_default(),
+                        state: x["state"].as_str().unwrap_or("todo").to_owned(),
+                        work: x["work"].as_u64(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let seat_roles: BTreeMap<String, String> = v["seat_roles"]
         .as_array()
         .map(|items| {
@@ -1631,6 +1766,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             waits,
             roles,
             seat_roles,
+            plan,
         },
     ))
 }
@@ -2140,10 +2276,11 @@ impl Rooms {
                 )
             }),
             json!({ "name": "room_board", "description": "The goal of a room you joined and your tasks; for the coordinator also every other member: member_id, name, role, state of the seat and the phase of its tasks, never their texts.", "inputSchema": schema(json!({ "room": room }), &["room"]) }),
-            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
+            json!({ "name": "room_assign", "description": "Coordinator only: give a member a task. `to` is the member_id from room_board, or the name when only one live member has it. `paths` books up to 16 files or folders for the task: nobody else can write them until its report is handed in. `folder` is the folder the member works in: relative paths, commands and background jobs start there until its seat ends.", "inputSchema": schema(json!({ "room": room, "id": id, "step": { "type": "integer", "minimum": 1, "description": "The step of the plan this task carries out; it waits until the steps it follows are done" }, "to": { "type": "string", "minLength": 1, "maxLength": 64 }, "brief": { "type": "string", "minLength": 1, "maxLength": 2048 }, "paths": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 512 } }, "folder": { "type": "string", "minLength": 1, "maxLength": 512 } }), &["room", "id", "to", "brief"]) }),
             json!({ "name": "room_ack", "description": "Confirm that you received one of your tasks.", "inputSchema": schema(json!({ "room": room, "id": id }), &["room", "id"]) }),
             json!({ "name": "room_report", "description": "Hand in the report of one of your tasks, once, and mark it with `status`: `done` when the result you were asked for exists at the end, even if it was there before you started, `failed` when it is not (and say why in `reason`: the coordinator reads only that). `offer` is an exact part of the report you agree to pass on; only the owner can pass it to someone.", "inputSchema": schema(json!({ "room": room, "id": id, "body": { "type": "string", "minLength": 1, "maxLength": 8192 }, "offer": { "type": "string", "minLength": 1, "maxLength": 2048 }, "status": { "type": "string", "enum": ["done", "failed"], "description": "done: the result you were asked for exists at the end, even if it was there before; failed: it does not (and say why in `reason`: the coordinator reads only that)" } , "reason": { "type": "string", "maxLength": 300, "description": "With status failed: why, in one or two sentences. The coordinator reads only this." } }), &["room", "id", "body"]) }),
             json!({ "name": "room_say", "description": "Write a line to the owner of the room: a question, a status or the answer to what the owner wrote. Only the owner reads it; no other member does.", "inputSchema": schema(json!({ "room": room, "text": { "type": "string", "minLength": 1, "maxLength": 2048 } }), &["room", "text"]) }),
+            json!({ "name": "room_plan", "description": "Coordinator only: write the plan of the room, 1 to 12 steps in order. A step has `text`, the member it is for (`to`, optional) and `after`, the numbers of earlier steps it waits for. Hand a step out with room_assign and `step`; it is not handed out until the steps it follows are done. The plan can be written again only while no step has started; the owner may edit a step that has not started.", "inputSchema": schema(json!({ "room": room, "steps": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "object", "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 }, "to": { "type": "string", "maxLength": 64 }, "after": { "type": "array", "maxItems": 11, "items": { "type": "integer", "minimum": 1 } } }, "required": ["text"], "additionalProperties": false } } }), &["room", "steps"]) }),
             json!({
                 "name": "room_wait",                "description": "Wait for your next room event (an assignment, a handoff, a line from the owner, room closure or revocation). Returns at once when an unseen event is already waiting; otherwise holds 45 s, then longer (up to 240 s) while nothing happens, and answers keepalive, or park_limit after 30 minutes without an event.",
                 "inputSchema": schema(
@@ -2750,8 +2887,14 @@ impl Rooms {
                         })
                         .collect();
                 }
+                if actor == entry.coordinator && !entry.plan.is_empty() {
+                    board["plan"] = json!(entry.plan_json());
+                }
                 Ok(board)
             }),
+            "room_assign" if entry.step_blocked(args).is_some() => {
+                Err(entry.step_blocked(args).unwrap_or(Error::Invalid))
+            }
             "room_assign"
                 if args
                     .get("after")
@@ -2785,6 +2928,7 @@ impl Rooms {
                                 .map(|()| json!({ "ok": true, "id": id }));
                             if res.is_ok() {
                                 entry.book(id, &holder, keys, now);
+                                entry.step_started(args, id);
                                 if let Some(folder) = folder {
                                     entry.scopes.remove(&holder);
                                     entry.folders.insert(holder.clone(), folder);
@@ -2857,6 +3001,7 @@ impl Rooms {
                         let status = status.as_str();
                         if status == "done" || status == "failed" {
                             entry.results.insert(id, status.to_owned());
+                            entry.step_reported(id, status);
                             let reason = text("reason").trim();
                             if status == "failed" && !reason.is_empty() {
                                 entry.reasons.insert(id, reason.chars().take(300).collect());
@@ -2887,6 +3032,25 @@ impl Rooms {
                 }
                 None => Err(Error::Invalid),
             },
+            "room_plan" => {
+                if actor != entry.coordinator {
+                    Err(Error::Denied)
+                } else if entry.plan.iter().any(|s| s.state != "todo") {
+                    Err(Error::Conflict)
+                } else if let Some(steps) = args
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| parse_plan(rows.as_slice()))
+                {
+                    let count = steps.len();
+                    entry.plan = steps;
+                    entry.empty_waits.remove(&actor);
+                    notify = true;
+                    Ok(json!({ "ok": true, "steps": count }))
+                } else {
+                    Err(Error::Invalid)
+                }
+            }
             "room_say" => {
                 let line = text("text");
                 if line.trim().is_empty() || line.len() > SAY_MAX {
@@ -3183,6 +3347,7 @@ impl Rooms {
                             "room": number,
                             "goal": entry.goal,
                             "closed": view.closed,
+                            "plan": entry.plan_json(),
                             "members": view.members.iter().map(|m| json!({
                                 "name": name(m.subject),
                                 "token": entry.members.get(&m.subject).map(|x| x.token.clone()),
@@ -3337,6 +3502,7 @@ impl Rooms {
                                                 waits: BTreeMap::new(),
                                                 roles: BTreeMap::new(),
                                                 seat_roles: BTreeMap::new(),
+                                                plan: Vec::new(),
                                                 scopes: BTreeMap::new(),
                                                 pending: BTreeMap::new(),
                                                 members,
@@ -3479,6 +3645,32 @@ impl Rooms {
                     }
                 }
             }
+            "room:step" => match inner.entry(room) {
+                Ok(entry) => {
+                    let id = frame["id"].as_u64().unwrap_or(0);
+                    let line = text("text").trim().to_owned();
+                    let to = text("to").trim().to_owned();
+                    match entry.plan.iter_mut().find(|s| s.n == id) {
+                        None => fail("NOT_FOUND", "No such step"),
+                        Some(step) if step.state == "doing" || step.state == "done" => {
+                            fail("CONFLICT", "The step has started")
+                        }
+                        Some(_)
+                            if line.is_empty()
+                                || line.chars().count() > STEP_TEXT_MAX
+                                || to.chars().count() > 64 =>
+                        {
+                            fail("INVALID", "The text is empty or longer than 300 signs")
+                        }
+                        Some(step) => {
+                            step.text = line;
+                            step.to = to;
+                            json!({ "ok": true, "room": room })
+                        }
+                    }
+                }
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
             "room:seat" => match inner.entry(room) {
                 Ok(entry) => match entry.resolve_member(text("to")) {
                     Ok(target) => {
@@ -3724,6 +3916,7 @@ impl Rooms {
                     | "room:say"
                     | "room:role"
                     | "room:seat"
+                    | "room:step"
             );
         if changed {
             let number = answer["room"].as_u64().unwrap_or(room);
