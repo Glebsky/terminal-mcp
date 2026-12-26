@@ -41,6 +41,8 @@ pub struct NativeTools {
     principal: Option<crate::access::Principal>,
     /// SPEC-021: the rooms of agents, with SWARM=on.
     rooms: Option<Arc<crate::rooms::Rooms>>,
+    /// SPEC-022: the providers of the owner, with SUBAGENTS=on.
+    providers: Option<Arc<crate::providers::Providers>>,
     /// SPEC-016, second slice: the background jobs, with TOOLS_V2=on.
     jobs: Option<Arc<crate::jobs::Jobs>>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
@@ -126,6 +128,7 @@ impl NativeTools {
             access: crate::access::Access::off(),
             principal: None,
             rooms: None,
+            providers: None,
             jobs: None,
             scope,
         })
@@ -146,6 +149,7 @@ impl NativeTools {
             access: self.access.clone(),
             principal: None,
             rooms: self.rooms.clone(),
+            providers: self.providers.clone(),
             jobs: self.jobs.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
@@ -167,6 +171,17 @@ impl NativeTools {
         }
         self.catalog = Arc::new(catalog);
         self.rooms = Some(rooms);
+        self
+    }
+    /// SPEC-022 FR-2: agent_providers joins the list (SUBAGENTS=on).
+    pub fn with_providers(mut self, providers: Arc<crate::providers::Providers>) -> Self {
+        let descriptor = serde_json::json!({ "name": crate::providers::TOOL, "description": "The model providers the owner gave for sub-agents: their identifiers and the models of each. No address and no key is shown.", "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
+        let mut catalog = (*self.catalog).clone();
+        if let Ok(tool) = serde_json::from_value(descriptor) {
+            catalog.push(tool);
+        }
+        self.catalog = Arc::new(catalog);
+        self.providers = Some(providers);
         self
     }
     /// SPEC-016, second slice: the background jobs and `read_image` join the list (`TOOLS_V2=on`).
@@ -886,6 +901,7 @@ impl NativeTools {
             access: self.access.clone(),
             principal: self.principal.clone(),
             rooms: self.rooms.clone(),
+            providers: self.providers.clone(),
             jobs: self.jobs.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
@@ -904,6 +920,14 @@ impl NativeTools {
             calls: self.calls.clone(),
             key,
         };
+        // SPEC-022 FR-2: the list of providers touches no file or command and shows no key.
+        if let Some(providers) = &self.providers
+            && args.name == crate::providers::TOOL
+        {
+            return Ok(
+                CallToolResult::success(vec![ContentBlock::text(providers.for_agents())]).into(),
+            );
+        }
         // SPEC-021: the room tools touch no file, command or network: no approval card; the room
         // checks the token itself (FR-2).
         if let Some(rooms) = &self.rooms

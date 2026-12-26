@@ -323,6 +323,7 @@ impl Server {
         let kind = match frame["type"].as_str() {
             Some(kind) if kind.starts_with("token:") => "token:result",
             Some(kind) if kind.starts_with("history:") => "history:result",
+            Some(kind) if kind.starts_with("provider:") => "provider:result",
             _ => "room:result",
         };
         let mut line = frame.to_string();

@@ -161,6 +161,8 @@ pub struct Gate {
     pub cimd: bool,
     /// SPEC-021, first slice: rooms of agents (`SWARM=on`).
     pub swarm: bool,
+    /// SPEC-022: sub-agents by API (SUBAGENTS=on).
+    pub subagents: bool,
 }
 impl Gate {
     pub fn with_streams(mut self, streams: crate::legacy::Legacy) -> Gate {
@@ -356,6 +358,14 @@ impl Settings {
             Some("on") => true,
             Some(_) => return Err("SWARM must be on or off"),
         };
+        let subagents = match settings::var("SUBAGENTS")
+            .map(|v| v.trim_matches(text::js_space).to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("") | Some("off") => false,
+            Some("on") => true,
+            Some(_) => return Err("SUBAGENTS must be on or off"),
+        };
         let provider = tunnel::Provider::read(
             &value("TUNNEL_PROVIDER", ""),
             settings::var("NGROK_ENABLED").as_deref(),
@@ -484,6 +494,7 @@ impl Settings {
                 oauth,
                 cimd,
                 swarm,
+                subagents,
             },
             files,
             streams: stream_limit(settings::var("MAX_SSE_SESSIONS").as_deref()),

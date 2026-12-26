@@ -14,6 +14,7 @@ mod jobs;
 mod legacy;
 mod oauth;
 mod preview;
+mod providers;
 mod room_store;
 mod rooms;
 mod settings;
@@ -191,6 +192,16 @@ async fn run() -> Result<(), Failure> {
     } else {
         tools
     };
+    // SPEC-022 FR-2: the providers of the owner; their keys are in the Credential Manager.
+    let providers = std::sync::Arc::new(providers::Providers::open(
+        providers::default_file(),
+        std::env::var("MCP_PROVIDER_KEYS_TAG").ok(),
+    ));
+    let tools = if settings.gate.subagents {
+        tools.with_providers(providers.clone())
+    } else {
+        tools
+    };
     // SPEC-016, second slice: background jobs and read_image; every job ends with the server.
     let tools = if files.v2() {
         let jobs = std::sync::Arc::new(jobs::Jobs::new(stop.clone()));
@@ -293,6 +304,7 @@ async fn run() -> Result<(), Failure> {
         files,
         access,
         rooms,
+        providers,
     )
     .map_err(|_| fail("Cannot watch the desktop control pipe"))?;
     println!("MCP Terminal listening on http://{host}:{port}/mcp");
