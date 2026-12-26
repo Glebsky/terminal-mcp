@@ -30,6 +30,8 @@ pub enum Reply {
     },
     /// An error status, as 429 (too many requests) or 503.
     Status(u16),
+    /// An error status with a code of the provider, as `insufficient_quota`.
+    Refuse { status: u16, code: String },
     /// A text answer after `millis` ms.
     Slow {
         text: String,
@@ -149,6 +151,11 @@ async fn chat(
     match reply {
         Reply::Status(code) => (
             StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            Json(json!({ "error": { "message": "the simulated provider refuses", "code": code } })),
+        )
+            .into_response(),
+        Reply::Refuse { status, code } => (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             Json(json!({ "error": { "message": "the simulated provider refuses", "code": code } })),
         )
             .into_response(),

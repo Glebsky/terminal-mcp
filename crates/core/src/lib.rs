@@ -5,6 +5,7 @@ pub mod json;
 pub mod paths;
 mod pattern;
 pub mod protect;
+pub mod route;
 pub mod search;
 pub mod swarm;
 pub mod text;

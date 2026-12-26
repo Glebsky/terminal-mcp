@@ -5,6 +5,7 @@ mod browser;
 mod checks;
 mod cimd;
 mod command_risk;
+mod consult;
 mod control;
 mod files;
 mod gate;

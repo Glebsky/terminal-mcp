@@ -36,6 +36,9 @@ struct Window {
 
 /// Closed streams kept as history; older ones are forgotten, so a snapshot stays bounded.
 const KEPT_CLOSED: usize = 16;
+/// The longest line of the shell; a longer one is dropped. The largest provider (32 marked models
+/// and a key of 2560 bytes, SPEC-022) takes about 8 KiB.
+const LINE_MOST: usize = 16 * 1024;
 
 /// R2c: what the server itself observed about who is connected. A row is one legacy event stream, or
 /// the stateless requests under one self-declared name. Rows are never merged by name: a name is a
@@ -430,7 +433,7 @@ fn read_until_stop(
                 line.clear();
                 discard = false;
             } else if !discard {
-                if line.len() < 4096 {
+                if line.len() < LINE_MOST {
                     line.push(byte)
                 } else {
                     discard = true;
@@ -628,7 +631,7 @@ mod tests {
     }
     #[test]
     fn malformed_and_oversized_lines_do_not_become_commands() {
-        let mut bytes = vec![b' '; 4300];
+        let mut bytes = vec![b' '; LINE_MOST + 200];
         bytes.extend_from_slice(
             b"{\"type\":\"shutdown\"}\nnot-json\n{\"type\":\"other\"}\n{\"type\":\"shutdown\"}\r\n",
         );

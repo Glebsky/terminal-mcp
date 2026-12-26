@@ -191,3 +191,96 @@ async fn a_provider_is_given_only_whole_and_the_tool_exists_only_when_the_settin
     );
     s.stop().await;
 }
+
+/// FR-13 and FR-15: the owner marks what a model is for and whether it calls tools, and limits the
+/// requests of a service and the answers of all rooms; the settings survive a restart, a wrong one
+/// is refused whole, and an agent sees none of them.
+#[tokio::test]
+async fn the_owner_marks_models_and_sets_limits_that_survive_a_restart() {
+    let profile = Profile::new("provider-marks");
+    let tag = random_hex(6);
+    let settings = [("SUBAGENTS", "on"), ("MCP_PROVIDER_KEYS_TAG", tag.as_str())];
+    let mut s = profile.launch(T0, &settings, false).await;
+    let agent = s.token("pvm-agent").await;
+    let marked =
+        json!(["plain", { "name": "think", "kinds": ["review", "quick"], "tools": false }]);
+    let frame = |models: Value, rpm: Value| {
+        json!({ "type": "provider:set", "id": "gamma", "base_url": "http://127.0.0.1:9/v1",
+                "models": models, "key": "sk-marks-test", "rpm": rpm, "rph": 40 })
+    };
+    for (what, bad) in [
+        (
+            "an unknown kind",
+            frame(json!([{ "name": "a", "kinds": ["magic"] }]), json!(2)),
+        ),
+        (
+            "tools that are no yes or no",
+            frame(json!([{ "name": "a", "tools": "yes" }]), json!(2)),
+        ),
+        (
+            "a model twice",
+            frame(json!(["a", { "name": "a" }]), json!(2)),
+        ),
+        ("a negative limit", frame(marked.clone(), json!(-1))),
+        ("a limit that is text", frame(marked.clone(), json!("2"))),
+    ] {
+        let answer = s.control(bad).await;
+        assert_eq!(answer["error"], "INVALID", "{what}: {}", shown(&answer));
+    }
+    let added = s.control(frame(marked.clone(), json!(2))).await;
+    assert_eq!(added["ok"], true, "{}", shown(&added));
+    let bad = s
+        .control(json!({ "type": "provider:limits", "answers_per_hour": -5 }))
+        .await;
+    assert_eq!(bad["error"], "INVALID", "{}", shown(&bad));
+    let limited = s
+        .control(json!({ "type": "provider:limits", "answers_per_hour": 7 }))
+        .await;
+    assert_eq!(limited["ok"], true, "{}", shown(&limited));
+    s.stop().await;
+
+    let mut s = profile.launch(T0, &settings, false).await;
+    let listed = s.control(json!({ "type": "provider:list" })).await;
+    assert_eq!(listed["answers_per_hour"], 7, "{}", shown(&listed));
+    let row = &listed["providers"][0];
+    assert_eq!(row["models"], marked);
+    assert_eq!((&row["rpm"], &row["rph"]), (&json!(2), &json!(40)));
+    let seen = s
+        .call(&agent, "agent_providers", json!({}))
+        .await
+        .expect("the agent lists the providers");
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen).expect("JSON"),
+        json!({ "providers": [{ "id": "gamma", "models": ["plain", "think"] }] })
+    );
+    let removed = s
+        .control(json!({ "type": "provider:remove", "id": "gamma" }))
+        .await;
+    assert_eq!(removed["ok"], true);
+    s.stop().await;
+}
+
+/// The largest provider the owner may give reaches the server whole: a longer line of the control
+/// pipe is dropped without an answer.
+#[tokio::test]
+async fn a_provider_with_the_most_models_fits_the_control_pipe() {
+    let profile = Profile::new("provider-big");
+    let tag = random_hex(6);
+    let settings = [("SUBAGENTS", "on"), ("MCP_PROVIDER_KEYS_TAG", tag.as_str())];
+    let mut s = profile.launch(T0, &settings, false).await;
+    let models: Vec<Value> = (0..32)
+        .map(|i| {
+            json!({ "name": format!("{i:0>100}"), "kinds": ["quick", "review", "writing"],
+                    "tools": false })
+        })
+        .collect();
+    let mut frame = set("big", "http://127.0.0.1:9/v1", &"k".repeat(2560));
+    frame["models"] = json!(models);
+    let added = s.control(frame).await;
+    assert_eq!(added["ok"], true, "{}", shown(&added));
+    let removed = s
+        .control(json!({ "type": "provider:remove", "id": "big" }))
+        .await;
+    assert_eq!(removed["ok"], true);
+    s.stop().await;
+}
