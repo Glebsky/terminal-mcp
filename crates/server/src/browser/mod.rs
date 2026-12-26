@@ -14,7 +14,11 @@ use crate::{
 use chromiumoxide::{
     Browser, Page,
     cdp::{
-        browser_protocol::target::{GetTargetsParams, TargetId},
+        browser_protocol::browser::BrowserContextId,
+        browser_protocol::target::{
+            CreateBrowserContextParams, CreateTargetParams, DisposeBrowserContextParams,
+            GetTargetsParams, TargetId, TargetInfo,
+        },
         js_protocol::runtime::EvaluateParams,
     },
     handler::{HandlerConfig, viewport::Viewport},
@@ -23,6 +27,7 @@ use futures::{StreamExt, future::join_all};
 use mcp_terminal_core::json::Json;
 use serde_json::{Map, Value};
 use std::{
+    collections::HashMap,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
@@ -80,6 +85,28 @@ struct Session {
     active: Option<TargetId>,
     /// Tabs in the order they became known, as the reference's `browser.pages()` lists them.
     order: Vec<TargetId>,
+    /// SPEC-021-rooms-2 FR-17: whose view of the browser `active`, `order` and `context` are now:
+    /// the token of a member of a room, or empty for everyone else.
+    scope: String,
+    /// The private context of a member (own cookies, storage and tabs); `None` for the shared view.
+    context: Option<BrowserContextId>,
+    /// The views that are not the current one.
+    parked: HashMap<String, Scope>,
+}
+
+/// What a member of a room has in the shared browser while another view is the current one.
+#[derive(Default)]
+struct Scope {
+    context: Option<BrowserContextId>,
+    active: Option<TargetId>,
+    order: Vec<TargetId>,
+}
+
+/// The view the call in hand works in; a session born during the call takes it.
+static WANTED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn wanted() -> String {
+    WANTED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 struct Tab {
@@ -162,7 +189,49 @@ impl Session {
             Mode::Connected => "connected",
         }
     }
+    /// FR-17: switches to the view of `key` (empty: the shared one); what the current view had is parked.
+    fn enter(&mut self, key: &str) {
+        if self.scope == key {
+            return;
+        }
+        let leaving = Scope {
+            context: self.context.take(),
+            active: self.active.take(),
+            order: std::mem::take(&mut self.order),
+        };
+        let before = std::mem::replace(&mut self.scope, key.to_owned());
+        self.parked.insert(before, leaving);
+        let coming = self.parked.remove(key).unwrap_or_default();
+        self.context = coming.context;
+        self.active = coming.active;
+        self.order = coming.order;
+    }
+    /// The private context of a member is made when it first needs it.
+    async fn context_ready(&mut self) -> Result<(), String> {
+        if !self.scope.is_empty() && self.context.is_none() {
+            let made = self
+                .browser
+                .execute(CreateBrowserContextParams::default())
+                .await
+                .map_err(err)?;
+            self.context = Some(made.result.browser_context_id);
+        }
+        Ok(())
+    }
+    /// Whether a tab belongs to the current view: a member sees the tabs of its own context, everyone
+    /// else the tabs that are in no member's context.
+    fn owns(&self, info: &TargetInfo) -> bool {
+        if self.scope.is_empty() {
+            !self
+                .parked
+                .values()
+                .any(|s| s.context.is_some() && s.context == info.browser_context_id)
+        } else {
+            self.context.is_some() && self.context == info.browser_context_id
+        }
+    }
     async fn tabs(&mut self) -> Result<Vec<Tab>, String> {
+        self.context_ready().await?;
         let infos = self
             .browser
             .execute(GetTargetsParams::default())
@@ -170,7 +239,10 @@ impl Session {
             .map_err(err)?
             .result
             .target_infos;
-        let pages: Vec<_> = infos.into_iter().filter(|t| t.r#type == "page").collect();
+        let pages: Vec<_> = infos
+            .into_iter()
+            .filter(|t| t.r#type == "page" && self.owns(t))
+            .collect();
         self.order
             .retain(|id| pages.iter().any(|p| &p.target_id == id));
         for page in &pages {
@@ -199,7 +271,19 @@ impl Session {
         }
     }
     async fn new_page(&mut self) -> Result<TargetId, String> {
-        let page = self.browser.new_page("about:blank").await.map_err(err)?;
+        self.context_ready().await?;
+        let page = match &self.context {
+            Some(context) => {
+                let target = CreateTargetParams::builder()
+                    .url("about:blank")
+                    .browser_context_id(context.clone())
+                    .build()
+                    .map_err(err)?;
+                self.browser.new_page(target).await
+            }
+            None => self.browser.new_page("about:blank").await,
+        }
+        .map_err(err)?;
         let id = page.target_id().clone();
         if !self.order.contains(&id) {
             self.order.push(id.clone());
@@ -250,7 +334,32 @@ impl Session {
     }
 }
 
-/// `close`: a launched browser is closed, an attached one only let go.
+/// FR-17: the seat of `owner` ended, or it closed its browser: its private context is disposed with its
+/// tabs, the tabs of the others and the browser stay.
+async fn drop_scope(session: &mut Session, owner: &str) {
+    session.enter("");
+    if let Some(scope) = session.parked.remove(owner)
+        && let Some(id) = scope.context
+    {
+        let _ = timeout(
+            Duration::from_secs(5),
+            session
+                .browser
+                .execute(DisposeBrowserContextParams::new(id)),
+        )
+        .await;
+    }
+}
+
+/// FR-17: the seat of `owner` ended (revoked, or its room closed, erased or expired).
+pub async fn release(owner: &str) {
+    let mut slot = SESSION.lock().await;
+    if let Some(session) = slot.as_mut() {
+        drop_scope(session, owner).await;
+    }
+}
+
+/// ``close``: a launched browser is closed, an attached one only let go.
 /// `close` of the reference. `files` is where it leaves its audit record; a browser that is already gone
 /// leaves none, as there.
 async fn close(slot: &mut Option<Session>, files: Option<&Files>) -> Fields {
@@ -374,6 +483,9 @@ async fn attach(
         headless: false,
         active: None,
         order: Vec::new(),
+        scope: wanted(),
+        context: None,
+        parked: HashMap::new(),
     });
     Ok(launched)
 }
@@ -432,6 +544,9 @@ async fn ensure_browser(
         headless,
         active: None,
         order: Vec::new(),
+        scope: wanted(),
+        context: None,
+        parked: HashMap::new(),
     });
     Ok(())
 }
@@ -817,23 +932,51 @@ pub async fn call(
     arguments: Option<&Map<String, Value>>,
     max_bytes: u64,
     cwd: &str,
+    owner: Option<&str>,
 ) -> Result<String, String> {
     let mask = |text: &str| files.workspace().mask(text);
     let refuse = |message: String| Json::Map(vec![("error", Json::Str(message))]).pretty(&mask);
     let mut input = Input::new(tool, arguments);
     let mut slot = SESSION.lock().await;
+    // FR-17: a member of a room works in its own context of the browser; everyone else in the shared one.
+    *WANTED.lock().unwrap_or_else(|e| e.into_inner()) = owner.unwrap_or_default().to_owned();
+    if let Some(session) = slot.as_mut() {
+        session.enter(owner.unwrap_or_default());
+    }
     let mut chosen: Option<String> = None;
     let outcome = match tool {
         OPEN => {
             let url = input.text("url").to_owned();
-            let headless = input.flag("headless");
+            let mut headless = input.flag("headless");
+            if owner.is_some()
+                && let Some(session) = slot.as_ref()
+            {
+                // A member never restarts the browser the others work in.
+                headless = session.headless;
+            }
             let edge = input.choice("browser", &["chrome", "edge"]) == 1;
             input.accept()?;
             open(&mut slot, files, &url, headless, edge).await
         }
         CLOSE => {
             input.accept()?;
-            Ok(close(&mut slot, Some(files)).await)
+            if let Some(who) = owner {
+                if let Some(session) = slot.as_mut() {
+                    drop_scope(session, who).await;
+                }
+                Ok(vec![
+                    ("closed", Json::Bool(true)),
+                    (
+                        "message",
+                        Json::Str(
+                            "Your tabs are closed. The browser stays open for the other members."
+                                .to_owned(),
+                        ),
+                    ),
+                ])
+            } else {
+                Ok(close(&mut slot, Some(files)).await)
+            }
         }
         CONNECT => {
             let endpoint = input.maybe("endpoint").map(str::to_owned);
@@ -841,15 +984,20 @@ pub async fn call(
             let edge = input.choice("browser", &["chrome", "edge"]) == 1;
             let wait = input.whole("timeout_ms", true, Some(120_000));
             input.accept()?;
-            connect(
-                &mut slot,
-                files,
-                endpoint.as_deref(),
-                launch_if_missing,
-                edge,
-                wait.unwrap_or(20_000),
-            )
-            .await
+            if owner.is_some() && slot.is_some() {
+                // The browser is attached already: a member gets the tabs of its own context.
+                list_tabs(&mut slot, files).await
+            } else {
+                connect(
+                    &mut slot,
+                    files,
+                    endpoint.as_deref(),
+                    launch_if_missing,
+                    edge,
+                    wait.unwrap_or(20_000),
+                )
+                .await
+            }
         }
         LIST_TABS => {
             input.accept()?;

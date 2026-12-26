@@ -2,7 +2,7 @@
 //! coordinator gave it in `room_assign`: relative paths, commands and background jobs start there;
 //! revoking a seat or closing the room stops only the jobs of the members it ends.
 //!
-//! The browser context of a member (FR-17) is not covered here: it needs a real browser.
+//! The browser context of a member (FR-17) is covered by the last test, which starts a real browser.
 //!
 //! Run: `cargo test --locked -p mcp-terminal-server --test swarm_context`.
 
@@ -328,5 +328,96 @@ async fn without_the_swarm_a_token_keeps_the_shared_folder() {
     let a = s.token("co-a").await;
     put(&mut s, &a, "plain.txt", "x").await.expect("a write");
     assert_eq!(read_file(&profile, "plain.txt").as_deref(), Some("x"));
+    s.stop().await;
+}
+
+/// AC13 (FR-17), the browser: members share one browser but not their tabs. What a member opens is
+/// listed to it alone; a member that closes its browser closes only its own tabs; a caller that is no
+/// member sees none of theirs.
+#[tokio::test]
+async fn members_share_one_browser_but_not_their_tabs() {
+    let profile = Profile::new("ctx-browser");
+    let page = |name: &str, title: &str| {
+        let path = profile.root.join(name);
+        std::fs::write(
+            &path,
+            format!("<html><head><title>{title}</title></head><body>x</body></html>"),
+        )
+        .unwrap();
+        url::Url::from_file_path(&path).unwrap().to_string()
+    };
+    let alpha = page("alpha.html", "tab-alpha-5d1e");
+    let beta = page("beta.html", "tab-beta-8a2c");
+    let mut s = profile.launch(T0, V2, false).await;
+    let coord = s.token("bx-coord").await;
+    let a = s.token("bx-a").await;
+    let b = s.token("bx-b").await;
+    let outsider = s.token("bx-out").await;
+    let (room, code_coord, roles) = s.open_phrases(GOAL, 2).await;
+    let _ = room;
+    join_all(
+        &mut s,
+        code_coord,
+        &coord,
+        &[(&a, &roles[0]), (&b, &roles[1])],
+    )
+    .await;
+
+    s.call(
+        &a,
+        "browser_open",
+        json!({ "url": alpha, "headless": true }),
+    )
+    .await
+    .expect("A opens its page");
+    s.call(&b, "browser_open", json!({ "url": beta, "headless": true }))
+        .await
+        .expect("B opens its page in the same browser");
+
+    let tabs_a = s
+        .call(&a, "browser_list_tabs", json!({}))
+        .await
+        .expect("A lists");
+    assert!(
+        tabs_a.contains("tab-alpha-5d1e") && !tabs_a.contains("tab-beta-8a2c"),
+        "A sees: {tabs_a}"
+    );
+    let tabs_b = s
+        .call(&b, "browser_list_tabs", json!({}))
+        .await
+        .expect("B lists");
+    assert!(
+        tabs_b.contains("tab-beta-8a2c") && !tabs_b.contains("tab-alpha-5d1e"),
+        "B sees: {tabs_b}"
+    );
+    let tabs_o = s
+        .call(&outsider, "browser_list_tabs", json!({}))
+        .await
+        .expect("the outsider lists");
+    assert!(
+        !tabs_o.contains("tab-alpha-5d1e") && !tabs_o.contains("tab-beta-8a2c"),
+        "a caller that is no member sees: {tabs_o}"
+    );
+
+    // A closes its browser: its tabs go, the tabs of B and the browser stay.
+    s.call(&a, "browser_close", json!({}))
+        .await
+        .expect("A closes");
+    let tabs_b = s
+        .call(&b, "browser_list_tabs", json!({}))
+        .await
+        .expect("B lists again");
+    assert!(
+        tabs_b.contains("tab-beta-8a2c"),
+        "B keeps its tab: {tabs_b}"
+    );
+    let tabs_a = s
+        .call(&a, "browser_list_tabs", json!({}))
+        .await
+        .expect("A lists again");
+    assert!(
+        !tabs_a.contains("tab-alpha-5d1e"),
+        "A's tab is gone: {tabs_a}"
+    );
     s.stop().await;
 }

@@ -1968,6 +1968,23 @@ impl Rooms {
             hook(token);
         }
     }
+    /// FR-17: whether `token` holds a seat in a room that is open: such a caller works in a private
+    /// browser context of its own.
+    pub fn is_member(&self, token: &str) -> bool {
+        if !self.on {
+            return false;
+        }
+        let inner = self.lock();
+        let Some(&subject) = inner.subjects.get(token) else {
+            return false;
+        };
+        inner.rooms.values().any(|entry| {
+            entry
+                .room
+                .seat_state(subject)
+                .is_some_and(|state| state != SeatState::Revoked)
+        })
+    }
     /// FR-17: the working directory of `token` while it is a member of a room that gave it a
     /// folder; `None` for everyone else, who share one.
     pub fn member_scope(&self, token: &str) -> Option<Arc<Mutex<String>>> {

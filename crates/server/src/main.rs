@@ -196,7 +196,14 @@ async fn run() -> Result<(), Failure> {
         let jobs = std::sync::Arc::new(jobs::Jobs::new(stop.clone()));
         // SPEC-021-rooms-2 FR-17: a seat that ends takes the background jobs of its token with it.
         let ending = jobs.clone();
-        rooms.on_release(move |token| ending.stop_owner(&format!("token:{token}")));
+        rooms.on_release(move |token| {
+            ending.stop_owner(&format!("token:{token}"));
+            // FR-17: the browser context of the seat goes with it.
+            let token = token.to_owned();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move { browser::release(&token).await });
+            }
+        });
         tools.with_jobs(jobs)
     } else {
         tools

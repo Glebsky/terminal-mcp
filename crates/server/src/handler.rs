@@ -284,6 +284,13 @@ impl NativeTools {
         }
     }
     /// The token of this call: the request's, or the one its legacy SSE session came in with.
+    /// SPEC-021-rooms-2 FR-17: the token of the caller while it holds a seat in a room, whose browser
+    /// tools then work in a context of their own.
+    fn member_owner(&self, context: &RequestContext<RoleServer>) -> Option<String> {
+        let rooms = self.rooms.as_ref()?;
+        let who = self.who(context).filter(|who| !who.legacy)?;
+        rooms.is_member(&who.id).then(|| who.id.clone())
+    }
     fn who(&self, context: &RequestContext<RoleServer>) -> Option<crate::access::Principal> {
         context
             .extensions
@@ -972,12 +979,14 @@ impl NativeTools {
                 return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
             }
             let cwd = held(&self.scope).clone();
+            let owner = self.member_owner(&context);
             let outcome = crate::browser::call(
                 &self.files,
                 name,
                 args.arguments.as_ref(),
                 self.limits.output,
                 &cwd,
+                owner.as_deref(),
             )
             .await;
             let block = |text: String| vec![ContentBlock::text(text)];
