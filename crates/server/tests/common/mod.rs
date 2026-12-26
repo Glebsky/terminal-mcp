@@ -319,13 +319,10 @@ impl Server {
         self.seq += 1;
         let id = format!("t{}", self.seq);
         frame["request_id"] = json!(id);
-        let kind = if frame["type"]
-            .as_str()
-            .is_some_and(|kind| kind.starts_with("token:"))
-        {
-            "token:result"
-        } else {
-            "room:result"
+        let kind = match frame["type"].as_str() {
+            Some(kind) if kind.starts_with("token:") => "token:result",
+            Some(kind) if kind.starts_with("history:") => "history:result",
+            _ => "room:result",
         };
         let mut line = frame.to_string();
         line.push('\n');

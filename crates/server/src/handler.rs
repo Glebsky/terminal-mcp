@@ -858,26 +858,31 @@ impl ServerHandler for NativeTools {
         args: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        // SPEC-021-rooms-2 FR-17: a member of a room that gave it a folder works in that folder.
+        // SPEC-021-rooms-2 FR-17: a member of a room works in the folder the room gave it, if it did,
+        // and what it changes is recorded in the history under a label of its own.
         if let Some(rooms) = &self.rooms
             && let Some(who) = self.who(&context).filter(|who| !who.legacy)
-            && let Some(scope) = rooms.member_scope(&who.id)
         {
-            return self.in_scope(scope).run_tool(args, context).await;
+            let scope = rooms.member_scope(&who.id);
+            if scope.is_some() || rooms.is_member(&who.id) {
+                let label: Arc<str> = format!("{}:member:{}", self.session, who.id).into();
+                return self.in_member(scope, label).run_tool(args, context).await;
+            }
         }
         self.run_tool(args, context).await
     }
 }
 
 impl NativeTools {
-    /// The same tools with `scope` as the working directory of every call.
-    fn in_scope(&self, scope: Arc<Mutex<String>>) -> Self {
+    /// The same tools for a member of a room: `scope`, when the room gave it a folder, is the working
+    /// directory of every call, and `session` is the label its changes carry in the history.
+    fn in_member(&self, scope: Option<Arc<Mutex<String>>>, session: Arc<str>) -> Self {
         Self {
             files: self.files.clone(),
             catalog: self.catalog.clone(),
-            scope: scope.clone(),
-            shared: scope,
-            session: self.session.clone(),
+            scope: scope.clone().unwrap_or_else(|| self.scope.clone()),
+            shared: scope.unwrap_or_else(|| self.shared.clone()),
+            session,
             access: self.access.clone(),
             principal: self.principal.clone(),
             rooms: self.rooms.clone(),

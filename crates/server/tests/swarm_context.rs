@@ -421,3 +421,42 @@ async fn members_share_one_browser_but_not_their_tabs() {
     );
     s.stop().await;
 }
+
+/// FR-17: what a member changes is recorded in the history under a label of its own, what a caller that
+/// is no member changes under the label of the process.
+#[tokio::test]
+async fn what_a_member_changes_is_recorded_under_its_own_label() {
+    let profile = Profile::new("ctx-history");
+    let mut s = profile
+        .launch(T0, &[("TOOLS_V2", "on"), ("HISTORY", "on")], false)
+        .await;
+    let coord = s.token("hx-coord").await;
+    let a = s.token("hx-a").await;
+    let outsider = s.token("hx-out").await;
+    let (_room, code_coord, roles) = s.open_phrases(GOAL, 1).await;
+    join_all(&mut s, code_coord, &coord, &[(&a, &roles[0])]).await;
+    put(&mut s, &a, "by-member.txt", "one")
+        .await
+        .expect("the member writes");
+    put(&mut s, &outsider, "by-outsider.txt", "two")
+        .await
+        .expect("the outsider writes");
+    let listed = s.control(json!({ "type": "history:list" })).await;
+    assert_eq!(listed["ok"], true, "{listed}");
+    let items = listed["items"].as_array().expect("a list").clone();
+    let session_of = |what: &str| {
+        items
+            .iter()
+            .find(|item| item.to_string().contains(what))
+            .map(|item| item["session"].as_str().unwrap_or_default().to_owned())
+            .unwrap_or_else(|| panic!("no record of {what} in {listed}"))
+    };
+    let member = session_of("by-member.txt");
+    let other = session_of("by-outsider.txt");
+    assert!(member.contains(&a.id), "the label of the member: {member}");
+    assert!(
+        !other.contains(&a.id) && !other.contains("member"),
+        "the outsider: {other}"
+    );
+    s.stop().await;
+}
