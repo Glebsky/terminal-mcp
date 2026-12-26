@@ -1,6 +1,7 @@
 //! The rig shared by the swarm tests: a throwaway profile, the server as a child process, the
 //! control pipe and the MCP calls of named tokens.
 #![allow(dead_code)]
+pub mod provider;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
