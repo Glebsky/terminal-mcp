@@ -284,3 +284,38 @@ async fn a_provider_with_the_most_models_fits_the_control_pipe() {
     assert_eq!(removed["ok"], true);
     s.stop().await;
 }
+
+/// SPEC-022 FR-3, FR-12: the limits of the owner and the spending are on the card of the room and
+/// survive a restart; without subagents the card has neither.
+#[tokio::test]
+async fn the_limits_of_a_room_are_on_its_card_and_survive_a_restart() {
+    let profile = Profile::new("spend");
+    let tag = random_hex(6);
+    let settings = [("SUBAGENTS", "on"), ("MCP_PROVIDER_KEYS_TAG", tag.as_str())];
+    let mut s = profile.launch(T0, &settings, false).await;
+    let (room, _, _) = s.open_phrases("spend", 1).await;
+    let list = json!({ "type": "room:list" });
+    let card = s.control(list.clone()).await["rooms"][0]["spend"].clone();
+    assert_eq!(card["calls"], 0);
+    assert_eq!(card["left"]["calls"], Value::Null, "no limit by default");
+    assert_eq!(card["workers_at_once"], 3);
+    let given =
+        json!({ "type": "room:limits", "room": room, "calls": 5, "tokens": 1000, "workers": 2 });
+    assert_eq!(s.control(given).await["ok"], true);
+    let wrong = json!({ "type": "room:limits", "room": room, "calls": -5 });
+    assert_eq!(s.control(wrong).await["error"], "INVALID");
+    s.stop().await;
+
+    let mut s = profile.launch(T0, &settings, false).await;
+    let card = s.control(list.clone()).await["rooms"][0]["spend"].clone();
+    assert_eq!(card["left"]["calls"], 5);
+    assert_eq!(card["limits"]["tokens"], 1000);
+    assert_eq!(card["workers_at_once"], 2);
+    s.stop().await;
+
+    let mut s = profile.launch(T0, &[], false).await;
+    assert!(s.control(list).await["rooms"][0].get("spend").is_none());
+    let off = json!({ "type": "room:limits", "room": room, "calls": 1 });
+    assert_eq!(s.control(off).await["error"], "OFF");
+    s.stop().await;
+}

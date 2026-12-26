@@ -1,6 +1,8 @@
 //! SPEC-022 AC12, AC13: consultations against the local simulator, on a clock of the test.
 use super::sim::{ProviderSim, Reply};
 use super::*;
+use crate::access::Access;
+use crate::room_store::{Loaded, Store};
 use mcp_terminal_core::route::PAUSE_MS;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,15 +13,48 @@ struct Desk {
     providers: Providers,
     clock: AtomicU64,
     ids: Vec<&'static str>,
+    rooms: Rooms,
+    room: u64,
+}
+
+/// The rooms of a test are kept nowhere.
+struct Nowhere;
+impl Store for Nowhere {
+    fn load(&self) -> Loaded {
+        Loaded {
+            rooms: Vec::new(),
+            last_room: 0,
+            invites: None,
+            unreadable: 0,
+        }
+    }
+    fn save(&self, _: u64, _: &Value) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn remove(&self, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn save_last(&self, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn save_invites(&self, _: &Value) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Desk {
     fn new(name: &str) -> Self {
         let tag = format!("consult-{name}-{}", std::process::id());
+        let rooms = Rooms::open(Access::off(), true, Box::new(Nowhere));
+        rooms.set_subagents(true);
+        let opened = rooms.command(&json!({ "type": "room:open", "goal": "g", "shared": true }));
+        assert_eq!(opened["ok"], true, "{opened}");
         Self {
             providers: Providers::open(None, Some(tag)),
             clock: AtomicU64::new(T),
             ids: Vec::new(),
+            room: opened["room"].as_u64().unwrap(),
+            rooms,
         }
     }
     fn give(&mut self, id: &'static str, url: &str, models: Value, rpm: u32) {
@@ -35,7 +70,25 @@ impl Desk {
     }
     async fn ask_within(&self, want: &Want, whole: Duration) -> Result<Answer, Refused> {
         let now = || self.clock.load(Ordering::SeqCst);
-        consult(&self.providers, want, "the task", &now, whole).await
+        let payer = Payer {
+            rooms: &self.rooms,
+            room: self.room,
+            worker: None,
+        };
+        consult(&self.providers, &payer, want, "the task", &now, whole).await
+    }
+    fn limits(&self, mut limits: Value) {
+        limits["type"] = json!("room:limits");
+        limits["room"] = json!(self.room);
+        let answer = self.rooms.command(&limits);
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+    /// The calls and the tokens the owner sees on the card of the room.
+    fn spent(&self) -> (u64, u64) {
+        let listed = self.rooms.command(&json!({ "type": "room:list" }));
+        let spend = &listed["rooms"][0]["spend"];
+        let n = |key: &str| spend[key].as_u64().expect("a number");
+        (n("calls"), n("tokens"))
     }
     fn listed(&self) -> Value {
         self.providers.command(&json!({ "type": "provider:list" }))
@@ -71,7 +124,7 @@ async fn a_429_goes_to_the_next_model_at_once_and_the_first_rests_45_seconds() {
         (answer.target.model.as_str(), answer.text.as_str()),
         ("b", "fine")
     );
-    assert_eq!(answer.tokens, Some(12));
+    assert_eq!(answer.tokens, 12);
     desk.clock.store(T + PAUSE_MS - 1, Ordering::SeqCst);
     desk.ask(&any).await.unwrap();
     desk.clock.store(T + PAUSE_MS, Ordering::SeqCst);
@@ -221,4 +274,94 @@ async fn a_404_of_one_model_leaves_the_others_and_the_hint_stays() {
     // A consultation without a refusal takes the hint away.
     desk.ask(&Want::default()).await.unwrap();
     assert!(desk.listed()["providers"][0].get("trouble").is_none());
+}
+
+/// AC3: without limits a hundred calls and more than 64,000 tokens pass.
+#[tokio::test]
+async fn without_limits_a_hundred_calls_pass_and_are_counted() {
+    let sim = ProviderSim::start().await;
+    sim.fallback(Reply::text("fine", 700));
+    let mut desk = Desk::new("free");
+    desk.give("s", &sim.url, json!(["a"]), 0);
+    for _ in 0..101 {
+        desk.ask(&Want::default()).await.expect("no limit");
+    }
+    assert_eq!(desk.spent(), (101, 70_700));
+    assert_eq!(sim.count(), 101);
+}
+
+/// AC3: on a limit nothing goes out, neither a first request nor the next attempt.
+#[tokio::test]
+async fn over_a_limit_nothing_goes_out() {
+    let sim = ProviderSim::start().await;
+    sim.fallback(Reply::text("fine", 400));
+    let mut desk = Desk::new("limit");
+    desk.give("s", &sim.url, json!(["a", "b"]), 0);
+    let any = Want::default();
+    let over = Err(Refused::Spend(spend::Refusal::Budget));
+    desk.limits(json!({ "tokens": 1000 }));
+    for _ in 0..3 {
+        desk.ask(&any).await.unwrap();
+    }
+    assert_eq!(desk.ask(&any).await, over);
+    assert_eq!(sim.count(), 3);
+    desk.limits(json!({ "calls": 5 }));
+    desk.ask(&any).await.unwrap();
+    // The last call is refused by the provider: the attempt on the second model is over the limit.
+    sim.script([Reply::Status(429)]);
+    assert_eq!(desk.ask(&any).await, over);
+    assert_eq!(desk.ask(&any).await, over);
+    assert_eq!(sim.count(), 5);
+    assert_eq!(desk.spent(), (5, 1600), "a refusal costs no tokens");
+    desk.limits(json!({}));
+    desk.ask(&any).await.expect("the owner took the limit away");
+}
+
+#[tokio::test]
+async fn what_was_not_sent_is_not_a_call_and_a_cut_request_is() {
+    let sim = ProviderSim::start().await;
+    sim.fallback(Reply::Slow {
+        text: "late".into(),
+        tokens: 1,
+        millis: 60_000,
+    });
+    let mut desk = Desk::new("cut");
+    let any = Want::default();
+    assert_eq!(desk.ask(&any).await, Err(Refused::NoService));
+    assert_eq!(desk.spent(), (0, 0));
+    desk.give("s", &sim.url, json!(["a"]), 0);
+    let cut = desk.ask_within(&any, Duration::from_millis(300)).await;
+    assert_eq!(cut, Err(Refused::NoService));
+    assert_eq!(desk.spent(), (1, estimate("the task")));
+    // The one who asked went away.
+    let gone = tokio::time::timeout(Duration::from_millis(300), desk.ask(&any)).await;
+    assert!(gone.is_err());
+    assert_eq!(desk.spent(), (2, 2 * estimate("the task")));
+}
+
+/// FR-3: an answer the provider did not count costs the estimate of both texts and meets the limit.
+#[tokio::test]
+async fn an_uncounted_answer_is_estimated() {
+    let sim = ProviderSim::start().await;
+    sim.fallback(Reply::text("an answer of some length", 0));
+    let mut desk = Desk::new("uncounted");
+    desk.give("s", &sim.url, json!(["a"]), 0);
+    desk.limits(json!({ "tokens": 8 }));
+    let answer = desk.ask(&Want::default()).await.unwrap();
+    assert_eq!(answer.tokens, 2 + 6);
+    assert_eq!(desk.spent(), (1, 8));
+    let over = desk.ask(&Want::default()).await;
+    assert_eq!(over, Err(Refused::Spend(spend::Refusal::Budget)));
+}
+
+#[tokio::test]
+async fn a_closed_room_spends_nothing() {
+    let sim = ProviderSim::start().await;
+    let mut desk = Desk::new("closed");
+    desk.give("s", &sim.url, json!(["a"]), 0);
+    desk.rooms
+        .command(&json!({ "type": "room:close", "room": desk.room }));
+    let got = desk.ask(&Want::default()).await;
+    assert_eq!(got, Err(Refused::Spend(spend::Refusal::Stopped)));
+    assert_eq!(sim.count(), 0);
 }

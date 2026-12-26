@@ -225,6 +225,16 @@ mod forwarded_frames {
     }
 
     #[test]
+    fn a_wrong_limit_of_a_room_is_never_dropped_in_silence() {
+        let frame = json!({
+            "type": "room:limits", "request_id": "r", "room": 2, "calls": 5, "worker_steps": -1
+        });
+        assert_eq!(Manager::history_frame(&frame).expect("forwarded"), frame);
+        let text = json!({ "type": "room:limits", "room": 2, "calls": "5" });
+        assert!(Manager::history_frame(&text).is_none());
+    }
+
+    #[test]
     fn roles_must_be_a_number_and_unknown_commands_do_not_pass() {
         let text = json!({ "type": "room:open", "request_id": "r2", "goal": "g", "roles": "3" });
         assert!(

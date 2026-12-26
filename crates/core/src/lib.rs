@@ -7,6 +7,7 @@ mod pattern;
 pub mod protect;
 pub mod route;
 pub mod search;
+pub mod spend;
 pub mod swarm;
 pub mod text;
 

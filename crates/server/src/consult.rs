@@ -7,10 +7,12 @@
 )]
 
 use crate::providers::Providers;
+use crate::rooms::Rooms;
 use mcp_terminal_core::route::{End, Refusal, Target, Want};
+use mcp_terminal_core::spend::{self, estimate};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// FR-3: the longest one request may take.
 pub const WHOLE: Duration = Duration::from_secs(120);
@@ -21,8 +23,8 @@ const BODY_MOST: usize = 1024 * 1024;
 pub struct Answer {
     pub target: Target,
     pub text: String,
-    /// What the provider counted, if it did.
-    pub tokens: Option<u64>,
+    /// What the provider counted, or an estimate by the length of both texts.
+    pub tokens: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +34,26 @@ pub enum Refused {
     NoService,
     /// Every service that fits rests or is out of its limit until this time (ms).
     Until(u64),
+    /// The room may not spend more (FR-3), or it is closed.
+    Spend(spend::Refusal),
+}
+
+/// FR-3: who pays for the requests: the consultant of a room (`worker` is `None`) or a worker.
+pub struct Payer<'a> {
+    pub rooms: &'a Rooms,
+    pub room: u64,
+    pub worker: Option<u64>,
+}
+impl Payer<'_> {
+    fn begin(&self) -> Result<(), Refused> {
+        self.rooms
+            .ledger(self.room, |l| l.begin(self.worker))
+            .unwrap_or(Err(spend::Refusal::Stopped))
+            .map_err(Refused::Spend)
+    }
+    fn cancel(&self) {
+        self.rooms.ledger(self.room, |l| l.cancel(self.worker));
+    }
 }
 
 /// The only place of a consultation; it is free again however the consultation ends.
@@ -42,18 +64,26 @@ impl Drop for Place<'_> {
     }
 }
 
-/// A request the router counted. A request that is dropped on its way ends as a failed one.
+/// A request the router and the room counted. One that is dropped on its way ends as a failed one
+/// and costs the estimate of its text: the provider may have read it.
 struct Sent<'a> {
     providers: &'a Providers,
     target: &'a Target,
     now: &'a (dyn Fn() -> u64 + Sync),
     end: End,
+    payer: &'a Payer<'a>,
+    tokens: u64,
+    since: Instant,
 }
 impl Drop for Sent<'_> {
     fn drop(&mut self) {
         self.providers
             .router()
             .end(self.target, self.end, (self.now)());
+        let ms = self.since.elapsed().as_millis() as u64;
+        self.payer.rooms.ledger(self.payer.room, |l| {
+            l.end(self.payer.worker, self.tokens, ms)
+        });
     }
 }
 
@@ -66,12 +96,15 @@ enum Fault {
     Key,
     /// 404: the address is wrong, or only the name of this model.
     Missing,
+    /// It was sent and no usable answer came: what the provider counted, if that is known.
+    Lost(Option<u64>),
     Other,
 }
 
 /// Asks one model for `text`. `now` is the clock (ms), `whole` the longest time of one request.
 pub async fn consult(
     providers: &Providers,
+    payer: &Payer<'_>,
     want: &Want,
     text: &str,
     now: &(dyn Fn() -> u64 + Sync),
@@ -86,18 +119,29 @@ pub async fn consult(
     // Services with a hint of this consultation: the answer of another model does not repair them.
     let mut hinted: Vec<String> = Vec::new();
     loop {
+        // The room first: a refusal of the router gives the call back, nothing was sent.
+        payer.begin()?;
         let chosen = providers
             .router()
             .begin(&services, answers_per_hour, want, &tried, now());
-        let target = chosen.map_err(|refusal| match refusal {
-            Refusal::NoService => Refused::NoService,
-            Refusal::Until(at) => Refused::Until(at),
-        })?;
+        let target = match chosen {
+            Ok(target) => target,
+            Err(refusal) => {
+                payer.cancel();
+                return Err(match refusal {
+                    Refusal::NoService => Refused::NoService,
+                    Refusal::Until(at) => Refused::Until(at),
+                });
+            }
+        };
         let mut sent = Sent {
             providers,
             target: &target,
             now,
             end: End::Failed,
+            payer,
+            tokens: estimate(text),
+            since: Instant::now(),
         };
         let body = json!({
             "model": target.model,
@@ -107,8 +151,14 @@ pub async fn consult(
             Some((base_url, key)) => post(&base_url, &key, &body, whole).await,
             None => Err(Fault::Other),
         };
+        // A refusal of the provider costs no tokens.
+        if matches!(&result, Err(fault) if !matches!(fault, Fault::Lost(_))) {
+            sent.tokens = 0;
+        }
         match result {
-            Ok((text, tokens)) => {
+            Ok((answer, counted)) => {
+                let tokens = counted.unwrap_or(sent.tokens + estimate(&answer));
+                sent.tokens = tokens;
                 sent.end = End::Answered;
                 drop(sent);
                 if !hinted.contains(&target.service) {
@@ -116,7 +166,7 @@ pub async fn consult(
                 }
                 return Ok(Answer {
                     target,
-                    text,
+                    text: answer,
                     tokens,
                 });
             }
@@ -132,6 +182,7 @@ pub async fn consult(
                 providers.trouble(&target.service, Some(hint));
                 hinted.push(target.service.clone());
             }
+            Err(Fault::Lost(counted)) => sent.tokens = counted.unwrap_or(sent.tokens),
             Err(Fault::Other) => {}
         }
         drop(sent);
@@ -163,7 +214,10 @@ async fn post(
         .body(body.to_string())
         .send()
         .await
-        .map_err(|_| Fault::Other)?;
+        .map_err(|e| match e.is_connect() {
+            true => Fault::Other,
+            false => Fault::Lost(None),
+        })?;
     let status = response.status();
     let mut bytes = Vec::new();
     let mut whole_body = true;
@@ -179,11 +233,13 @@ async fn post(
     if !status.is_success() {
         return Err(fault(status, &answer));
     }
+    // A count of 0 is no count: it would pass every limit of tokens.
+    let counted = answer["usage"]["total_tokens"].as_u64().filter(|n| *n > 0);
     let text = answer["choices"][0]["message"]["content"]
         .as_str()
         .filter(|t| whole_body && !t.trim().is_empty())
-        .ok_or(Fault::Other)?;
-    Ok((text.to_owned(), answer["usage"]["total_tokens"].as_u64()))
+        .ok_or(Fault::Lost(counted))?;
+    Ok((text.to_owned(), counted))
 }
 
 /// FR-14: what an error status means for the model and the service.

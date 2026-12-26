@@ -19,6 +19,7 @@ mod providers;
 mod room_store;
 mod rooms;
 mod settings;
+mod spend;
 mod terminal;
 mod tunnel;
 
@@ -181,6 +182,7 @@ async fn run() -> Result<(), Failure> {
         settings.gate.swarm,
         Box::new(room_store::Folder::new(room_store::default_dir())),
     ));
+    rooms.set_subagents(settings.gate.subagents);
     rooms.start_sweeper();
     // SPEC-021-rooms-4: the commands of the owner check every report; the rooms hear only how a check ended.
     rooms.on_check(checks::runner(

@@ -23,6 +23,7 @@ function modes() {
     config: (...a) => plain(m.config(...a)),
     canOpen: (...a) => m.canOpen(...a),
     roomLines: (...a) => plain(m.roomLines(...a)),
+    roomSpend: (...a) => m.roomSpend(...a),
     roomFrame: (...a) => plain(m.roomFrame(...a)),
     canInvite: (...a) => m.canInvite(...a),
     roomsStale: (...a) => m.roomsStale(...a),
@@ -114,6 +115,14 @@ test('the panel opens a room with one phrase for any number of chats: no limit u
   assert.equal(m.roomFrame('g', 'a,b,c,d,e,f,g,h,i', '', 'en').roles.length, 7, 'seven names at most');
   assert.equal(m.roomFrame('g', '', '', 'en', 'tok-1').coordinator, 'tok-1');
   assert.equal('coordinator' in m.roomFrame('g', '', '', 'en'), false, 'no coordinator token: the coordinator comes by phrase');
+});
+// SPEC-022 FR-3: the owner sees the spending and what is left on the card.
+test('a room card shows what the subagents spent and what is left, and nothing while they are off', () => {
+  const m = modes();
+  assert.equal(m.roomSpend({}, 'ru'), '');
+  const room = { spend: { calls: 5, tokens: 1200, steps: 0, ms: 12400, left: { calls: 0, tokens: null, steps: 7 } } };
+  assert.equal(m.roomSpend(room, 'ru'), 'Расход субагентов: вызовы 5 (осталось 0) · токены 1200 (без лимита) · шаги 0 (осталось 7) · время 12 с');
+  assert.equal(m.roomSpend(room, 'en'), 'Subagents spent: calls 5 (left 0) · tokens 1200 (no limit) · steps 0 (left 7) · time 12 s');
 });
 test('a room card lists the members, the free roles and the tasks in words, and the invitation needs live named tokens', () => {
   const m = modes();

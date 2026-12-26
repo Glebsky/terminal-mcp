@@ -402,6 +402,8 @@ Object.assign(RWORDS.ru, { sub: 'Чаты вместе работают над �
 Object.assign(RWORDS.en, { sub: 'Chats work together on one task', swarmHint: 'One chat hands out tasks, the others do them', subagentsHint: 'Helpers on API keys work on their own', tableHint: 'Chats agree with each other directly', advanced: 'More', advHint: 'Not needed to start: who is the coordinator, role names, limit of chats, check of the result.', checksLabel: 'Check of the result', checks: 'cargo test', checksHint: 'Commands, one per line. The server runs them after a report, so "done" is not taken on trust. May stay empty.', coordHint: 'Write the task here', membersHint: 'One phrase for all the other chats', showText: 'Show the text', hideText: 'Hide the text', phrasesMissing: 'The phrases of this room are not kept: it was opened before the update. Open a new one.', noTasks: 'No tasks yet. Write the task in the chat of the coordinator: it hands it to the members.', readReport: 'Read the report', acceptTip: 'Accept the result', closeTip: 'Close the room', revokeTip: 'Revoke the seat', chatsWord: 'Chats', closedPill: 'closed', phases: { assigned: 'assigned', received: 'in work', reported: 'report in', accepted: 'accepted' }, checkNames: { passed: 'check passed', failed: 'check failed', running: 'checking', not_run: 'not run' }, inviteTitle: 'Invite by a token', inviteHint: 'For chats with a named token. Plain chats only need the phrases.', handoffBad: 'Could not pass it on: the member did not mark this part of the report for passing, or the quote does not match it word for word.' });Object.assign(RWORDS.ru, { taskLabel: 'Задача сразу', taskPlaceholder: 'Задача сразу (необязательно): координатор получит её вместе с фразой и раздаст участникам по мере их входа', taskIntro: '\n\nЗадача от владельца (она уже у тебя, ждать её от человека не нужно): ', taskOutro: '\nРаздай её участникам через room_assign по мере их входа: сначала посмотри room_board, каждому вошедшему без задания дай часть. Пока заняты не все места, жди через room_wait и снова смотри доску. Если у задачи result: failed, прочитай reason: исправь задание и выдай заново новым номером или объясни владельцу, что мешает.', noModel: 'модель не указана', freeSeat: 'Место ждёт чат', chatName: 'Чат' });
 Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task right away (optional): the coordinator gets it with the phrase and hands it out as the members join', taskIntro: '\n\nTask from the owner (you already have it, do not wait for it from the human): ', taskOutro: '\nHand it to the members with room_assign as they join: read room_board first, give a part to every member that joined and has none. While not all seats are taken, wait with room_wait and read the board again.', noModel: 'model not given', freeSeat: 'Waiting for a chat', chatName: 'Chat' });Object.assign(RWORDS.ru, { taskLabel: 'Задача', taskPlaceholder: 'Что нужно сделать. Координатор получит это вместе с фразой и раздаст участникам по мере их входа', advHint: 'Не нужно для старта: задача, имена ролей, лимит чатов, проверка результата.', chatTitle: 'Переписка', chatHint: 'Что поручили, что сдали и что вы написали. Чат услышит вашу строку, когда будет в ожидании, и ответит сюда же.', chatEmpty: 'Пока тихо. Напишите кому-нибудь из чатов комнаты.', chatPlaceholder: 'Написать выбранному чату (Enter: отправить)', chatSend: 'Отправить', chatYou: 'Вы', chatNobody: 'В комнате пока нет чатов, кому можно написать.', chatAssign: 'задание', chatAck: 'принял задание', chatReport: 'отчёт по заданию', chatMore: 'Показать полностью', chatLess: 'Свернуть' });
 Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be done. The coordinator gets it with the phrase and hands it out as the members join', advHint: 'Not needed to start: the task, the names of the roles, the limit of chats, the check of the result.', chatTitle: 'Conversation', chatHint: 'What was assigned, what was handed in and what you wrote. A chat hears your line when it is waiting, and answers here.', chatEmpty: 'Quiet so far. Write to one of the chats of the room.', chatPlaceholder: 'Write to the chosen chat (Enter sends)', chatSend: 'Send', chatYou: 'You', chatNobody: 'No chat in the room yet to write to.', chatAssign: 'task', chatAck: 'took the task', chatReport: 'report on the task', chatMore: 'Show all', chatLess: 'Fold' });  var roomAuto = false;
+  Object.assign(RWORDS.en, { spend: 'Subagents spent', spendCalls: 'calls', spendTokens: 'tokens', spendSteps: 'steps', spendTime: 'time', spendSec: 's', spendLeft: 'left', spendFree: 'no limit' });
+  Object.assign(RWORDS.ru, { spend: 'Расход субагентов', spendCalls: 'вызовы', spendTokens: 'токены', spendSteps: 'шаги', spendTime: 'время', spendSec: 'с', spendLeft: 'осталось', spendFree: 'без лимита' });
   Object.assign(RWORDS.en, { autoAccept: 'Accept by itself when the check passes' });
   Object.assign(RWORDS.ru, { autoAccept: 'Принимать самому, если проверка пройдена' });
   Object.assign(RWORDS.en, { resultFailed: 'not done', advHint: 'Not needed to start: the task, role names, limit of chats.' });
@@ -481,13 +483,27 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       tasks: (room.tasks || []).map(function (t) { return '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase); })
     };
   }
+  // SPEC-022 FR-3: what the subagents of a room spent and what is left; empty while they are off.
+  function roomSpend(room, lang) {
+    var s = room && room.spend;
+    if (!s) return '';
+    var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
+    var part = function (word, key) {
+      var left = s.left && s.left[key];
+      return word + ' ' + s[key] + ' (' + (left == null ? w.spendFree : w.spendLeft + ' ' + left) + ')';
+    };
+    return w.spend + ': ' + [
+      part(w.spendCalls, 'calls'), part(w.spendTokens, 'tokens'), part(w.spendSteps, 'steps'),
+      w.spendTime + ' ' + Math.round((s.ms || 0) / 1000) + ' ' + w.spendSec
+    ].join(' · ');
+  }
   function roomsTip(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return w.title + ': ' + w.dockTip;
   }  function roomsHelp(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
-  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip } });
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip } });
   Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
   Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
   Object.assign(RWORDS.ru, { planTitle: 'План выполнения', planAfter: 'после', planEdit: 'Править шаг', planText: 'Текст шага', planTo: 'Исполнитель шага', planSave: 'Сохранить шаг', planStarted: 'Шаг уже начат: его нельзя править.', plan_todo: 'не начат', plan_doing: 'в работе', plan_done: 'готов', plan_failed: 'не выполнен', planReturns: 'возвратов', planStuck: 'Шаг вернулся три раза и сам больше не выдаётся: поправь его, и счёт начнётся заново.' });
@@ -1179,6 +1195,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       if (room.closed) rt.appendChild(pill(w.closedPill, 'grey'));
       else rt.appendChild(iconButton('power', w.closeTip, function () { roomDo({ type: 'room:close', room: room.room }); }, 'red'));
       card.appendChild(rt);
+      var spend = roomSpend(room, document.documentElement.lang);
+      if (spend) card.appendChild(muted(spend, 'margin-top:6px'));
 
       // phrases of the room: two lines, the text hidden by default
       var list = saved[String(room.room)];

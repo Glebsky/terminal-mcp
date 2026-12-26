@@ -11,6 +11,7 @@
 use crate::access::{Access, Principal};
 use crate::files::Noted;
 use crate::room_store::Store;
+use mcp_terminal_core::spend::Ledger;
 use mcp_terminal_core::swarm::{
     Approval, Error, GrantSnapshot, GrantState, Item, Origin, Phase, Plan, Room, SeatSnapshot,
     SeatState, Snapshot, Subject, Transfer, WorkId, WorkSnapshot,
@@ -18,6 +19,7 @@ use mcp_terminal_core::swarm::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
@@ -624,6 +626,8 @@ struct Entry {
     owner_msgs: Vec<OwnerMsg>,
     /// The state of the check of each reported task: running, passed, failed or not_run; kept on disk.
     check_state: BTreeMap<u64, String>,
+    /// SPEC-022 FR-3: what the subagents of the room spent and the limits of the owner; kept on disk.
+    spend: Ledger,
 }
 
 /// A task given with `after`: it goes to the model, and its text to the holder, when the tasks it
@@ -1396,6 +1400,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "roles": entry.roles.iter().map(|(n, p)| json!({ "name": n, "prompt": p })).collect::<Vec<_>>(),
         "seat_roles": entry.seat_roles.iter().map(|(t, r)| json!({ "token": t, "role": r })).collect::<Vec<_>>(),
         "plan": entry.plan_json(),
+        "spend": crate::spend::kept(&entry.spend),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -1792,6 +1797,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             roles,
             seat_roles,
             plan,
+            spend: crate::spend::unkept(&v["spend"])?,
         },
     ))
 }
@@ -1864,6 +1870,8 @@ fn parse_checks(raw: Option<&Value>) -> Result<Vec<String>, Value> {
 
 pub struct Rooms {
     on: bool,
+    /// SPEC-022 FR-1: without subagents the owner sees no spending and sets no limits.
+    subagents: AtomicBool,
     access: Arc<Access>,
     store: Box<dyn Store>,
     inner: Mutex<Inner>,
@@ -1889,6 +1897,7 @@ impl Rooms {
     pub fn open(access: Arc<Access>, on: bool, store: Box<dyn Store>) -> Self {
         let rooms = Self {
             on,
+            subagents: AtomicBool::new(false),
             access,
             store,
             inner: Mutex::new(Inner::default()),
@@ -1900,6 +1909,24 @@ impl Rooms {
             rooms.restore();
         }
         rooms
+    }
+    pub fn set_subagents(&self, on: bool) {
+        self.subagents.store(on, Ordering::Relaxed);
+    }
+    /// SPEC-022 FR-3: one change of the ledger of a room that is open; `None` without the room.
+    /// It is kept on disk at once, and the window is told; the waiting chats are not woken.
+    pub fn ledger<T>(&self, room: u64, change: impl FnOnce(&mut Ledger) -> T) -> Option<T> {
+        let mut inner = self.lock();
+        let entry = inner.rooms.get_mut(&room)?;
+        let before = entry.spend.clone();
+        let out = change(&mut entry.spend);
+        if entry.spend != before {
+            entry.touched = now_ms();
+            self.keep(&inner, room, "subagent");
+            drop(inner);
+            let _ = crate::control::emit(json!({ "type": "room:changed" }));
+        }
+        Some(out)
     }
     /// FR-17: `f` is told with the token whenever the seat of a token ends: revoked, or its room
     /// closed, erased or expired.
@@ -3385,7 +3412,7 @@ impl Rooms {
                                     .map_or("?".to_owned(), |m| m.name.clone())
                             }
                         };
-                        Some(json!({
+                        let mut card = json!({
                             "room": number,
                             "goal": entry.goal,
                             "closed": view.closed,
@@ -3407,7 +3434,11 @@ impl Rooms {
                                 "next": h.next.0, "source": h.source.0, "to": name(h.to),
                                 "state": grant(h.state),
                             })).collect::<Vec<_>>(),
-                        }))
+                        });
+                        if self.subagents.load(Ordering::Relaxed) {
+                            card["spend"] = crate::spend::shown(&entry.spend);
+                        }
+                        Some(card)
                     })
                     .collect();
                 json!({ "ok": true, "rooms": rooms })
@@ -3561,6 +3592,7 @@ impl Rooms {
                                                 checks,
                                                 auto_accept,
                                                 check_state: BTreeMap::new(),
+                                                spend: Ledger::default(),
                                             },
                                         );
                                         let phrase = phrase_for(&code, "coordinator", text("lang"));
@@ -3780,6 +3812,23 @@ impl Rooms {
                 }
                 Err(_) => fail("NOT_FOUND", "No such room"),
             },
+            "room:limits" if !self.subagents.load(Ordering::Relaxed) => {
+                fail("OFF", "Subagents are off (SUBAGENTS=off)")
+            }
+            "room:limits" => match inner.entry(room) {
+                Ok(entry) => {
+                    if crate::spend::limit(&mut entry.spend, frame) {
+                        notify = true;
+                        json!({ "ok": true, "room": room, "spend": crate::spend::shown(&entry.spend) })
+                    } else {
+                        fail(
+                            "INVALID",
+                            "A limit is a whole number, 0 for no limit; 1 to 8 workers at once",
+                        )
+                    }
+                }
+                Err(_) => fail("NOT_FOUND", "No such room"),
+            },
             "room:say" => match inner.entry(room) {
                 Ok(entry) => {
                     let line = text("text");
@@ -3963,6 +4012,7 @@ impl Rooms {
                     | "room:role"
                     | "room:seat"
                     | "room:step"
+                    | "room:limits"
             );
         if changed {
             let number = answer["room"].as_u64().unwrap_or(room);

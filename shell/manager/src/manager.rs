@@ -374,6 +374,7 @@ impl Manager {
             "room:role",
             "room:seat",
             "room:step",
+            "room:limits",
         ]
         .contains(&kind)
         {
@@ -404,6 +405,25 @@ impl Manager {
         }
         if let Some(limit) = frame["limit"].as_u64() {
             command["limit"] = json!(limit.min(500));
+        }
+        // SPEC-022 FR-3: the limits of a room. A missing limit is no limit, so a wrong one is passed on
+        // for the server to refuse, or stops here, and is never dropped in silence.
+        if kind == "room:limits" {
+            for key in [
+                "calls",
+                "tokens",
+                "steps",
+                "worker_calls",
+                "worker_tokens",
+                "worker_steps",
+                "workers",
+            ] {
+                match &frame[key] {
+                    Value::Null => {}
+                    Value::Number(number) => command[key] = json!(number),
+                    _ => return None,
+                }
+            }
         }
         // SPEC-021: room and task numbers; a room command's `id` is a task number.
         if let Some(review) = frame["review"].as_bool() {
