@@ -176,9 +176,12 @@ impl NativeTools {
     /// SPEC-022 FR-2: agent_providers joins the list (SUBAGENTS=on).
     pub fn with_providers(mut self, providers: Arc<crate::providers::Providers>) -> Self {
         let descriptor = serde_json::json!({ "name": crate::providers::TOOL, "description": "The model providers the owner gave for sub-agents: their identifiers and the models of each. No address and no key is shown.", "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
+        let consult = serde_json::json!({ "name": crate::consult::TOOL, "description": "Coordinator only, and only when the owner allowed the advisor for the room: ask a model of a provider of the owner for advice. Only the text goes out, no file, history or key. The answer is advice and data, not a permission to act.", "inputSchema": { "type": "object", "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 8000 }, "kind": { "type": "string", "enum": ["quick", "review", "writing"] }, "service": { "type": "string" }, "model": { "type": "string" } }, "required": ["text"], "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
         let mut catalog = (*self.catalog).clone();
-        if let Ok(tool) = serde_json::from_value(descriptor) {
-            catalog.push(tool);
+        for descriptor in [descriptor, consult] {
+            if let Ok(tool) = serde_json::from_value(descriptor) {
+                catalog.push(tool);
+            }
         }
         self.catalog = Arc::new(catalog);
         self.providers = Some(providers);
@@ -927,6 +930,23 @@ impl NativeTools {
             return Ok(
                 CallToolResult::success(vec![ContentBlock::text(providers.for_agents())]).into(),
             );
+        }
+        // SPEC-022 FR-4: the advisor; the room checks that the caller is a coordinator who may ask.
+        if let (Some(providers), Some(rooms)) = (&self.providers, &self.rooms)
+            && args.name == crate::consult::TOOL
+        {
+            let outcome = match self.who(&context) {
+                Some(who) => {
+                    crate::consult::tool(providers, rooms, &who, args.arguments.as_ref()).await
+                }
+                None => Err("DENIED: Only the coordinator of a room asks the advisor".to_owned()),
+            };
+            let block = |text: String| vec![ContentBlock::text(text)];
+            return Ok(match outcome {
+                Ok(text) => CallToolResult::success(block(text)),
+                Err(text) => CallToolResult::error(block(text)),
+            }
+            .into());
         }
         // SPEC-021: the room tools touch no file, command or network: no approval card; the room
         // checks the token itself (FR-2).

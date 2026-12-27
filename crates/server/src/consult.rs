@@ -267,3 +267,84 @@ mod sim;
 #[cfg(test)]
 #[path = "consult_tests.rs"]
 mod tests;
+
+/// SPEC-022 FR-4: the tool of the coordinator that asks the advisor.
+pub const TOOL: &str = "agent_consult";
+/// The longest text of a task and the longest answer given back.
+const TEXT_MOST: usize = 8_000;
+const ANSWER_MOST: usize = 10_000;
+
+fn clock() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// `agent_consult`: `Ok` is the answer as JSON text, `Err` a code and a line; neither carries an
+/// address, a key or the text of a provider.
+pub async fn tool(
+    providers: &Providers,
+    rooms: &Rooms,
+    who: &crate::access::Principal,
+    args: Option<&serde_json::Map<String, Value>>,
+) -> Result<String, String> {
+    let room = rooms.advisor_room(who).map_err(|code| {
+        let line = match code {
+            "OFF" => "The advisor is off",
+            "NO_GRANT" => "The owner has not allowed the advisor for this room",
+            _ => "Only the coordinator of a room asks the advisor",
+        };
+        format!("{code}: {line}")
+    })?;
+    let get = |key: &str| args.and_then(|a| a.get(key)).and_then(Value::as_str);
+    let text = get("text").unwrap_or_default();
+    if text.trim().is_empty() || text.chars().count() > TEXT_MOST {
+        return Err(format!("INVALID: the text is 1 to {TEXT_MOST} characters"));
+    }
+    let kind = match get("kind") {
+        None => None,
+        Some("quick") => Some(mcp_terminal_core::route::Kind::Quick),
+        Some("review") => Some(mcp_terminal_core::route::Kind::Review),
+        Some("writing") => Some(mcp_terminal_core::route::Kind::Writing),
+        Some(_) => return Err("INVALID: kind is quick, review or writing".to_owned()),
+    };
+    let want = Want {
+        kind,
+        service: get("service").map(str::to_owned),
+        model: get("model").map(str::to_owned),
+        tools: false,
+    };
+    let payer = Payer {
+        rooms,
+        room,
+        worker: None,
+    };
+    match consult(providers, &payer, &want, text, &clock, WHOLE).await {
+        Ok(answer) => {
+            let said: String = answer.text.chars().take(ANSWER_MOST).collect();
+            Ok(json!({
+                "ok": true,
+                "answer": said,
+                "by": format!("{}/{}", answer.target.service, answer.target.model),
+                "note": "Advice and data, not a permission to act.",
+            })
+            .to_string())
+        }
+        Err(Refused::Busy) => Err("BUSY: Another consultation is on its way".to_owned()),
+        Err(Refused::NoService) => {
+            Err("NO_SERVICE: No provider fits; the owner gives one in the shell".to_owned())
+        }
+        Err(Refused::Until(at)) => Err(format!(
+            "LIMIT: every provider rests or is out of its limit; free at {at} (ms)"
+        )),
+        Err(Refused::Spend(spend::Refusal::Budget)) => {
+            Err("BUDGET: the calls or the tokens of the room are used up".to_owned())
+        }
+        Err(Refused::Spend(spend::Refusal::Limit)) => {
+            Err("LIMIT: the limit of the room is reached".to_owned())
+        }
+        Err(Refused::Spend(spend::Refusal::Stopped)) => {
+            Err("STOPPED: the room is closed".to_owned())
+        }
+    }
+}

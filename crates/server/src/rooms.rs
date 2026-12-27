@@ -628,6 +628,8 @@ struct Entry {
     check_state: BTreeMap<u64, String>,
     /// SPEC-022 FR-3: what the subagents of the room spent and the limits of the owner; kept on disk.
     spend: Ledger,
+    /// SPEC-022 FR-4: the owner allowed the advisor (agent_consult) for this room; kept on disk.
+    advisor: bool,
 }
 
 /// A task given with `after`: it goes to the model, and its text to the holder, when the tasks it
@@ -1401,6 +1403,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "seat_roles": entry.seat_roles.iter().map(|(t, r)| json!({ "token": t, "role": r })).collect::<Vec<_>>(),
         "plan": entry.plan_json(),
         "spend": crate::spend::kept(&entry.spend),
+        "advisor": entry.advisor,
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -1798,6 +1801,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             seat_roles,
             plan,
             spend: crate::spend::unkept(&v["spend"])?,
+            advisor: v["advisor"].as_bool().unwrap_or(false),
         },
     ))
 }
@@ -1872,6 +1876,8 @@ pub struct Rooms {
     on: bool,
     /// SPEC-022 FR-1: without subagents the owner sees no spending and sets no limits.
     subagents: AtomicBool,
+    /// SPEC-022 FR-17: the setting Subagents by API is Disabled: no new request of an advisor.
+    advisor_off: AtomicBool,
     access: Arc<Access>,
     store: Box<dyn Store>,
     inner: Mutex<Inner>,
@@ -1898,6 +1904,7 @@ impl Rooms {
         let rooms = Self {
             on,
             subagents: AtomicBool::new(false),
+            advisor_off: AtomicBool::new(false),
             access,
             store,
             inner: Mutex::new(Inner::default()),
@@ -1909,6 +1916,29 @@ impl Rooms {
             rooms.restore();
         }
         rooms
+    }
+    /// SPEC-022 FR-4, FR-17: the room whose coordinator `who` is and which the owner allowed to ask
+    /// the advisor; otherwise the code of the refusal.
+    pub fn advisor_room(&self, who: &Principal) -> Result<u64, &'static str> {
+        if !self.subagents.load(Ordering::Relaxed) || self.advisor_off.load(Ordering::Relaxed) {
+            return Err("OFF");
+        }
+        let mut inner = self.lock();
+        let actor = inner.subject(&who.id);
+        let Some((number, entry)) = inner.rooms.iter().find(|(_, e)| {
+            e.room
+                .seat_state(actor)
+                .is_some_and(|state| state != SeatState::Revoked)
+        }) else {
+            return Err("DENIED");
+        };
+        if entry.coordinator != actor {
+            return Err("DENIED");
+        }
+        if !entry.advisor {
+            return Err("NO_GRANT");
+        }
+        Ok(*number)
     }
     pub fn set_subagents(&self, on: bool) {
         self.subagents.store(on, Ordering::Relaxed);
@@ -3437,6 +3467,7 @@ impl Rooms {
                         });
                         if self.subagents.load(Ordering::Relaxed) {
                             card["spend"] = crate::spend::shown(&entry.spend);
+                            card["advisor"] = json!(entry.advisor);
                         }
                         Some(card)
                     })
@@ -3593,6 +3624,7 @@ impl Rooms {
                                                 auto_accept,
                                                 check_state: BTreeMap::new(),
                                                 spend: Ledger::default(),
+                                                advisor: false,
                                             },
                                         );
                                         let phrase = phrase_for(&code, "coordinator", text("lang"));
@@ -3812,6 +3844,29 @@ impl Rooms {
                 }
                 Err(_) => fail("NOT_FOUND", "No such room"),
             },
+            "room:advisor" | "room:advisor_mode" if !self.subagents.load(Ordering::Relaxed) => {
+                fail("OFF", "Subagents are off (SUBAGENTS=off)")
+            }
+            "room:advisor_mode" => match frame.get("mode").and_then(Value::as_str) {
+                Some(mode @ ("allowed" | "off")) => {
+                    self.advisor_off.store(mode == "off", Ordering::Relaxed);
+                    json!({ "ok": true, "mode": mode })
+                }
+                _ => fail("INVALID", "The mode is allowed or off"),
+            },
+            "room:advisor" => match (
+                inner.entry(room),
+                frame.get("grant").and_then(Value::as_bool),
+            ) {
+                (Ok(entry), Some(grant)) => {
+                    entry.advisor = grant;
+                    notify = true;
+                    json!({ "ok": true, "room": room, "advisor": grant })
+                }
+                (Ok(_), None) => fail("INVALID", "grant is true or false"),
+                (Err(_), _) => fail("NOT_FOUND", "No such room"),
+            },
+
             "room:limits" if !self.subagents.load(Ordering::Relaxed) => {
                 fail("OFF", "Subagents are off (SUBAGENTS=off)")
             }
