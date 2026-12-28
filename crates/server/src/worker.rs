@@ -45,12 +45,18 @@ pub enum Outcome {
 }
 
 /// What the loop tells to whoever watches it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The turn the worker is on now.
     Step(u64),
     /// Waiting for a service until this time (FR-20), or no longer waiting.
     Waiting(Option<u64>),
+    /// A request of the worker was answered: by which provider and model, and for how many tokens.
+    Call {
+        service: String,
+        model: String,
+        tokens: u64,
+    },
 }
 
 pub struct Job<'a> {
@@ -137,6 +143,11 @@ pub async fn run(
         };
         let turn = match turn {
             Ok(turn) => {
+                tell(Event::Call {
+                    service: turn.target.service.clone(),
+                    model: turn.target.model.clone(),
+                    tokens: turn.tokens,
+                });
                 looked = false;
                 if waiting {
                     waiting = false;

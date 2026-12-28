@@ -191,13 +191,18 @@ impl NativeTools {
         }
         self.catalog = Arc::new(catalog);
         self.workers = self.rooms.as_ref().map(|rooms| {
-            Arc::new(crate::workers::Workers::new(
-                providers.clone(),
-                rooms.clone(),
-                self.files.clone(),
-                self.approvals.clone(),
-                self.limits,
-            ))
+            Arc::new(
+                crate::workers::Workers::new(
+                    providers.clone(),
+                    rooms.clone(),
+                    self.files.clone(),
+                    self.approvals.clone(),
+                    self.limits,
+                )
+                .with_file(
+                    crate::providers::default_file().map(|p| p.with_file_name("workers.json")),
+                ),
+            )
         });
         self.providers = Some(providers);
         self

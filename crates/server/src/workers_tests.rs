@@ -68,7 +68,7 @@ impl Desk {
             Workspace::new(&base, "", &[]),
             paths::join(&base, "home"),
             "",
-            "",
+            &paths::join(&base, "audit.log"),
             "",
             1 << 20,
         )
@@ -317,4 +317,90 @@ async fn a_stopped_worker_is_not_made_done_by_a_late_end() {
     assert_eq!(seen["state"], "stopped", "{seen}");
     assert!(seen.get("report").is_none(), "{seen}");
     desk.stop(worker).await;
+}
+
+/// AC10 (FR-12): after a restart of the server a worker that was running is stopped, not run again;
+/// a worker that had ended stays as it ended, with its report.
+#[tokio::test]
+async fn after_a_restart_a_running_worker_is_stopped_and_an_ended_one_stays() {
+    let sim = ProviderSim::start().await;
+    sim.script([
+        Reply::text("fine", 5),
+        Reply::Slow {
+            text: "late".to_owned(),
+            tokens: 5,
+            millis: 10_000,
+        },
+    ]);
+    let mut desk = Desk::new("restart", &sim, Access::Read);
+    let file = std::env::temp_dir().join(format!("mcp-ws-{}-restart.json", std::process::id()));
+    let _ = fs::remove_file(&file);
+    desk.workers = desk.workers.clone().with_file(Some(file.clone()));
+    let first = desk.start("one").unwrap();
+    assert_eq!(desk.status(first, 20).await["state"], "done");
+    let second_grant = desk.give(Access::Read);
+    let second = desk.start_with(second_grant, "two").unwrap();
+    until_asked(&sim, 2).await;
+
+    let again = Workers::new(
+        desk.providers.clone(),
+        desk.rooms.clone(),
+        desk.workers.files.clone(),
+        Approvals::off(),
+        desk.workers.limits,
+    )
+    .with_file(Some(file.clone()));
+    let seen = |worker: u64| again.view(desk.room, worker).unwrap();
+    let kept = seen(first);
+    assert_eq!(kept["state"], "done", "{kept}");
+    assert_eq!(kept["report"], "fine");
+    let stopped = seen(second);
+    assert_eq!(stopped["state"], "stopped", "{stopped}");
+    assert_eq!(stopped["reason"], "restart");
+    assert!(stopped.get("report").is_none(), "{stopped}");
+    desk.stop(second).await;
+    let _ = fs::remove_file(&file);
+}
+
+/// FR-11, AC10: the journal tells that a worker started, each step, each answered call (provider,
+/// model, tokens) and how it ended, and holds no task, no report and no key.
+#[tokio::test]
+async fn the_journal_has_the_steps_and_the_end_and_no_text_and_no_key() {
+    let sim = ProviderSim::start().await;
+    sim.script([
+        Reply::tool("list_files", json!({}), 20),
+        Reply::text("REPORT-SECRET-WORDS", 10),
+    ]);
+    let desk = Desk::new("journal", &sim, Access::Read);
+    let worker = desk.start("TASK-SECRET-WORDS").unwrap();
+    assert_eq!(desk.status(worker, 20).await["state"], "done");
+    let journal = desk.text("audit.log");
+    for action in ["WORKER_START", "WORKER_STEP", "PROVIDER_CALL", "WORKER_END"] {
+        let line = format!("\"action\":\"{action}\"");
+        assert!(journal.contains(&line), "no {action} in {journal}");
+    }
+    assert_eq!(journal.matches("WORKER_STEP").count(), 2, "{journal}");
+    assert_eq!(journal.matches("PROVIDER_CALL").count(), 2, "{journal}");
+    assert!(journal.contains("\"model\":\"m\""), "{journal}");
+    assert!(journal.contains("\"tokens\":20"), "{journal}");
+    assert!(journal.contains("\"state\":\"done\""), "{journal}");
+    for secret in ["TASK-SECRET-WORDS", "REPORT-SECRET-WORDS", "sk-w"] {
+        assert!(!journal.contains(secret), "{secret} is in {journal}");
+    }
+}
+
+/// The records of a room that is gone are dropped, those of a room that is there are read.
+#[tokio::test]
+async fn the_kept_workers_of_a_room_that_is_gone_are_dropped() {
+    let sim = ProviderSim::start().await;
+    let desk = Desk::new("gone", &sim, Access::Read);
+    let file = std::env::temp_dir().join(format!("mcp-ws-{}-gone.json", std::process::id()));
+    let record = |room: u64| json!({ "room": room, "worker": 5, "grant": 1, "state": "done", "report": "x", "steps": 1 });
+    let kept = Value::Array(vec![record(desk.room), record(987_654)]);
+    fs::write(&file, kept.to_string()).unwrap();
+    let again = desk.workers.clone().with_file(Some(file.clone()));
+    assert_eq!(again.view(desk.room, 5).unwrap()["report"], "x");
+    let gone = again.view(987_654, 5).unwrap_err();
+    assert!(gone.starts_with("NOT_FOUND"), "{gone}");
+    let _ = fs::remove_file(&file);
 }

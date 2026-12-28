@@ -6,7 +6,7 @@
 
 use crate::access::Principal;
 use crate::approval::Approvals;
-use crate::files::Files;
+use crate::files::{Files, audit::Noted};
 use crate::providers::Providers;
 use crate::rooms::Rooms;
 use crate::terminal;
@@ -17,6 +17,7 @@ use crate::worker_shell::WorkerShell;
 use mcp_terminal_core::route::Want;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
@@ -90,6 +91,9 @@ pub struct Workers {
     limits: terminal::Limits,
     table: Table,
     time_ms: u64,
+    /// FR-12: where the workers are kept, and a lock so that two writes do not mix.
+    file: Option<PathBuf>,
+    saving: Arc<Mutex<()>>,
 }
 
 fn unix_ms() -> u64 {
@@ -118,9 +122,49 @@ impl Workers {
             limits,
             table: Arc::new(Mutex::new(BTreeMap::new())),
             time_ms: TIME_MOST_MS,
+            file: None,
+            saving: Arc::new(Mutex::new(())),
         }
     }
 
+    /// FR-12: the workers are kept in this file, apart from the report of nothing else. A worker that was
+    /// running when the server stopped is `stopped` now (reason restart), and the records of rooms
+    /// that are gone are dropped.
+    pub fn with_file(mut self, file: Option<PathBuf>) -> Self {
+        if let Some(path) = &file {
+            let loaded = load(path, &self.rooms);
+            *self.table() = loaded;
+        }
+        self.file = file;
+        self
+    }
+
+    /// FR-11: a line of the journal, with no text of a request or of an answer, no key and no file.
+    fn note(&self, action: &str, details: &[(&str, Noted<'_>)]) {
+        self.files.audit(action, details);
+    }
+
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let _one = self.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let records: Vec<Value> = self
+            .table()
+            .iter()
+            .map(|((room, worker), slot)| {
+                let mut record = slot.view(*worker);
+                record["room"] = json!(room);
+                record["grant"] = json!(slot.grant);
+                record
+            })
+            .collect();
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let temp = file.with_extension("tmp");
+        if std::fs::write(&temp, Value::Array(records).to_string()).is_ok() {
+            let _ = std::fs::rename(&temp, file);
+        }
+    }
     /// A shorter time of work, for the tests.
     #[cfg(test)]
     pub fn with_time(mut self, time_ms: u64) -> Self {
@@ -184,6 +228,17 @@ impl Workers {
             );
             worker
         };
+        self.note(
+            "WORKER_START",
+            &[
+                ("room", Noted::Count(room)),
+                ("worker", Noted::Count(worker)),
+                ("grant", Noted::Count(id)),
+                ("service", Noted::Text(&grant.service)),
+                ("model", Noted::Text(&grant.model)),
+            ],
+        );
+        self.save();
         let this = self.clone();
         tokio::spawn(async move {
             let label = format!("worker:{room}:{worker}");
@@ -212,14 +267,44 @@ impl Workers {
                 model: Some(grant.model.clone()),
                 tools: true,
             };
-            let seen = this.table.clone();
+            let watcher = this.clone();
             let observe = move |event: Event| {
-                let mut table = seen.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(slot) = table.get_mut(&(room, worker)) {
-                    match event {
-                        Event::Step(n) => slot.steps = n,
-                        Event::Waiting(until) => slot.waiting = until,
+                {
+                    let mut table = watcher.table();
+                    if let Some(slot) = table.get_mut(&(room, worker)) {
+                        match &event {
+                            Event::Step(n) => slot.steps = *n,
+                            Event::Waiting(until) => slot.waiting = *until,
+                            Event::Call { .. } => {}
+                        }
                     }
+                }
+                let (room_n, worker_n) = (Noted::Count(room), Noted::Count(worker));
+                match &event {
+                    Event::Step(n) => watcher.note(
+                        "WORKER_STEP",
+                        &[
+                            ("room", room_n),
+                            ("worker", worker_n),
+                            ("step", Noted::Count(*n)),
+                        ],
+                    ),
+                    Event::Call {
+                        service,
+                        model,
+                        tokens,
+                    } => watcher.note(
+                        "PROVIDER_CALL",
+                        &[
+                            ("room", room_n),
+                            ("worker", worker_n),
+                            ("provider", Noted::Text(service)),
+                            ("model", Noted::Text(model)),
+                            ("tokens", Noted::Count(*tokens)),
+                            ("result", Noted::Text("ok")),
+                        ],
+                    ),
+                    Event::Waiting(_) => {}
                 }
             };
             let job = Job {
@@ -260,6 +345,25 @@ impl Workers {
             slot.waiting = None;
         }
         self.rooms.ledger(room, |l| l.stop(worker));
+        self.ended(room, worker);
+    }
+
+    /// FR-11: the end of a worker is journaled (what it ended as, no report) and kept.
+    fn ended(&self, room: u64, worker: u64) {
+        if let Ok(view) = self.view(room, worker) {
+            let state = view["state"].as_str().unwrap_or_default();
+            let reason = view["reason"].as_str().unwrap_or_default();
+            self.note(
+                "WORKER_END",
+                &[
+                    ("room", Noted::Count(room)),
+                    ("worker", Noted::Count(worker)),
+                    ("state", Noted::Text(state)),
+                    ("reason", Noted::Text(reason)),
+                ],
+            );
+        }
+        self.save();
     }
 
     fn view(&self, room: u64, worker: u64) -> Result<Value, String> {
@@ -304,12 +408,17 @@ impl Workers {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         // A worker that does not answer in time is stopped for the room all the same.
-        if let Some(slot) = self.table().get_mut(&(room, worker))
-            && slot.state == State::Running
-        {
-            slot.state = State::Stopped;
-            slot.waiting = None;
+        let forced = match self.table().get_mut(&(room, worker)) {
+            Some(slot) if slot.state == State::Running => {
+                slot.state = State::Stopped;
+                slot.waiting = None;
+                true
+            }
+            _ => false,
+        };
+        if forced {
             self.rooms.ledger(room, |l| l.stop(worker));
+            self.ended(room, worker);
         }
         Ok(self.view(room, worker)?.to_string())
     }
@@ -336,6 +445,53 @@ pub async fn tool(
         "stop" => workers.stop(room, &asked).await,
         _ => Err("INVALID: action is start, status or stop".to_owned()),
     }
+}
+
+/// The workers kept in a file; one that was running is stopped, as the server does not run it any more.
+fn load(file: &Path, rooms: &Rooms) -> BTreeMap<(u64, u64), Slot> {
+    let mut table = BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return table;
+    };
+    let Ok(Value::Array(records)) = serde_json::from_str::<Value>(&text) else {
+        return table;
+    };
+    for record in records {
+        let (Some(room), Some(worker), Some(grant)) = (
+            record["room"].as_u64(),
+            record["worker"].as_u64(),
+            record["grant"].as_u64(),
+        ) else {
+            continue;
+        };
+        if rooms.ledger(room, |_| ()).is_none() {
+            continue;
+        }
+        let word = record["state"].as_str().unwrap_or_default();
+        let state = match word {
+            "done" => State::Done,
+            "limit" => State::Limit,
+            "error" => State::Error,
+            _ => State::Stopped,
+        };
+        let reason = match word {
+            "running" => Some("restart".to_owned()),
+            _ => record["reason"].as_str().map(str::to_owned),
+        };
+        table.insert(
+            (room, worker),
+            Slot {
+                grant,
+                state,
+                reason,
+                report: record["report"].as_str().map(str::to_owned),
+                steps: record["steps"].as_u64().unwrap_or(0),
+                waiting: None,
+                cancel: CancellationToken::new(),
+            },
+        );
+    }
+    table
 }
 
 #[cfg(test)]

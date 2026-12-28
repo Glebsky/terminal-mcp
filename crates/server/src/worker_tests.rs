@@ -356,10 +356,10 @@ async fn a_service_that_rests_makes_a_worker_wait_and_not_fail() {
     let events = std::sync::Mutex::new(Vec::new());
     // The waiting costs the time the service rests, in one jump of the clock.
     let observe = |event: Event| {
-        events.lock().unwrap().push(event);
         if let Event::Waiting(Some(at)) = event {
             clock.fetch_max(at, Ordering::SeqCst);
         }
+        events.lock().unwrap().push(event);
     };
     let out = desk
         .run_with(

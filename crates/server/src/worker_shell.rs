@@ -2,10 +2,7 @@
 //! command on the list of the owner runs at once; one with a chain, a redirection or a substitution
 //! is refused; any other waits for the owner on a card of SPEC-013 with its own risk, and nobody to
 //! answer (no shell, approvals off) is a refusal, never a yes. Only the level full has a shell.
-#![cfg_attr(
-    not(test),
-    allow(dead_code)
-)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::approval::{Approvals, Risk};
 use crate::command_risk;

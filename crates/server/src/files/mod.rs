@@ -9,7 +9,7 @@
 //! `resolve` judges a path, `held` opens it and says where it is, `error` words a refusal and `audit`
 //! leaves the trace for the owner. Each of `stat`, `list`, `read` and `search` answers one tool, and
 //! `write` and `tree` answer the tools that change files.
-mod audit;
+pub(crate) mod audit;
 pub mod history;
 pub use audit::Noted;
 mod error;

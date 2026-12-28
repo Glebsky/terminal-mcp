@@ -3,10 +3,7 @@
 //! (headless), in a context of its own with nothing of the owner in it. Any other address is refused
 //! with URL_DENIED and no card, before the browser is touched; a page that ends up at such an address
 //! (a redirect, a script) is sent to a blank page and its text is not given.
-#![cfg_attr(
-    not(test),
-    allow(dead_code)
-)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::browser::{self, CLOSE, GET_CONTENT, LIST_TABS, NAVIGATE, OPEN};
 use crate::files::Files;
