@@ -1890,8 +1890,14 @@ pub struct Rooms {
     released: Mutex<Option<Released>>,
     /// SPEC-021-rooms-4 FR-2: told with every report that has checks to run.
     checker: Mutex<Option<Checker>>,
+    /// SPEC-022 task 12: the workers of each room as the panel shows them; told by the table of workers.
+    workers_shown: Mutex<BTreeMap<u64, Value>>,
+    /// SPEC-022 task 12: stops a worker for the owner; set by the table of workers.
+    worker_stop: Mutex<Option<WorkerStop>>,
 }
 
+/// Stops the worker of a room; says whether there is such a worker.
+pub type WorkerStop = Box<dyn Fn(u64, u64) -> bool + Send + Sync>;
 fn fail(code: &str, message: &str) -> Value {
     json!({ "ok": false, "error": code, "message": message })
 }
@@ -1915,6 +1921,8 @@ impl Rooms {
             wake: Notify::new(),
             released: Mutex::new(None),
             checker: Mutex::new(None),
+            workers_shown: Mutex::new(BTreeMap::new()),
+            worker_stop: Mutex::new(None),
         };
         if on {
             rooms.restore();
@@ -1992,6 +2000,34 @@ impl Rooms {
     pub fn set_subagents(&self, on: bool) {
         self.subagents.store(on, Ordering::Relaxed);
     }
+    /// SPEC-022 task 12: the workers of a room as the panel shows them; the card tells when they change.
+    pub fn show_workers(&self, room: u64, view: Value) {
+        let changed = {
+            let mut shown = self.workers_shown.lock().unwrap_or_else(|e| e.into_inner());
+            let empty = view.as_array().is_some_and(Vec::is_empty);
+            match empty {
+                true => shown.remove(&room).is_some(),
+                false => shown
+                    .insert(room, view.clone())
+                    .is_none_or(|before| before != view),
+            }
+        };
+        if changed {
+            let _ = crate::control::emit(json!({ "type": "room:changed" }));
+        }
+    }
+
+    /// SPEC-022 task 12: the table of workers tells how to stop one of them.
+    pub fn on_worker_stop(&self, stop: WorkerStop) {
+        *self.worker_stop.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop);
+    }
+
+    /// SPEC-022 task 12: the owner stops a worker; false when there is no such worker.
+    pub fn stop_worker(&self, room: u64, worker: u64) -> bool {
+        let stop = self.worker_stop.lock().unwrap_or_else(|e| e.into_inner());
+        stop.as_ref().is_some_and(|stop| stop(room, worker))
+    }
+
     /// SPEC-022 FR-3: one change of the ledger of a room that is open; `None` without the room.
     /// It is kept on disk at once, and the window is told; the waiting chats are not woken.
     pub fn ledger<T>(&self, room: u64, change: impl FnOnce(&mut Ledger) -> T) -> Option<T> {
@@ -3517,6 +3553,10 @@ impl Rooms {
                         });
                         if self.subagents.load(Ordering::Relaxed) {
                             card["spend"] = crate::spend::shown(&entry.spend);
+                            let id = card["room"].as_u64().unwrap_or(0);
+                            if let Some(workers) = self.workers_shown.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
+                                card["workers"] = workers.clone();
+                            }
                             card["advisor"] = json!(entry.advisor);
                         }
                         Some(card)

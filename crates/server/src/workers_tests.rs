@@ -404,3 +404,66 @@ async fn the_kept_workers_of_a_room_that_is_gone_are_dropped() {
     assert!(gone.starts_with("NOT_FOUND"), "{gone}");
     let _ = fs::remove_file(&file);
 }
+
+/// Task 12: the panel sees the table of workers on the card of the room, and the owner stops a worker
+/// by a frame (`room:worker_stop`); a worker that is not there is NOT_FOUND.
+#[tokio::test]
+async fn the_panel_sees_the_workers_and_the_owner_stops_one_by_a_frame() {
+    let sim = ProviderSim::start().await;
+    sim.script([Reply::Slow {
+        text: "late".to_owned(),
+        tokens: 5,
+        millis: 10_000,
+    }]);
+    let desk = Desk::new("panel", &sim, Access::Read);
+    desk.workers.register();
+    let worker = desk.start("wait").unwrap();
+    until_asked(&sim, 1).await;
+    let card = || desk.rooms.command(&json!({ "type": "room:list" }))["rooms"][0].clone();
+    let shown = card()["workers"][0].clone();
+    assert_eq!(shown["worker"], worker, "{shown}");
+    assert_eq!(shown["state"], "running", "{shown}");
+    assert!(shown.get("report").is_none(), "{shown}");
+
+    let frame = |worker: u64| json!({ "type": "room:worker_stop", "room": desk.room, "worker": worker, "request_id": "r1" });
+    let stop = |worker: u64| {
+        crate::grant::command(
+            &desk.workers.files,
+            &desk.workers.providers,
+            &desk.rooms,
+            &frame(worker),
+        )
+    };
+    assert!(crate::grant::handles(&frame(worker)));
+    let answer = stop(worker);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["request_id"], "r1", "{answer}");
+    assert_eq!(desk.status(worker, 5).await["state"], "stopped");
+    let since = Instant::now();
+    while card()["workers"][0]["state"] != "stopped" && since.elapsed().as_secs() < 3 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(card()["workers"][0]["state"], "stopped", "{}", card());
+    let missing = stop(99);
+    assert_eq!(missing["ok"], false, "{missing}");
+    assert_eq!(missing["error"], "NOT_FOUND", "{missing}");
+}
+
+/// Task 12: the card shows how a worker ended, and not what it reported.
+#[tokio::test]
+async fn the_card_shows_a_worker_that_ended_and_not_its_report() {
+    let sim = ProviderSim::start().await;
+    sim.script([Reply::text("SECRET-REPORT", 5)]);
+    let desk = Desk::new("ended", &sim, Access::Read);
+    let worker = desk.start("x").unwrap();
+    assert_eq!(desk.status(worker, 20).await["state"], "done");
+    let card = || desk.rooms.command(&json!({ "type": "room:list" }))["rooms"][0].clone();
+    let since = Instant::now();
+    while card()["workers"][0]["state"] != "done" && since.elapsed().as_secs() < 3 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let shown = card()["workers"][0].clone();
+    assert_eq!(shown["worker"], worker, "{shown}");
+    assert_eq!(shown["state"], "done", "{shown}");
+    assert!(!card().to_string().contains("SECRET-REPORT"), "{}", card());
+}

@@ -136,7 +136,38 @@ impl Workers {
             *self.table() = loaded;
         }
         self.file = file;
+        self.register();
         self
+    }
+
+    /// Task 12: the owner can stop a worker of the table from the panel; this tells the rooms how.
+    pub fn register(&self) {
+        let table = self.table.clone();
+        self.rooms.on_worker_stop(Box::new(move |room, worker| {
+            let table = table.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(slot) = table.get(&(room, worker)) else {
+                return false;
+            };
+            slot.cancel.cancel();
+            true
+        }));
+    }
+
+    /// Task 12: what the panel shows of the workers of a room; no report.
+    fn publish(&self, room: u64) {
+        let views: Vec<Value> = self
+            .table()
+            .iter()
+            .filter(|((r, _), _)| *r == room)
+            .map(|((_, worker), slot)| {
+                let mut view = slot.view(*worker);
+                if let Some(map) = view.as_object_mut() {
+                    map.remove("report");
+                }
+                view
+            })
+            .collect();
+        self.rooms.show_workers(room, Value::Array(views));
     }
 
     /// FR-11: a line of the journal, with no text of a request or of an answer, no key and no file.
@@ -239,6 +270,7 @@ impl Workers {
             ],
         );
         self.save();
+        self.publish(room);
         let this = self.clone();
         tokio::spawn(async move {
             let label = format!("worker:{room}:{worker}");
@@ -279,6 +311,7 @@ impl Workers {
                         }
                     }
                 }
+                watcher.publish(room);
                 let (room_n, worker_n) = (Noted::Count(room), Noted::Count(worker));
                 match &event {
                     Event::Step(n) => watcher.note(
@@ -364,6 +397,7 @@ impl Workers {
             );
         }
         self.save();
+        self.publish(room);
     }
 
     fn view(&self, room: u64, worker: u64) -> Result<Value, String> {

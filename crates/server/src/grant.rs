@@ -235,7 +235,7 @@ fn fail((code, line): Refused) -> Value {
 pub fn handles(frame: &Value) -> bool {
     matches!(
         frame["type"].as_str(),
-        Some("room:grant" | "room:grant_decline" | "room:grant_revoke")
+        Some("room:grant" | "room:grant_decline" | "room:grant_revoke" | "room:worker_stop")
     )
 }
 
@@ -259,6 +259,10 @@ fn owner(files: &Files, providers: &Providers, rooms: &Rooms, frame: &Value) -> 
             Some(true) => json!({ "ok": true, "room": room }),
             Some(false) => fail(refusal(Refusal::Unknown)),
             None => no_room(),
+        },
+        "room:worker_stop" => match rooms.stop_worker(room, number("worker")) {
+            true => json!({ "ok": true, "room": room }),
+            false => fail(("NOT_FOUND", "No such worker".to_owned())),
         },
         "room:grant_revoke" => match rooms.grants(room, |g| g.revoke(number("worker"))) {
             Some(true) => json!({ "ok": true, "room": room }),

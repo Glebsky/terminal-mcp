@@ -404,6 +404,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task right away', taskPlaceholder: 'Task 
 Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be done. The coordinator gets it with the phrase and hands it out as the members join', advHint: 'Not needed to start: the task, the names of the roles, the limit of chats, the check of the result.', chatTitle: 'Conversation', chatHint: 'What was assigned, what was handed in and what you wrote. A chat hears your line when it is waiting, and answers here.', chatEmpty: 'Quiet so far. Write to one of the chats of the room.', chatPlaceholder: 'Write to the chosen chat (Enter sends)', chatSend: 'Send', chatYou: 'You', chatNobody: 'No chat in the room yet to write to.', chatAssign: 'task', chatAck: 'took the task', chatReport: 'report on the task', chatMore: 'Show all', chatLess: 'Fold' });  var roomAuto = false;
   Object.assign(RWORDS.en, { spend: 'Subagents spent', spendCalls: 'calls', spendTokens: 'tokens', spendSteps: 'steps', spendTime: 'time', spendSec: 's', spendLeft: 'left', spendFree: 'no limit' });
   Object.assign(RWORDS.ru, { spend: 'Расход субагентов', spendCalls: 'вызовы', spendTokens: 'токены', spendSteps: 'шаги', spendTime: 'время', spendSec: 'с', spendLeft: 'осталось', spendFree: 'без лимита' });
+  Object.assign(RWORDS.en, { worker: 'Worker', workerStop: 'Stop the worker', workerWaits: 'waits for a limit until', wRunning: 'works', wDone: 'done', wStopped: 'stopped', wLimit: 'limit', wError: 'error' });
+  Object.assign(RWORDS.ru, { worker: 'Воркер', workerStop: 'Остановить воркера', workerWaits: 'ждёт лимит до', wRunning: 'работает', wDone: 'готов', wStopped: 'остановлен', wLimit: 'лимит', wError: 'ошибка' });
   Object.assign(RWORDS.en, { autoAccept: 'Accept by itself when the check passes' });
   Object.assign(RWORDS.ru, { autoAccept: 'Принимать самому, если проверка пройдена' });
   Object.assign(RWORDS.en, { resultFailed: 'not done', advHint: 'Not needed to start: the task, role names, limit of chats.' });
@@ -482,6 +484,25 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       free: (room.free || []).map(String),
       tasks: (room.tasks || []).map(function (t) { return '#' + t.id + ' → ' + String(t.to) + ' · ' + String(t.phase); })
     };
+  }
+  // SPEC-022 FR-20: the workers of a room: how each one stands, when it waits for a limit, and the stop button.
+  function workersBlock(room, w) {
+    var list = room.workers || [];
+    if (!list.length) return null;
+    var words = { running: w.wRunning, done: w.wDone, stopped: w.wStopped, limit: w.wLimit, error: w.wError };
+    var tones = { running: 'green', done: 'grey', stopped: 'grey', limit: 'amber', error: 'red' };
+    var box = element('div', 'display:flex;flex-direction:column;gap:6px;margin-top:8px');
+    list.forEach(function (x) {
+      var row = line('gap:8px');
+      row.appendChild(dot(tones[x.state] || 'grey'));
+      var text = w.worker + ' #' + x.worker + ' · ' + (words[x.state] || x.state) + ' · ' + w.spendSteps + ' ' + (x.steps || 0);
+      if (x.state === 'running' && x.waiting_until) text += ' · ' + w.workerWaits + ' ' + new Date(x.waiting_until).toTimeString().slice(0, 5);
+      if (x.state !== 'running' && x.state !== 'done' && x.reason) text += ' · ' + x.reason;
+      row.appendChild(element('div', 'flex:1;min-width:0;font-size:13px;word-break:break-word', text));
+      if (x.state === 'running') row.appendChild(iconButton('power', w.workerStop, function () { roomDo({ type: 'room:worker_stop', room: room.room, worker: x.worker }); }, 'red'));
+      box.appendChild(row);
+    });
+    return box;
   }
   // SPEC-022 FR-3: what the subagents of a room spent and what is left; empty while they are off.
   function roomSpend(room, lang) {
@@ -1197,6 +1218,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       card.appendChild(rt);
       var spend = roomSpend(room, document.documentElement.lang);
       if (spend) card.appendChild(muted(spend, 'margin-top:6px'));
+      var crew = workersBlock(room, w);
+      if (crew) card.appendChild(crew);
 
       // phrases of the room: two lines, the text hidden by default
       var list = saved[String(room.room)];
