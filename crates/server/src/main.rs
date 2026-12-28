@@ -27,6 +27,7 @@ mod worker;
 mod worker_browser;
 mod worker_files;
 mod worker_shell;
+mod workers;
 
 use axum::{
     Json, Router,

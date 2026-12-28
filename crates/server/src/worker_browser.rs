@@ -5,7 +5,7 @@
 //! (a redirect, a script) is sent to a blank page and its text is not given.
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "agent_work, task 10 of SPEC-022, calls it")
+    allow(dead_code)
 )]
 
 use crate::browser::{self, CLOSE, GET_CONTENT, LIST_TABS, NAVIGATE, OPEN};

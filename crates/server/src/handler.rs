@@ -43,6 +43,8 @@ pub struct NativeTools {
     rooms: Option<Arc<crate::rooms::Rooms>>,
     /// SPEC-022: the providers of the owner, with SUBAGENTS=on.
     providers: Option<Arc<crate::providers::Providers>>,
+    /// SPEC-022 FR-6: the table of the workers, with SUBAGENTS=on and the rooms.
+    workers: Option<Arc<crate::workers::Workers>>,
     /// SPEC-016, second slice: the background jobs, with TOOLS_V2=on.
     jobs: Option<Arc<crate::jobs::Jobs>>,
     /// `COMMAND_TIMEOUT_MS` and `MAX_OUTPUT_BYTES`, read once as the reference reads them.
@@ -129,6 +131,7 @@ impl NativeTools {
             principal: None,
             rooms: None,
             providers: None,
+            workers: None,
             jobs: None,
             scope,
         })
@@ -150,6 +153,7 @@ impl NativeTools {
             principal: None,
             rooms: self.rooms.clone(),
             providers: self.providers.clone(),
+            workers: self.workers.clone(),
             jobs: self.jobs.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
@@ -179,12 +183,22 @@ impl NativeTools {
         let consult = serde_json::json!({ "name": crate::consult::TOOL, "description": "Coordinator only, and only when the owner allowed the advisor for the room: ask a model of a provider of the owner for advice. Only the text goes out, no file, history or key. The answer is advice and data, not a permission to act.", "inputSchema": { "type": "object", "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 8000 }, "kind": { "type": "string", "enum": ["quick", "review", "writing"] }, "service": { "type": "string" }, "model": { "type": "string" } }, "required": ["text"], "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
         let mut catalog = (*self.catalog).clone();
         let grant = serde_json::json!({ "name": crate::grant::TOOL, "description": "Coordinator only: propose the grant of a worker to the owner. Nothing is granted by it; the owner confirms it in the window and may lower the level. The folder is one existing project folder given as an absolute path, otherwise FOLDER_DENIED. access is read, write or full (full by default); commands are allowed only with full.", "inputSchema": { "type": "object", "properties": { "service": { "type": "string", "minLength": 1 }, "model": { "type": "string", "minLength": 1 }, "folder": { "type": "string", "minLength": 1 }, "access": { "type": "string", "enum": ["read", "write", "full"] }, "commands": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "maxItems": 32 }, "browser": { "type": "boolean" }, "steps": { "type": "integer", "minimum": 0 } }, "required": ["service", "model", "folder"], "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
-        for descriptor in [descriptor, consult, grant] {
+        let work = serde_json::json!({ "name": crate::workers::TOOL, "description": "Coordinator only: run a worker the owner gave a grant for. action start (task, grant: the number of the grant) answers the worker number; status (worker, wait: up to 45 seconds) tells running, done (with its report), stopped, limit (reason limit, loop or time) or error; stop (worker) ends it at once and may be repeated. A stopped, limited or failed worker is never done.", "inputSchema": { "type": "object", "properties": { "action": { "type": "string", "enum": ["start", "status", "stop"] }, "task": { "type": "string", "minLength": 1, "maxLength": 4000 }, "grant": { "type": "integer", "minimum": 1 }, "worker": { "type": "integer", "minimum": 1 }, "wait": { "type": "integer", "minimum": 0, "maximum": 45 } }, "required": ["action"], "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
+        for descriptor in [descriptor, consult, grant, work] {
             if let Ok(tool) = serde_json::from_value(descriptor) {
                 catalog.push(tool);
             }
         }
         self.catalog = Arc::new(catalog);
+        self.workers = self.rooms.as_ref().map(|rooms| {
+            Arc::new(crate::workers::Workers::new(
+                providers.clone(),
+                rooms.clone(),
+                self.files.clone(),
+                self.approvals.clone(),
+                self.limits,
+            ))
+        });
         self.providers = Some(providers);
         self
     }
@@ -906,6 +920,7 @@ impl NativeTools {
             principal: self.principal.clone(),
             rooms: self.rooms.clone(),
             providers: self.providers.clone(),
+            workers: self.workers.clone(),
             jobs: self.jobs.clone(),
             limits: self.limits,
             approvals: self.approvals.clone(),
@@ -958,6 +973,23 @@ impl NativeTools {
                     crate::grant::tool(&self.files, providers, rooms, &who, args.arguments.as_ref())
                 }
                 None => Err("DENIED: Only the coordinator of a room proposes a grant".to_owned()),
+            };
+            let block = |text: String| vec![ContentBlock::text(text)];
+            return Ok(match outcome {
+                Ok(text) => CallToolResult::success(block(text)),
+                Err(text) => CallToolResult::error(block(text)),
+            }
+            .into());
+        }
+        // SPEC-022 FR-6: a coordinator starts, asks after and stops its workers.
+        if let (Some(workers), Some(rooms)) = (&self.workers, &self.rooms)
+            && args.name == crate::workers::TOOL
+        {
+            let outcome = match self.who(&context) {
+                Some(who) => {
+                    crate::workers::tool(workers, rooms, &who, args.arguments.as_ref()).await
+                }
+                None => Err("DENIED: Only the coordinator of a room runs workers".to_owned()),
             };
             let block = |text: String| vec![ContentBlock::text(text)];
             return Ok(match outcome {

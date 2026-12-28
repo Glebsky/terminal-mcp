@@ -1,12 +1,9 @@
-//! SPEC-022 FR-6, FR-7, FR-10, FR-15 (task 7, the loop): one worker does its task with the file tools
-//! of its grant, asking its model turn after turn until the model answers in words. Everything the
-//! tools return is data for the model (FR-10): the loop runs only the tools of the list and nothing a
-//! file says. It ends as done, stopped, limit or error, and a stopped, a limited and a failed worker
-//! is never reported as done.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "agent_work, task 10 of SPEC-022, calls it")
-)]
+//! SPEC-022 FR-6, FR-7, FR-10, FR-15, FR-19, FR-20 (tasks 7 and 10, the loop): one worker does its
+//! task with the tools of its grant, asking its model turn after turn until the model answers in
+//! words. Everything the tools return is data for the model (FR-10): the loop runs only the tools of
+//! the list and nothing a file says. It ends as done, stopped, limit (the steps or the budget, the
+//! time, or a call repeated without any change) or error, and a stopped, a limited and a failed
+//! worker is never reported as done. When every service rests the worker waits and goes on (FR-20).
 
 use crate::consult::{Payer, Refused, ask};
 use crate::providers::Providers;
@@ -22,6 +19,10 @@ use tokio_util::sync::CancellationToken;
 
 /// FR-15: a worker that has not finished after this many turns is stopped as limited.
 pub const STEPS_MOST: u64 = 40;
+/// FR-15: how long a worker works, without the time it waits for a service. The owner may change it.
+pub const TIME_MOST_MS: u64 = 30 * 60 * 1000;
+/// FR-19: the same call with the same answer this many times in a row ends the worker.
+pub const REPEAT_MOST: u32 = 5;
 /// Calls of tools one turn may make; the rest are answered with a refusal.
 pub const CALLS_MOST: usize = 8;
 /// The longest answer of a tool the model gets back.
@@ -36,7 +37,20 @@ pub enum Outcome {
     Stopped,
     /// The steps or the budget of the worker or of the room are used up.
     Limit,
+    /// FR-19: the same call and the same answer five times in a row (`limit`, the reason `loop`).
+    Looped,
+    /// FR-15: the time of the worker is over (`limit`, the reason `time`).
+    TimedOut,
     Error(String),
+}
+
+/// What the loop tells to whoever watches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// The turn the worker is on now.
+    Step(u64),
+    /// Waiting for a service until this time (FR-20), or no longer waiting.
+    Waiting(Option<u64>),
 }
 
 pub struct Job<'a> {
@@ -51,6 +65,12 @@ pub struct Job<'a> {
     pub browser: Option<&'a WorkerBrowser>,
     /// The model asked for; a worker always needs a model that calls tools.
     pub want: &'a Want,
+    /// Who is told of the turns and of the waiting.
+    pub observe: Option<&'a (dyn Fn(Event) + Sync)>,
+    /// The time of the worker in ms of the clock given to `run`, 0 for none.
+    pub max_ms: u64,
+    /// How often a waiting worker looks at the clock.
+    pub tick: Duration,
 }
 
 pub async fn run(
@@ -73,15 +93,37 @@ pub async fn run(
         model: job.want.model.clone(),
         tools: true,
     };
-    for _ in 0..STEPS_MOST {
+    let tell = |event: Event| {
+        if let Some(observe) = job.observe {
+            observe(event);
+        }
+    };
+    let began = now();
+    let mut waited = 0u64;
+    let mut waiting = false;
+    // After a failed attempt the services rest; one more look tells if any is left to wait for.
+    let mut looked = false;
+    let mut repeat = (String::new(), 0u32);
+    let mut step = 0u64;
+    let mut again = false;
+    while step < STEPS_MOST {
         if cancel.is_cancelled() {
             return Outcome::Stopped;
         }
-        match job.rooms.ledger(job.room, |l| l.step(job.worker)) {
-            Some(Ok(())) => {}
-            Some(Err(Spend::Limit | Spend::Budget)) => return Outcome::Limit,
-            _ => return Outcome::Stopped,
+        let at = now();
+        let spent = at.saturating_sub(began).saturating_sub(waited);
+        if job.max_ms > 0 && spent >= job.max_ms {
+            return Outcome::TimedOut;
         }
+        if !again {
+            match job.rooms.ledger(job.room, |l| l.step(job.worker)) {
+                Some(Ok(())) => {}
+                Some(Err(Spend::Limit | Spend::Budget)) => return Outcome::Limit,
+                _ => return Outcome::Stopped,
+            }
+            tell(Event::Step(step + 1));
+        }
+        again = false;
         let payer = Payer {
             rooms: job.rooms,
             room: job.room,
@@ -94,16 +136,59 @@ pub async fn run(
             turn = ask(job.providers, &payer, &want, &sent, &tools, &basis, now, whole) => turn,
         };
         let turn = match turn {
-            Ok(turn) => turn,
+            Ok(turn) => {
+                looked = false;
+                if waiting {
+                    waiting = false;
+                    tell(Event::Waiting(None));
+                }
+                turn
+            }
             Err(Refused::Spend(Spend::Stopped)) => return Outcome::Stopped,
             Err(Refused::Spend(_)) => return Outcome::Limit,
-            Err(Refused::Busy | Refused::NoService) => {
+            Err(Refused::Busy) => {
                 return Outcome::Error("NO_SERVICE: no provider fits this worker".to_owned());
             }
-            Err(Refused::Until(_)) => {
-                return Outcome::Error(
-                    "RESTING: every provider rests or is out of its limit".to_owned(),
-                );
+            // FR-20: a failed attempt or a service that rests is a wait, not an end. When nothing
+            // rests and nothing fits twice in a row, there is nothing to wait for.
+            Err(refused @ (Refused::NoService | Refused::Until(_))) => {
+                let until = match refused {
+                    Refused::Until(until) => {
+                        looked = false;
+                        Some(until)
+                    }
+                    _ if looked => {
+                        return Outcome::Error(
+                            "NO_SERVICE: no provider can answer this worker; see the hint of the provider"
+                                .to_owned(),
+                        );
+                    }
+                    _ => {
+                        looked = true;
+                        None
+                    }
+                };
+                // A key or an address that was refused does not get better by waiting (FR-14).
+                if let Some(hint) = job.providers.any_hint() {
+                    return Outcome::Error(format!("PROVIDER_REFUSED: {hint}"));
+                }
+                if until.is_some() {
+                    waiting = true;
+                    tell(Event::Waiting(until));
+                }
+                let from = now();
+                let pause = until
+                    .map_or(job.tick, |end| {
+                        Duration::from_millis(end.saturating_sub(from))
+                    })
+                    .min(job.tick);
+                tokio::select! {
+                    () = cancel.cancelled() => return Outcome::Stopped,
+                    () = tokio::time::sleep(pause) => {}
+                }
+                waited += now().saturating_sub(at);
+                again = true;
+                continue;
             }
         };
         let calls = turn.message["tool_calls"]
@@ -141,10 +226,21 @@ pub async fn run(
                     _ => job.files.call(name, &args).unwrap_or_else(|text| text),
                 }
             };
+            // FR-19: nothing changes between the calls, so nothing will change after them.
+            let seen = format!("{name}\u{1f}{args}\u{1f}{answer}");
+            if repeat.0 == seen {
+                repeat.1 += 1;
+            } else {
+                repeat = (seen, 1);
+            }
             messages.push(json!({
                 "role": "tool", "tool_call_id": id, "content": cut(&answer)
             }));
+            if repeat.1 >= REPEAT_MOST {
+                return Outcome::Looped;
+            }
         }
+        step += 1;
     }
     Outcome::Limit
 }

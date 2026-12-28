@@ -4,7 +4,7 @@
 //! answer (no shell, approvals off) is a refusal, never a yes. Only the level full has a shell.
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "agent_work, task 10 of SPEC-022, calls it")
+    allow(dead_code)
 )]
 
 use crate::approval::{Approvals, Risk};

@@ -205,6 +205,11 @@ impl Providers {
     }
 
     /// FR-14: the hint the owner sees at a provider; `None` takes it away.
+    /// The hint of a provider that was refused (a key or an address), if any provider has one.
+    pub fn any_hint(&self) -> Option<&'static str> {
+        self.troubles().values().next().copied()
+    }
+
     pub fn trouble(&self, id: &str, hint: Option<&'static str>) {
         match hint {
             Some(hint) => self.troubles().insert(id.to_owned(), hint),
