@@ -488,6 +488,8 @@ pub fn watch_parent(
                                 rooms.on_token_revoked(id);
                             }
                             out
+                        } else if room && crate::grant::handles(&frame) {
+                            crate::grant::command(&files, &providers, &rooms, &frame)
                         } else if room {
                             rooms.command(&frame)
                         } else {

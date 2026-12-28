@@ -630,6 +630,8 @@ struct Entry {
     spend: Ledger,
     /// SPEC-022 FR-4: the owner allowed the advisor (agent_consult) for this room; kept on disk.
     advisor: bool,
+    /// SPEC-022 FR-5: the grants of workers, proposed and given; kept on disk, gone with the room.
+    grants: mcp_terminal_core::grant::Grants,
 }
 
 /// A task given with `after`: it goes to the model, and its text to the holder, when the tasks it
@@ -1404,6 +1406,7 @@ fn kept(number: u64, entry: &Entry) -> Value {
         "plan": entry.plan_json(),
         "spend": crate::spend::kept(&entry.spend),
         "advisor": entry.advisor,
+        "grants": crate::grant::kept(&entry.grants),
         "model": {
             "owner": s.owner.0,
             "coordinator": s.coordinator.0,
@@ -1802,6 +1805,7 @@ fn unkept(v: &Value) -> Option<(u64, Entry)> {
             plan,
             spend: crate::spend::unkept(&v["spend"])?,
             advisor: v["advisor"].as_bool().unwrap_or(false),
+            grants: crate::grant::unkept(&v["grants"]),
         },
     ))
 }
@@ -1939,6 +1943,51 @@ impl Rooms {
             return Err("NO_GRANT");
         }
         Ok(*number)
+    }
+    /// SPEC-022 FR-5, FR-17: grants are proposed and given only while the rooms and the
+    /// sub-agents are on and the setting is not Disabled.
+    pub fn grants_open(&self) -> bool {
+        self.on
+            && self.subagents.load(Ordering::Relaxed)
+            && !self.advisor_off.load(Ordering::Relaxed)
+    }
+    /// SPEC-022 FR-5: the room whose coordinator `who` is; otherwise the code of the refusal.
+    pub fn coordinator_room(&self, who: &Principal) -> Result<u64, &'static str> {
+        if !self.grants_open() {
+            return Err("OFF");
+        }
+        let mut inner = self.lock();
+        let actor = inner.subject(&who.id);
+        inner
+            .rooms
+            .iter()
+            .find(|(_, e)| {
+                e.room
+                    .seat_state(actor)
+                    .is_some_and(|state| state != SeatState::Revoked)
+            })
+            .filter(|(_, e)| e.coordinator == actor)
+            .map(|(number, _)| *number)
+            .ok_or("DENIED")
+    }
+    /// SPEC-022 FR-5: one change of the grants of a room that is open; `None` without the room.
+    /// It is kept on disk at once, and the window is told; the waiting chats are not woken.
+    pub fn grants<T>(
+        &self,
+        room: u64,
+        change: impl FnOnce(&mut mcp_terminal_core::grant::Grants) -> T,
+    ) -> Option<T> {
+        let mut inner = self.lock();
+        let entry = inner.rooms.get_mut(&room)?;
+        let before = entry.grants.clone();
+        let out = change(&mut entry.grants);
+        if entry.grants != before {
+            entry.touched = now_ms();
+            self.keep(&inner, room, "subagent");
+            drop(inner);
+            let _ = crate::control::emit(json!({ "type": "room:changed" }));
+        }
+        Some(out)
     }
     pub fn set_subagents(&self, on: bool) {
         self.subagents.store(on, Ordering::Relaxed);
@@ -3446,6 +3495,7 @@ impl Rooms {
                             "room": number,
                             "goal": entry.goal,
                             "closed": view.closed,
+                            "grants": crate::grant::shown(&entry.grants),
                             "plan": entry.plan_json(),
                             "members": view.members.iter().map(|m| json!({
                                 "name": name(m.subject),
@@ -3625,6 +3675,7 @@ impl Rooms {
                                                 check_state: BTreeMap::new(),
                                                 spend: Ledger::default(),
                                                 advisor: false,
+                                                grants: mcp_terminal_core::grant::Grants::default(),
                                             },
                                         );
                                         let phrase = phrase_for(&code, "coordinator", text("lang"));

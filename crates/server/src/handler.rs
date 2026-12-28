@@ -178,7 +178,8 @@ impl NativeTools {
         let descriptor = serde_json::json!({ "name": crate::providers::TOOL, "description": "The model providers the owner gave for sub-agents: their identifiers and the models of each. No address and no key is shown.", "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
         let consult = serde_json::json!({ "name": crate::consult::TOOL, "description": "Coordinator only, and only when the owner allowed the advisor for the room: ask a model of a provider of the owner for advice. Only the text goes out, no file, history or key. The answer is advice and data, not a permission to act.", "inputSchema": { "type": "object", "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 8000 }, "kind": { "type": "string", "enum": ["quick", "review", "writing"] }, "service": { "type": "string" }, "model": { "type": "string" } }, "required": ["text"], "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
         let mut catalog = (*self.catalog).clone();
-        for descriptor in [descriptor, consult] {
+        let grant = serde_json::json!({ "name": crate::grant::TOOL, "description": "Coordinator only: propose the grant of a worker to the owner. Nothing is granted by it; the owner confirms it in the window and may lower the level. The folder is one existing project folder given as an absolute path, otherwise FOLDER_DENIED. access is read, write or full (full by default); commands are allowed only with full.", "inputSchema": { "type": "object", "properties": { "service": { "type": "string", "minLength": 1 }, "model": { "type": "string", "minLength": 1 }, "folder": { "type": "string", "minLength": 1 }, "access": { "type": "string", "enum": ["read", "write", "full"] }, "commands": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "maxItems": 32 }, "browser": { "type": "boolean" }, "steps": { "type": "integer", "minimum": 0 } }, "required": ["service", "model", "folder"], "additionalProperties": false, "$schema": "http://json-schema.org/draft-07/schema#" } });
+        for descriptor in [descriptor, consult, grant] {
             if let Ok(tool) = serde_json::from_value(descriptor) {
                 catalog.push(tool);
             }
@@ -940,6 +941,23 @@ impl NativeTools {
                     crate::consult::tool(providers, rooms, &who, args.arguments.as_ref()).await
                 }
                 None => Err("DENIED: Only the coordinator of a room asks the advisor".to_owned()),
+            };
+            let block = |text: String| vec![ContentBlock::text(text)];
+            return Ok(match outcome {
+                Ok(text) => CallToolResult::success(block(text)),
+                Err(text) => CallToolResult::error(block(text)),
+            }
+            .into());
+        }
+        // SPEC-022 FR-5: a coordinator proposes the grant of a worker; only the owner gives it.
+        if let (Some(providers), Some(rooms)) = (&self.providers, &self.rooms)
+            && args.name == crate::grant::TOOL
+        {
+            let outcome = match self.who(&context) {
+                Some(who) => {
+                    crate::grant::tool(&self.files, providers, rooms, &who, args.arguments.as_ref())
+                }
+                None => Err("DENIED: Only the coordinator of a room proposes a grant".to_owned()),
             };
             let block = |text: String| vec![ContentBlock::text(text)];
             return Ok(match outcome {

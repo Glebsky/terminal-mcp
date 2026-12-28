@@ -9,6 +9,7 @@ mod consult;
 mod control;
 mod files;
 mod gate;
+mod grant;
 mod handler;
 mod input;
 mod jobs;
