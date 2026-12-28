@@ -24,6 +24,7 @@ mod spend;
 mod terminal;
 mod tunnel;
 mod worker;
+mod worker_browser;
 mod worker_files;
 mod worker_shell;
 

@@ -110,6 +110,7 @@ impl Desk {
             worker: WORKER,
             files: &files,
             shell: None,
+            browser: None,
             want: &want,
         };
         run(&job, task, cancel, &|| T, Duration::from_secs(30)).await

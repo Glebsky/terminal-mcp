@@ -129,33 +129,38 @@ impl WorkerFiles {
     /// The absolute path of `raw`, if it is inside the folder of the worker by name and by where it
     /// really is: a link inside the folder that leads out is refused.
     fn inside(&self, raw: &str) -> Result<String, String> {
-        if raw.trim().is_empty() {
-            return Err("INVALID: path is required".to_owned());
-        }
-        let outside = || Err("OUTSIDE_FOLDER: a worker works only inside its folder".to_owned());
-        let target = paths::resolve(&[raw], &self.folder);
-        if !paths::is_inside(&self.folder, &target, &self.folder) {
-            return outside();
-        }
-        let Some(root) = real(&self.folder) else {
-            return Err("NOT_FOUND: the folder of the worker is not there".to_owned());
-        };
-        // The nearest part that exists is judged by where it is, not by its name.
-        let mut probe = target.clone();
-        loop {
-            if let Some(at) = real(&probe) {
-                if !paths::is_inside(&root, &at, &root) {
-                    return outside();
-                }
-                break;
-            }
-            match paths::parent(&probe) {
-                Some(up) if up != probe => probe = up.to_owned(),
-                _ => break,
-            }
-        }
-        Ok(target)
+        confine(&self.folder, raw)
     }
+}
+
+/// The absolute path of the given path when it is inside the folder by name and by where it is.
+pub(crate) fn confine(folder: &str, raw: &str) -> Result<String, String> {
+    if raw.trim().is_empty() {
+        return Err("INVALID: path is required".to_owned());
+    }
+    let outside = || Err("OUTSIDE_FOLDER: a worker works only inside its folder".to_owned());
+    let target = paths::resolve(&[raw], folder);
+    if !paths::is_inside(folder, &target, folder) {
+        return outside();
+    }
+    let Some(root) = real(folder) else {
+        return Err("NOT_FOUND: the folder of the worker is not there".to_owned());
+    };
+    // The nearest part that exists is judged by where it is, not by its name.
+    let mut probe = target.clone();
+    loop {
+        if let Some(at) = real(&probe) {
+            if !paths::is_inside(&root, &at, &root) {
+                return outside();
+            }
+            break;
+        }
+        match paths::parent(&probe) {
+            Some(up) if up != probe => probe = up.to_owned(),
+            _ => break,
+        }
+    }
+    Ok(target)
 }
 
 /// Where a path really is, without the prefix Windows adds to long names.

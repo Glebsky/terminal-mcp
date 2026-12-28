@@ -11,6 +11,7 @@
 use crate::consult::{Payer, Refused, ask};
 use crate::providers::Providers;
 use crate::rooms::Rooms;
+use crate::worker_browser::WorkerBrowser;
 use crate::worker_files::WorkerFiles;
 use crate::worker_shell::{RUN, WorkerShell};
 use mcp_terminal_core::route::Want;
@@ -46,6 +47,8 @@ pub struct Job<'a> {
     pub files: &'a WorkerFiles,
     /// The terminal of a worker of the level full (FR-8).
     pub shell: Option<&'a WorkerShell>,
+    /// The hidden browser of a worker that may have one (FR-9).
+    pub browser: Option<&'a WorkerBrowser>,
     /// The model asked for; a worker always needs a model that calls tools.
     pub want: &'a Want,
 }
@@ -63,6 +66,7 @@ pub async fn run(
     ];
     let mut tools = job.files.tools();
     tools.extend(job.shell.map(WorkerShell::tool));
+    tools.extend(job.browser.into_iter().flat_map(WorkerBrowser::tools));
     let want = Want {
         kind: job.want.kind,
         service: job.want.service.clone(),
@@ -125,6 +129,12 @@ pub async fn run(
                 "TOO_MANY_CALLS: one turn makes at most 8 calls".to_owned()
             } else {
                 match (name, job.shell) {
+                    (page, _) if WorkerBrowser::owns(page) => match job.browser {
+                        Some(browser) => {
+                            browser.call(page, &args).await.unwrap_or_else(|text| text)
+                        }
+                        None => format!("UNKNOWN_TOOL: {page} is not a tool of this worker"),
+                    },
                     (RUN, Some(shell)) => {
                         shell.run(&args, cancel).await.unwrap_or_else(|text| text)
                     }
