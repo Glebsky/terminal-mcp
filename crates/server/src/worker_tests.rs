@@ -109,6 +109,7 @@ impl Desk {
             room: self.room,
             worker: WORKER,
             files: &files,
+            shell: None,
             want: &want,
         };
         run(&job, task, cancel, &|| T, Duration::from_secs(30)).await

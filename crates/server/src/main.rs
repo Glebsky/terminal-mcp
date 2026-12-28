@@ -25,6 +25,7 @@ mod terminal;
 mod tunnel;
 mod worker;
 mod worker_files;
+mod worker_shell;
 
 use axum::{
     Json, Router,

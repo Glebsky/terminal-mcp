@@ -1,6 +1,7 @@
 //! Domain rules without network, process, environment or filesystem access.
 #![forbid(unsafe_code)]
 
+pub mod command;
 pub mod grant;
 pub mod json;
 pub mod paths;

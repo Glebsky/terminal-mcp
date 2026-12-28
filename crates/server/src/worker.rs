@@ -12,6 +12,7 @@ use crate::consult::{Payer, Refused, ask};
 use crate::providers::Providers;
 use crate::rooms::Rooms;
 use crate::worker_files::WorkerFiles;
+use crate::worker_shell::{RUN, WorkerShell};
 use mcp_terminal_core::route::Want;
 use mcp_terminal_core::spend::Refusal as Spend;
 use serde_json::{Value, json};
@@ -43,6 +44,8 @@ pub struct Job<'a> {
     pub room: u64,
     pub worker: u64,
     pub files: &'a WorkerFiles,
+    /// The terminal of a worker of the level full (FR-8).
+    pub shell: Option<&'a WorkerShell>,
     /// The model asked for; a worker always needs a model that calls tools.
     pub want: &'a Want,
 }
@@ -58,7 +61,8 @@ pub async fn run(
         json!({ "role": "system", "content": RULES }),
         json!({ "role": "user", "content": task }),
     ];
-    let tools = job.files.tools();
+    let mut tools = job.files.tools();
+    tools.extend(job.shell.map(WorkerShell::tool));
     let want = Want {
         kind: job.want.kind,
         service: job.want.service.clone(),
@@ -120,7 +124,12 @@ pub async fn run(
             let answer = if n >= CALLS_MOST {
                 "TOO_MANY_CALLS: one turn makes at most 8 calls".to_owned()
             } else {
-                job.files.call(name, &args).unwrap_or_else(|text| text)
+                match (name, job.shell) {
+                    (RUN, Some(shell)) => {
+                        shell.run(&args, cancel).await.unwrap_or_else(|text| text)
+                    }
+                    _ => job.files.call(name, &args).unwrap_or_else(|text| text),
+                }
             };
             messages.push(json!({
                 "role": "tool", "tool_call_id": id, "content": cut(&answer)

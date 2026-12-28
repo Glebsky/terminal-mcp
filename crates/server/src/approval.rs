@@ -176,6 +176,12 @@ impl Approvals {
     pub fn enabled(&self) -> bool {
         self.on
     }
+    /// The tests of other files read the cards from here instead of the control pipe.
+    #[cfg(test)]
+    pub fn with_emit(mut self, emit: impl Fn(Value) + Send + Sync + 'static) -> Self {
+        self.emit = Arc::new(emit);
+        self
+    }
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
