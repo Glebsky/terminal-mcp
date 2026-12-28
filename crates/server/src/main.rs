@@ -23,6 +23,7 @@ mod settings;
 mod spend;
 mod terminal;
 mod tunnel;
+mod worker_files;
 
 use axum::{
     Json, Router,
