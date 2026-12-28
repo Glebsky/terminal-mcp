@@ -233,7 +233,18 @@ impl Providers {
         // The lock is held while the key is read, so an address never meets the key of another.
         let kept = self.lock();
         let provider = kept.list.iter().find(|p| p.id == id)?;
-        let key = credential::read(&self.target(id)).ok()??;
+        // The Credential Manager may fail for a moment when others use it: a failed read is tried
+        // again; a key that is not there is not.
+        let target = self.target(id);
+        let key = (0..3).find_map(|n| match credential::read(&target) {
+            Ok(key) => Some(key),
+            Err(_) => {
+                if n < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                None
+            }
+        })??;
         Some((provider.base_url.clone(), key))
     }
 

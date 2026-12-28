@@ -283,8 +283,10 @@ async fn without_limits_a_hundred_calls_pass_and_are_counted() {
     sim.fallback(Reply::text("fine", 700));
     let mut desk = Desk::new("free");
     desk.give("s", &sim.url, json!(["a"]), 0);
-    for _ in 0..101 {
-        desk.ask(&Want::default()).await.expect("no limit");
+    for n in 0..101 {
+        desk.ask(&Want::default())
+            .await
+            .unwrap_or_else(|e| panic!("call {n}: {e:?}, the simulator got {}", sim.count()));
     }
     assert_eq!(desk.spent(), (101, 70_700));
     assert_eq!(sim.count(), 101);

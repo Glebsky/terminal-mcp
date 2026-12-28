@@ -101,6 +101,22 @@ enum Fault {
     Other,
 }
 
+/// One turn of a conversation: the message of the model (text, or calls of tools).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub target: Target,
+    pub message: Value,
+    pub tokens: u64,
+}
+
+/// What a model said, as text: its words, or the calls it made.
+fn spoken(message: &Value) -> String {
+    match message["content"].as_str().filter(|t| !t.trim().is_empty()) {
+        Some(text) => text.to_owned(),
+        None => message["tool_calls"].to_string(),
+    }
+}
+
 /// Asks one model for `text`. `now` is the clock (ms), `whole` the longest time of one request.
 pub async fn consult(
     providers: &Providers,
@@ -110,10 +126,38 @@ pub async fn consult(
     now: &(dyn Fn() -> u64 + Sync),
     whole: Duration,
 ) -> Result<Answer, Refused> {
-    if !providers.router().consult() {
-        return Err(Refused::Busy);
-    }
-    let _place = Place(providers);
+    let messages = json!([{ "role": "user", "content": text }]);
+    let turn = ask(providers, payer, want, &messages, &[], text, now, whole).await?;
+    let text = turn.message["content"].as_str().unwrap_or_default();
+    Ok(Answer {
+        target: turn.target,
+        text: text.to_owned(),
+        tokens: turn.tokens,
+    })
+}
+
+/// SPEC-022 FR-6, FR-7: one request of a conversation with `tools` (the tools of a worker, none for
+/// a consultation). `basis` is the text whose length is the estimate of what was sent.
+#[allow(clippy::too_many_arguments)]
+pub async fn ask(
+    providers: &Providers,
+    payer: &Payer<'_>,
+    want: &Want,
+    messages: &Value,
+    tools: &[Value],
+    basis: &str,
+    now: &(dyn Fn() -> u64 + Sync),
+    whole: Duration,
+) -> Result<Turn, Refused> {
+    // Workers go on side by side; only the consultant of a room asks one at a time.
+    let _place = if payer.worker.is_none() {
+        if !providers.router().consult() {
+            return Err(Refused::Busy);
+        }
+        Some(Place(providers))
+    } else {
+        None
+    };
     let (mut services, answers_per_hour) = providers.services();
     let mut tried: Vec<Target> = Vec::new();
     // Services with a hint of this consultation: the answer of another model does not repair them.
@@ -140,15 +184,15 @@ pub async fn consult(
             now,
             end: End::Failed,
             payer,
-            tokens: estimate(text),
+            tokens: estimate(basis),
             since: Instant::now(),
         };
-        let body = json!({
-            "model": target.model,
-            "messages": [{ "role": "user", "content": text }]
-        });
+        let mut body = json!({ "model": target.model, "messages": messages });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
         let result = match providers.line(&target.service) {
-            Some((base_url, key)) => post(&base_url, &key, &body, whole).await,
+            Some((base_url, key)) => post(&base_url, &key, &body, !tools.is_empty(), whole).await,
             None => Err(Fault::Other),
         };
         // A refusal of the provider costs no tokens.
@@ -156,17 +200,17 @@ pub async fn consult(
             sent.tokens = 0;
         }
         match result {
-            Ok((answer, counted)) => {
-                let tokens = counted.unwrap_or(sent.tokens + estimate(&answer));
+            Ok((message, counted)) => {
+                let tokens = counted.unwrap_or(sent.tokens + estimate(&spoken(&message)));
                 sent.tokens = tokens;
                 sent.end = End::Answered;
                 drop(sent);
                 if !hinted.contains(&target.service) {
                     providers.trouble(&target.service, None);
                 }
-                return Ok(Answer {
+                return Ok(Turn {
                     target,
-                    text: answer,
+                    message,
                     tokens,
                 });
             }
@@ -195,8 +239,9 @@ async fn post(
     base_url: &str,
     key: &str,
     body: &Value,
+    tools: bool,
     whole: Duration,
-) -> Result<(String, Option<u64>), Fault> {
+) -> Result<(Value, Option<u64>), Fault> {
     let mut client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT)
@@ -235,11 +280,18 @@ async fn post(
     }
     // A count of 0 is no count: it would pass every limit of tokens.
     let counted = answer["usage"]["total_tokens"].as_u64().filter(|n| *n > 0);
-    let text = answer["choices"][0]["message"]["content"]
+    let message = &answer["choices"][0]["message"];
+    let words = message["content"]
         .as_str()
-        .filter(|t| whole_body && !t.trim().is_empty())
-        .ok_or(Fault::Lost(counted))?;
-    Ok((text.to_owned(), counted))
+        .is_some_and(|t| !t.trim().is_empty());
+    let calls = tools
+        && message["tool_calls"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty());
+    if !whole_body || !(words || calls) {
+        return Err(Fault::Lost(counted));
+    }
+    Ok((message.clone(), counted))
 }
 
 /// FR-14: what an error status means for the model and the service.
@@ -262,7 +314,7 @@ fn fault(status: StatusCode, answer: &Value) -> Fault {
 #[cfg(test)]
 #[path = "../tests/common/provider.rs"]
 #[allow(dead_code)]
-mod sim;
+pub(crate) mod sim;
 
 #[cfg(test)]
 #[path = "consult_tests.rs"]

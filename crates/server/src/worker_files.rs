@@ -159,7 +159,7 @@ impl WorkerFiles {
 }
 
 /// Where a path really is, without the prefix Windows adds to long names.
-fn real(path: &str) -> Option<String> {
+pub(crate) fn real(path: &str) -> Option<String> {
     let real = fs::canonicalize(path).ok()?;
     let text = real.to_string_lossy();
     Some(text.trim_start_matches(r"\\?\").to_owned())

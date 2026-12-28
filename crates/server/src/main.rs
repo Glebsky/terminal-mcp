@@ -23,6 +23,7 @@ mod settings;
 mod spend;
 mod terminal;
 mod tunnel;
+mod worker;
 mod worker_files;
 
 use axum::{
