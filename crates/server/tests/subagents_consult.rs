@@ -239,3 +239,54 @@ async fn in_the_setting_with_a_confirmation_each_request_of_the_advisor_has_a_ca
         .await;
     s.stop().await;
 }
+
+/// FR-17, AC14: the setting Off ends a request of the advisor that is on its way.
+#[tokio::test]
+async fn the_setting_off_ends_a_request_of_the_advisor_that_is_on_its_way() {
+    let sim = ProviderSim::start().await;
+    sim.script([Reply::Slow {
+        text: "late".to_owned(),
+        tokens: 5,
+        millis: 20_000,
+    }]);
+    let profile = Profile::new("consult-off");
+    let tag = random_hex(6);
+    let settings = [("SUBAGENTS", "on"), ("MCP_PROVIDER_KEYS_TAG", tag.as_str())];
+    let mut s = profile.launch(T0, &settings, false).await;
+    let coord = s.token("co-coord").await;
+    let added = s
+        .control(json!({ "type": "provider:set", "id": "alpha",
+            "base_url": sim.url, "models": ["quick-1"], "key": format!("sk-test-{}", random_hex(24)) }))
+        .await;
+    assert_eq!(added["ok"], true, "provider:set: {}", shown(&added));
+    let (room, code_coord, _) = s.open_phrases("Goal of the off room", 1).await;
+    s.call(&coord, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator joins");
+    s.control(json!({ "type": "room:advisor", "room": room, "grant": true }))
+        .await;
+    let call = s.call_task(
+        &coord,
+        300,
+        "agent_consult",
+        json!({ "text": ASK, "kind": "quick" }),
+    );
+    for _ in 0..100 {
+        if sim.count() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(sim.count(), 1, "the request is on its way");
+    s.control(json!({ "type": "room:advisor_mode", "mode": "off" }))
+        .await;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(8), call)
+        .await
+        .expect("the switch ends the request at once")
+        .expect("the call task");
+    let refused = ended.expect_err("the request was cut");
+    assert!(refused.contains("OFF"), "{refused}");
+    s.control(json!({ "type": "provider:remove", "id": "alpha" }))
+        .await;
+    s.stop().await;
+}

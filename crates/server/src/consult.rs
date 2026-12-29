@@ -371,7 +371,12 @@ pub async fn tool(
         room,
         worker: None,
     };
-    match consult(providers, &payer, &want, text, &clock, WHOLE).await {
+    let stop = rooms.advisor_token();
+    let done = tokio::select! {
+        () = stop.cancelled() => return Err("OFF: the advisor was switched off".to_owned()),
+        done = consult(providers, &payer, &want, text, &clock, WHOLE) => done,
+    };
+    match done {
         Ok(answer) => {
             let said: String = answer.text.chars().take(ANSWER_MOST).collect();
             Ok(json!({

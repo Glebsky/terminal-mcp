@@ -1896,6 +1896,10 @@ pub struct Rooms {
     workers_shown: Mutex<BTreeMap<u64, Value>>,
     /// SPEC-022 task 12: stops a worker for the owner; set by the table of workers.
     worker_stop: Mutex<Option<WorkerStop>>,
+    /// FR-17: tells the table of workers to stop every worker that runs (the setting Off).
+    workers_off: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// FR-17: the requests of the advisor that run end when this is cancelled (the setting Off).
+    advisor_stop: Mutex<tokio_util::sync::CancellationToken>,
 }
 
 /// Stops the worker of a room; says whether there is such a worker.
@@ -1926,6 +1930,8 @@ impl Rooms {
             checker: Mutex::new(None),
             workers_shown: Mutex::new(BTreeMap::new()),
             worker_stop: Mutex::new(None),
+            workers_off: Mutex::new(None),
+            advisor_stop: Mutex::new(tokio_util::sync::CancellationToken::new()),
         };
         if on {
             rooms.restore();
@@ -1961,6 +1967,33 @@ impl Rooms {
         self.on
             && self.subagents.load(Ordering::Relaxed)
             && !self.advisor_off.load(Ordering::Relaxed)
+    }
+    /// FR-17: the table of workers tells how to stop every worker that runs.
+    pub fn on_workers_off(&self, stop: Box<dyn Fn() + Send + Sync>) {
+        *self.workers_off.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop);
+    }
+    /// FR-17: ends while it is cancelled by the setting Off; a request of the advisor waits on it.
+    pub fn advisor_token(&self) -> tokio_util::sync::CancellationToken {
+        self.advisor_stop
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    /// FR-17: the setting Off ends the requests that run and stops the workers that run.
+    fn interrupt_advisor(&self) {
+        {
+            let mut token = self.advisor_stop.lock().unwrap_or_else(|e| e.into_inner());
+            token.cancel();
+            *token = tokio_util::sync::CancellationToken::new();
+        }
+        if let Some(stop) = self
+            .workers_off
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            stop();
+        }
     }
     /// SPEC-022 FR-17: the setting is With a confirmation, so each request of the advisor has a card.
     pub fn advisor_confirms(&self) -> bool {
@@ -3960,6 +3993,9 @@ impl Rooms {
                     self.advisor_off.store(mode == "off", Ordering::Relaxed);
                     self.advisor_confirm
                         .store(mode == "confirm", Ordering::Relaxed);
+                    if mode == "off" {
+                        self.interrupt_advisor();
+                    }
                     json!({ "ok": true, "mode": mode })
                 }
                 _ => fail("INVALID", "The mode is allowed, confirm or off"),

@@ -151,6 +151,14 @@ impl Workers {
             slot.cancel.cancel();
             true
         }));
+        let table = self.table.clone();
+        self.rooms.on_workers_off(Box::new(move || {
+            for slot in table.lock().unwrap_or_else(|e| e.into_inner()).values() {
+                if slot.state == State::Running {
+                    slot.cancel.cancel();
+                }
+            }
+        }));
     }
 
     /// Task 12: what the panel shows of the workers of a room; no report.

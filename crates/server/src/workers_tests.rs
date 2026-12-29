@@ -486,3 +486,26 @@ async fn when_the_model_of_the_grant_cannot_answer_another_one_does() {
     let journal = desk.text("audit.log");
     assert!(journal.contains("\"model\":\"m2\""), "{journal}");
 }
+
+/// FR-17, AC14: the setting Off stops the workers that run, at once.
+#[tokio::test]
+async fn the_setting_off_stops_the_workers_that_run() {
+    let sim = ProviderSim::start().await;
+    sim.script([Reply::Slow {
+        text: "late".to_owned(),
+        tokens: 5,
+        millis: 10_000,
+    }]);
+    let desk = Desk::new("switch", &sim, Access::Read);
+    desk.workers.register();
+    let worker = desk.start("wait").unwrap();
+    until_asked(&sim, 1).await;
+    let since = Instant::now();
+    let off = desk
+        .rooms
+        .command(&json!({ "type": "room:advisor_mode", "mode": "off" }));
+    assert_eq!(off["ok"], true, "{off}");
+    let seen = desk.status(worker, 5).await;
+    assert_eq!(seen["state"], "stopped", "{seen}");
+    assert!(since.elapsed().as_secs() < 4, "{:?}", since.elapsed());
+}
