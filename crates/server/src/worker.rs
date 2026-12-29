@@ -139,7 +139,18 @@ pub async fn run(
         let basis = sent.to_string();
         let turn = tokio::select! {
             () = cancel.cancelled() => return Outcome::Stopped,
-            turn = ask(job.providers, &payer, &want, &sent, &tools, &basis, now, whole) => turn,
+            turn = async {
+                let first = ask(job.providers, &payer, &want, &sent, &tools, &basis, now, whole).await;
+                // FR-20: when the model the owner chose cannot answer now, any model that may use tools may.
+                if matches!(first, Err(Refused::NoService | Refused::Until(_)))
+                    && (want.service.is_some() || want.model.is_some())
+                {
+                    let any = Want { kind: want.kind, service: None, model: None, tools: true };
+                    ask(job.providers, &payer, &any, &sent, &tools, &basis, now, whole).await
+                } else {
+                    first
+                }
+            } => turn,
         };
         let turn = match turn {
             Ok(turn) => {

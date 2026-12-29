@@ -467,3 +467,22 @@ async fn the_card_shows_a_worker_that_ended_and_not_its_report() {
     assert_eq!(shown["state"], "done", "{shown}");
     assert!(!card().to_string().contains("SECRET-REPORT"), "{}", card());
 }
+
+/// FR-20, AC15: the model of the grant answers 429, the next step goes to another model that may use tools.
+#[tokio::test]
+async fn when_the_model_of_the_grant_cannot_answer_another_one_does() {
+    let sim = ProviderSim::start().await;
+    sim.script([Reply::Status(429), Reply::text("from the second", 10)]);
+    let desk = Desk::new("second", &sim, Access::Read);
+    let given = desk.providers.command(&json!({
+        "type": "provider:set", "id": "w2", "base_url": sim.url, "models": ["m2"], "key": "sk-w2"
+    }));
+    assert_eq!(given["ok"], true, "{given}");
+    let worker = desk.start("go").unwrap();
+    let seen = desk.status(worker, 20).await;
+    assert_eq!(seen["state"], "done", "{seen}");
+    assert_eq!(seen["report"], "from the second", "{seen}");
+    assert_eq!(sim.count(), 2);
+    let journal = desk.text("audit.log");
+    assert!(journal.contains("\"model\":\"m2\""), "{journal}");
+}

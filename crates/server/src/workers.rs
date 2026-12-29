@@ -280,7 +280,12 @@ impl Workers {
                 grant.access,
                 room,
                 worker,
-                Box::new(|_| false),
+                Box::new({
+                    // FR-8: a path that another token has booked is not written by a worker.
+                    let rooms = this.rooms.clone();
+                    let holder = label.clone();
+                    move |paths: &[String]| rooms.write_blocked(Some(&holder), paths)
+                }),
             );
             let shell = WorkerShell::new(
                 this.files.clone(),
