@@ -15,3 +15,4 @@
 - By hand, not done: the window with the cards of providers, grants, advisor and workers; real providers; a separate Tester at an exact commit; three CI runs.
 - Fixed in this check: two allow(dead_code) in worker_browser.rs and worker_shell.rs that hid dead code.
 - Found 29.12.2026: the runs of the panel mutants from a background process read the result of node wrong (the encoding of the console) and said killed for each; they were done again with an ASCII check: one survivor (the kinds of a model in small letters), now killed by a test.
+- Closed 29.12.2026: the folders a worker is refused (system, user, server data) are refused to a member in room_assign too (FR-17 of rooms-2, task 7 of step 4.2); the test servers now run with an empty home of their own, the test of the browser keeps the real one.

@@ -67,6 +67,12 @@ fn folder(files: &Files, raw: &str) -> Result<String, Refused> {
     Ok(resolved)
 }
 
+/// SPEC-021-rooms-2 FR-17: the folders a worker is refused (FR-16 of SPEC-022) are refused to a member
+/// of a room too; `resolved` is the folder as the file layer spells it.
+pub fn forbidden(resolved: &str) -> bool {
+    folder_denied(resolved, &places())
+}
+
 /// A grant as a frame of the owner or the arguments of the tool name it, checked against the
 /// providers of the owner and the folders of this computer. The level is `full` when not named
 /// (FR-18).

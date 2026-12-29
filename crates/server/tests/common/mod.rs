@@ -210,6 +210,7 @@ impl Profile {
             }
         }
         command
+            .env("USERPROFILE", self.base.join("home"))
             .env("LOCALAPPDATA", &self.appdata)
             .env("FILES_ROOT", &self.root)
             .env("PORT", port.to_string())

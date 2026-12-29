@@ -15,6 +15,17 @@ use std::time::Duration;
 const GOAL: &str = "Работа в своих папках goal-7c21";
 const BRIEF: &str = "Задание для исполнителя brief-4b09";
 const V2: &[(&str, &str)] = &[("TOOLS_V2", "on")];
+/// The browser of the server needs the real profile of the user; the other tests get an empty one.
+fn with_real_home() -> Vec<(&'static str, &'static str)> {
+    let real: &'static str = Box::leak(
+        std::env::var("USERPROFILE")
+            .unwrap_or_default()
+            .into_boxed_str(),
+    );
+    let mut settings = V2.to_vec();
+    settings.push(("USERPROFILE", real));
+    settings
+}
 
 fn read_file(profile: &Profile, path: &str) -> Option<String> {
     std::fs::read_to_string(profile.root.join(path)).ok()
@@ -348,7 +359,7 @@ async fn members_share_one_browser_but_not_their_tabs() {
     };
     let alpha = page("alpha.html", "tab-alpha-5d1e");
     let beta = page("beta.html", "tab-beta-8a2c");
-    let mut s = profile.launch(T0, V2, false).await;
+    let mut s = profile.launch(T0, &with_real_home(), false).await;
     let coord = s.token("bx-coord").await;
     let a = s.token("bx-a").await;
     let b = s.token("bx-b").await;
@@ -458,5 +469,29 @@ async fn what_a_member_changes_is_recorded_under_its_own_label() {
         !other.contains(&a.id) && !other.contains("member"),
         "the outsider: {other}"
     );
+    s.stop().await;
+}
+
+/// FR-17: a folder that a worker is refused (here the data of the server, inside the allowed area)
+/// is refused to a member when the task is given, and a plain project folder is not.
+#[tokio::test]
+async fn a_folder_a_worker_is_refused_is_refused_to_a_member_too() {
+    let profile = Profile::new("ctx-forbidden");
+    let data = profile.appdata.join("MCP Terminal Data").join("inner");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(profile.root.join("ctx-plain")).unwrap();
+    let mut s = profile.launch(T0, V2, false).await;
+    let coord = s.token("cf-coord").await;
+    let a = s.token("cf-a").await;
+    let (room, code_coord, roles) = s.open_phrases(GOAL, 1).await;
+    join_all(&mut s, code_coord, &coord, &[(&a, &roles[0])]).await;
+    let refused = assign(&mut s, &coord, room, 1, &a, &data.to_string_lossy()).await;
+    assert!(
+        refused.is_err(),
+        "the data of the server must be refused: {refused:?}"
+    );
+    assign(&mut s, &coord, room, 1, &a, "ctx-plain")
+        .await
+        .expect("a plain project folder is given");
     s.stop().await;
 }

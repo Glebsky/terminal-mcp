@@ -1090,7 +1090,13 @@ impl NativeTools {
                     .map(|folder| match folder.as_str() {
                         Some(folder) => {
                             let here = held(&self.scope).clone();
-                            self.files.terminal_cwd(folder, &here)
+                            self.files.terminal_cwd(folder, &here).and_then(|resolved| {
+                                if crate::grant::forbidden(&resolved) {
+                                    Err("FOLDER_DENIED: a folder of the system, of the user or of the server".to_owned())
+                                } else {
+                                    Ok(resolved)
+                                }
+                            })
                         }
                         None => Err("INVALID: a folder is text".to_owned()),
                     })
