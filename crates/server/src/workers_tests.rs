@@ -509,3 +509,46 @@ async fn the_setting_off_stops_the_workers_that_run() {
     assert_eq!(seen["state"], "stopped", "{seen}");
     assert!(since.elapsed().as_secs() < 4, "{:?}", since.elapsed());
 }
+
+/// A worker that ends on the most steps is limit, and never done.
+#[tokio::test]
+async fn a_worker_that_takes_the_most_steps_ends_as_limit_and_not_as_done() {
+    let sim = ProviderSim::start().await;
+    sim.script(varying(60));
+    let desk = Desk::new("steps", &sim, Access::Read);
+    let worker = desk.start("never ends").unwrap();
+    let seen = desk.status(worker, 40).await;
+    assert_eq!(seen["state"], "limit", "{seen}");
+    assert_eq!(sim.count() as u64, crate::worker::STEPS_MOST);
+    assert!(seen.get("report").is_none(), "{seen}");
+}
+
+/// A worker whose task does not hear the stop is stopped for the room when the time of the stop is over.
+#[tokio::test]
+async fn a_worker_that_does_not_hear_the_stop_is_stopped_for_the_room_all_the_same() {
+    let sim = ProviderSim::start().await;
+    let mut desk = Desk::new("forced", &sim, Access::Read);
+    desk.workers = desk
+        .workers
+        .clone()
+        .with_stop_within(std::time::Duration::from_millis(150));
+    desk.rooms
+        .ledger(desk.room, |l| l.start(9))
+        .unwrap()
+        .unwrap();
+    desk.workers.table().insert(
+        (desk.room, 9),
+        Slot {
+            grant: desk.grant,
+            state: State::Running,
+            reason: None,
+            report: None,
+            steps: 0,
+            waiting: None,
+            cancel: CancellationToken::new(),
+        },
+    );
+    let seen = desk.stop(9).await;
+    assert_eq!(seen["state"], "stopped", "{seen}");
+    assert!(seen.get("report").is_none(), "{seen}");
+}

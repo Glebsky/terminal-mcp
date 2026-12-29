@@ -91,6 +91,7 @@ pub struct Workers {
     limits: terminal::Limits,
     table: Table,
     time_ms: u64,
+    stop_within: Duration,
     /// FR-12: where the workers are kept, and a lock so that two writes do not mix.
     file: Option<PathBuf>,
     saving: Arc<Mutex<()>>,
@@ -122,6 +123,7 @@ impl Workers {
             limits,
             table: Arc::new(Mutex::new(BTreeMap::new())),
             time_ms: TIME_MOST_MS,
+            stop_within: STOP_WITHIN,
             file: None,
             saving: Arc::new(Mutex::new(())),
         }
@@ -208,6 +210,13 @@ impl Workers {
     #[cfg(test)]
     pub fn with_time(mut self, time_ms: u64) -> Self {
         self.time_ms = time_ms;
+        self
+    }
+
+    /// How long a stop waits for the worker before it stops it for the room all the same.
+    #[cfg(test)]
+    pub fn with_stop_within(mut self, within: Duration) -> Self {
+        self.stop_within = within;
         self
     }
 
@@ -450,7 +459,7 @@ impl Workers {
             .map(|slot| slot.cancel.clone())
             .ok_or_else(|| "NOT_FOUND: no such worker in this room".to_owned())?;
         cancel.cancel();
-        let end = Instant::now() + STOP_WITHIN;
+        let end = Instant::now() + self.stop_within;
         while Instant::now() < end && self.view(room, worker)?["state"] == "running" {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }

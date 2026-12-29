@@ -11,6 +11,6 @@
 - PROVIDER_CALL does not tell the refused calls (429, key) and the calls of the advisor.
 - The workers are kept in workers.json, not in the file of the room: deleting a room drops its records only at the next start. The number of a new worker is the highest in the table plus one; if workers.json is lost the ledger may refuse an old number (no test).
 - Bookings: the wiring of write_blocked through Workers has no test, and bookings after a fallback to another model are not proved.
-- The mutants of S10 stay: limit shown as done, a forced stop shown as done. One mutant of S13c (the hook of the switch not called) was not run.
+- Closed 29.12.2026: the two mutants of S10 (limit shown as done, a forced stop shown as done) are killed by two tests in workers_tests.rs; the time of a stop can be set in tests (with_stop_within). Still open: one mutant of S13c (the hook of the switch not called) was not run.
 - By hand, not done: the window with the cards of providers, grants, advisor and workers; real providers; a separate Tester at an exact commit; three CI runs.
 - Fixed in this check: two allow(dead_code) in worker_browser.rs and worker_shell.rs that hid dead code.
