@@ -1,0 +1,16 @@
+# LOG-022-b · Проверка долгов по SPEC-022
+
+Продолжение [LOG-022](LOG-022.md#s022-log). Состояние шагов только в [PLAN](PLAN.md#steps).
+
+<a id="s022-debts"></a>
+## Долги, найденные при проверке локальных коммитов, 29.12.2026
+
+- One full run of the suite, right after the mutant runs of S13b, ended with exit code 101 though no test was shown as failed; the rerun was green; the cause is not found (a test that depends on time or on the Credential Manager is suspected).
+- The stop button of the owner (room:worker_stop) only cancels the worker; agent_work has a forced stop after 5 s, the button has none.
+- The panel: a click on a provider does not fill its form; there is no field for the hourly limit of all rooms (provider:limits); the owner cannot make a grant of his own, he can only confirm what the coordinator proposed.
+- PROVIDER_CALL does not tell the refused calls (429, key) and the calls of the advisor.
+- The workers are kept in workers.json, not in the file of the room: deleting a room drops its records only at the next start. The number of a new worker is the highest in the table plus one; if workers.json is lost the ledger may refuse an old number (no test).
+- Bookings: the wiring of write_blocked through Workers has no test, and bookings after a fallback to another model are not proved.
+- The mutants of S10 stay: limit shown as done, a forced stop shown as done. One mutant of S13c (the hook of the switch not called) was not run.
+- By hand, not done: the window with the cards of providers, grants, advisor and workers; real providers; a separate Tester at an exact commit; three CI runs.
+- Fixed in this check: two allow(dead_code) in worker_browser.rs and worker_shell.rs that hid dead code.
