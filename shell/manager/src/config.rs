@@ -15,7 +15,7 @@ const UNREADABLE: &str =
     "Unable to read local configuration. Check the provider name and file permissions.";
 
 /// The keys a save writes, in the order of the file.
-const SAVED: [&str; 29] = [
+const SAVED: [&str; 30] = [
     "MCP_API_KEY",
     "AUTH_METHODS",
     "BASIC_AUTH_USER",
@@ -44,6 +44,7 @@ const SAVED: [&str; 29] = [
     "MAX_FILE_BYTES",
     "DISABLED_TOOLS",
     "SWARM",
+    "SUBAGENTS",
     "ACCESS_TOKENS",
 ];
 
@@ -146,6 +147,7 @@ fn defaults(folder: &str, profile: Profile) -> Config {
         ("MAX_FILE_BYTES", text("10485760")),
         ("DISABLED_TOOLS", text("")),
         ("SWARM", text("off")),
+        ("SUBAGENTS", text("off")),
         ("ACCESS_TOKENS", text("off")),
     ]
     .into_iter()
@@ -405,6 +407,17 @@ pub fn save(folder: &str, profile: Profile, change: &Map<String, Value>) -> Resu
         return fail("Swarm must be on or off");
     }
     set(&mut text, "SWARM", swarm);
+    // SPEC-022 FR-1: the subagents by API are off unless the owner turns them on.
+    let subagents = js::trim(&get(&text, "SUBAGENTS")).to_lowercase();
+    let subagents = if subagents.is_empty() {
+        "off".to_owned()
+    } else {
+        subagents
+    };
+    if subagents != "on" && subagents != "off" {
+        return fail("Subagents must be on or off");
+    }
+    set(&mut text, "SUBAGENTS", subagents);
     // The rooms need the named tokens; the panel writes both settings together.
     let tokens = js::trim(&get(&text, "ACCESS_TOKENS")).to_lowercase();
     let tokens = if tokens.is_empty() {
@@ -483,5 +496,26 @@ mod tests {
         assert_eq!(key_of("1PORT=1"), None);
         assert_eq!(key_of("dotted.name=1"), None);
         assert_eq!(key_of("export PORT=1"), None);
+    }
+
+    #[test]
+    fn subagents_are_off_until_the_owner_turns_them_on_and_take_only_on_or_off() {
+        let dir = std::env::temp_dir().join(format!("mcp-shell-subagents-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let folder = dir.to_string_lossy().into_owned();
+        let now = || read(&folder, Profile::PILOT).unwrap()["SUBAGENTS"].clone();
+        assert_eq!(now(), "off");
+        let change = |value: &str| {
+            let mut map = Map::new();
+            map.insert("SUBAGENTS".to_owned(), Value::String(value.to_owned()));
+            map
+        };
+        save(&folder, Profile::PILOT, &change(" ON ")).unwrap();
+        assert_eq!(now(), "on");
+        assert!(save(&folder, Profile::PILOT, &change("maybe")).is_err());
+        assert_eq!(now(), "on", "a refused value changes nothing");
+        save(&folder, Profile::PILOT, &change("")).unwrap();
+        assert_eq!(now(), "off");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

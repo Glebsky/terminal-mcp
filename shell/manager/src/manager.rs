@@ -375,6 +375,14 @@ impl Manager {
             "room:seat",
             "room:step",
             "room:limits",
+            "room:worker_stop",
+            "room:grant",
+            "room:grant_decline",
+            "room:grant_revoke",
+            "provider:list",
+            "provider:set",
+            "provider:remove",
+            "provider:limits",
         ]
         .contains(&kind)
         {
@@ -398,6 +406,12 @@ impl Manager {
             "path",
             "text",
             "prompt",
+            "key",
+            "service",
+            "model",
+            "folder",
+            "base_url",
+            "access",
         ] {
             if let Some(text) = frame[key].as_str() {
                 command[key] = json!(text);
@@ -455,12 +469,49 @@ impl Manager {
             "next",
             "id",
             "after",
+            "worker",
+            "proposal",
+            "steps",
+            "rpm",
+            "rph",
+            "answers_per_hour",
         ] {
             if let Some(number) = frame[key].as_u64() {
                 command[key] = json!(number);
             }
         }
+        // SPEC-022: the grant of a worker and the providers. A list is a list of what it should hold;
+        // the server refuses what is left.
+        if kind.starts_with("provider:") || kind.starts_with("room:grant") {
+            if let Some(browser) = frame["browser"].as_bool() {
+                command["browser"] = json!(browser);
+            }
+            if let Some(list) = frame["commands"].as_array() {
+                let list: Vec<&str> = list.iter().filter_map(Value::as_str).take(50).collect();
+                command["commands"] = json!(list);
+            }
+            if let Some(rows) = frame["models"].as_array() {
+                let rows: Vec<Value> = rows.iter().take(32).filter_map(Self::model_row).collect();
+                command["models"] = json!(rows);
+            }
+        }
         Some(command)
+    }
+
+    /// One model of a provider: a name, or a name with its kinds and the flag of tools.
+    fn model_row(row: &Value) -> Option<Value> {
+        if let Some(name) = row.as_str() {
+            return Some(json!(name));
+        }
+        let mut out = json!({ "name": row["name"].as_str()? });
+        if let Some(kinds) = row["kinds"].as_array() {
+            let kinds: Vec<&str> = kinds.iter().filter_map(Value::as_str).collect();
+            out["kinds"] = json!(kinds);
+        }
+        if let Some(tools) = row["tools"].as_bool() {
+            out["tools"] = json!(tools);
+        }
+        Some(out)
     }
 
     /// Starts the server unless it is there already. Only `server:ready` makes it "running".

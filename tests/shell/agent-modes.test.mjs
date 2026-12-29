@@ -29,13 +29,15 @@ function modes() {
     roomsStale: (...a) => m.roomsStale(...a),
     roomsHelp: (...a) => plain(m.roomsHelp(...a)),
     roomsTip: (...a) => m.roomsTip(...a),
+    providerFrame: (...a) => plain(m.providerFrame(...a)),
+    providerLine: (...a) => m.providerLine(...a),
   };
 }
 
 const ids = (cards) => cards.map((c) => c.id);
 const ALL_READY = { subagents: true, swarm: true, table: true };
 
-test('all three modes are off by default and only the swarm can be switched before steps 4.3 and 4.4', () => {
+test('all three modes are off by default and the swarm and the subagents can be switched and the table is still soon', () => {
   const m = modes();
   for (const cfg of [undefined, null, {}, { SWARM: 'off' }, { SWARM: '' }, { SWARM: 'maybe' }]) {
     const state = m.state(cfg);
@@ -43,7 +45,7 @@ test('all three modes are off by default and only the swarm can be switched befo
   }
   const cards = m.cards(m.state({}));
   assert.deepEqual(ids(cards), ['subagents', 'swarm', 'table']);
-  assert.deepEqual(cards.map((c) => [c.on, c.soon, c.disabled]), [[false, true, true], [false, false, false], [false, true, true]]);
+  assert.deepEqual(cards.map((c) => [c.on, c.soon, c.disabled]), [[false, false, false], [false, false, false], [false, true, true]]);
 });
 
 test('SWARM=on in the settings turns the swarm card on, capitals and spaces do not matter', () => {
@@ -59,10 +61,10 @@ test('switching the swarm gives the setting to write, a mode that is not ready i
   assert.equal(on.ok, true);
   assert.deepEqual(on.warn, []);
   // The rooms need the named tokens, or the server stops at start: the switch writes both.
-  assert.deepEqual(m.config(on.state), { SWARM: 'on', ACCESS_TOKENS: 'on' });
+  assert.deepEqual(m.config(on.state), { SWARM: 'on', ACCESS_TOKENS: 'on', SUBAGENTS: 'off' });
   const off = m.toggle(on.state, 'swarm', false);
-  assert.deepEqual(m.config(off.state), { SWARM: 'off' });
-  for (const id of ['subagents', 'table']) {
+  assert.deepEqual(m.config(off.state), { SWARM: 'off', SUBAGENTS: 'off' });
+  for (const id of ['table']) {
     const refused = m.toggle(m.state({}), id, true);
     assert.equal(refused.ok, false, id);
     assert.deepEqual(refused.state, m.state({}), id);
@@ -183,4 +185,39 @@ test('the tooltip of the rooms icon says what the rooms are for', () => {
   assert.ok(m.roomsTip('ru').includes('Комнаты') && m.roomsTip('ru').length > 30, 'a title and a description');
   assert.ok(m.roomsTip('en').includes('Rooms') || m.roomsTip('en').includes('rooms'), 'English too');
   assert.equal(m.roomsTip('xx'), m.roomsTip('ru'), 'an unknown language falls back to Russian');
+});
+
+test('the subagents card follows SUBAGENTS=on only while the swarm is on, and the switch writes both settings', () => {
+  const m = modes();
+  assert.equal(m.state({ SWARM: 'on', SUBAGENTS: 'on' }).subagents, true);
+  assert.equal(m.state({ SWARM: 'on', SUBAGENTS: ' ON ' }).subagents, true);
+  assert.equal(m.state({ SWARM: 'off', SUBAGENTS: 'on' }).subagents, false);
+  assert.equal(m.state({ SWARM: 'on' }).subagents, false);
+  const on = m.toggle(m.state({}), 'subagents', true);
+  assert.equal(on.ok, true);
+  assert.deepEqual(m.config(on.state), { SWARM: 'on', ACCESS_TOKENS: 'on', SUBAGENTS: 'on' });
+  const off = m.toggle(on.state, 'subagents', false);
+  assert.deepEqual(m.config(off.state), { SWARM: 'on', ACCESS_TOKENS: 'on', SUBAGENTS: 'off' });
+});
+
+test('a provider is saved from what the owner typed: models with kinds and the flag of tools, a key only when typed', () => {
+  const m = modes();
+  const form = { id: ' p ', base_url: 'https://x.example/v1', key: '', models: 'plain, deep:review+quick, raw/notools, mix:writing/notools, ,:quick', rpm: '2', rph: '' };
+  assert.deepEqual(m.providerFrame(form), {
+    type: 'provider:set', id: 'p', base_url: 'https://x.example/v1', rpm: 2, rph: 0,
+    models: ['plain', { name: 'deep', kinds: ['review', 'quick'] }, { name: 'raw', tools: false }, { name: 'mix', kinds: ['writing'], tools: false }],
+  });
+  assert.equal(m.providerFrame({ ...form, key: ' sk-1 ' }).key, 'sk-1');
+  assert.equal('key' in m.providerFrame(form), false);
+  for (const bad of [{ id: '' }, { base_url: ' ' }, { rpm: 'x' }, { rph: '-1' }, { rpm: '1.5' }]) {
+    assert.equal(m.providerFrame({ ...form, ...bad }).error, 'bad', JSON.stringify(bad));
+  }
+});
+
+test('a provider line tells the models, the key, the limits and the trouble in words', () => {
+  const m = modes();
+  const w = { pModelsWord: 'models', pKeyOk: 'key is set', pNoKey: 'no key' };
+  const row = { id: 'p', base_url: 'https://x.example/v1', models: ['a', 'b'], rpm: 2, rph: 0, has_key: true };
+  assert.equal(m.providerLine(row, w), 'p \u00b7 https://x.example/v1 \u00b7 2 models \u00b7 key is set \u00b7 RPM 2');
+  assert.equal(m.providerLine({ ...row, has_key: false, rph: 9, trouble: 'check the key' }, w), 'p \u00b7 https://x.example/v1 \u00b7 2 models \u00b7 no key \u00b7 RPM 2 \u00b7 RPH 9 \u00b7 check the key');
 });

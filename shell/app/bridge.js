@@ -405,7 +405,9 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   Object.assign(RWORDS.en, { spend: 'Subagents spent', spendCalls: 'calls', spendTokens: 'tokens', spendSteps: 'steps', spendTime: 'time', spendSec: 's', spendLeft: 'left', spendFree: 'no limit' });
   Object.assign(RWORDS.ru, { spend: 'Расход субагентов', spendCalls: 'вызовы', spendTokens: 'токены', spendSteps: 'шаги', spendTime: 'время', spendSec: 'с', spendLeft: 'осталось', spendFree: 'без лимита' });
   Object.assign(RWORDS.en, { worker: 'Worker', workerStop: 'Stop the worker', workerWaits: 'waits for a limit until', wRunning: 'works', wDone: 'done', wStopped: 'stopped', wLimit: 'limit', wError: 'error' });
+  Object.assign(RWORDS.en, { providers: 'Providers (API)', providersHint: 'Services the subagents may use. The keys stay in the Credential Manager, never in a file.', pId: 'Name (small letters, digits, - _)', pUrl: 'Address, https://.../v1', pKey: 'Key (empty keeps the old one)', pModels: 'Models: name, name:review+quick, name/notools', pRpm: 'Requests a minute (0 = no limit)', pRph: 'Requests an hour (0 = no limit)', pSave: 'Save the provider', pRemove: 'Remove the provider and its key', pBad: 'The name and the address are needed, and each limit is a whole number.', pNoKey: 'no key', pKeyOk: 'key is set', pModelsWord: 'models', pNone: 'No providers yet.' });
   Object.assign(RWORDS.ru, { worker: 'Воркер', workerStop: 'Остановить воркера', workerWaits: 'ждёт лимит до', wRunning: 'работает', wDone: 'готов', wStopped: 'остановлен', wLimit: 'лимит', wError: 'ошибка' });
+  Object.assign(RWORDS.ru, { providers: 'Провайдеры (API)', providersHint: 'Сервисы, которыми могут пользоваться субагенты. Ключи лежат в Диспетчере учётных данных, не в файле.', pId: 'Имя (строчные буквы, цифры, - _)', pUrl: 'Адрес, https://.../v1', pKey: 'Ключ (пусто: оставить прежний)', pModels: 'Модели: имя, имя:review+quick, имя/notools', pRpm: 'Запросов в минуту (0 = без лимита)', pRph: 'Запросов в час (0 = без лимита)', pSave: 'Сохранить провайдера', pRemove: 'Удалить провайдера и его ключ', pBad: 'Нужны имя и адрес, а каждый лимит это целое число.', pNoKey: 'нет ключа', pKeyOk: 'ключ задан', pModelsWord: 'моделей', pNone: 'Провайдеров пока нет.' });
   Object.assign(RWORDS.en, { autoAccept: 'Accept by itself when the check passes' });
   Object.assign(RWORDS.ru, { autoAccept: 'Принимать самому, если проверка пройдена' });
   Object.assign(RWORDS.en, { resultFailed: 'not done', advHint: 'Not needed to start: the task, role names, limit of chats.' });
@@ -426,15 +428,54 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     roomTask = '';
     return text ? rwords().taskIntro + text + rwords().taskOutro : '';
   }
+  // SPEC-022 FR-2: the frame that saves a provider, from what the owner typed. A model is a name, then
+  // :kinds joined by + (quick, review, writing), then /notools when it cannot call tools. No DOM.
+  function providerFrame(form) {
+    var id = String(form.id || '').trim();
+    var url = String(form.base_url || '').trim();
+    var limit = function (v) {
+      var text = String(v === undefined || v === null ? '' : v).trim();
+      if (text === '') return 0;
+      return /^\d{1,9}$/.test(text) ? parseInt(text, 10) : -1;
+    };
+    var rpm = limit(form.rpm);
+    var rph = limit(form.rph);
+    if (!id || !url || rpm < 0 || rph < 0) return { error: 'bad' };
+    var models = String(form.models || '').split(',').map(function (m) { return m.trim(); }).filter(Boolean).map(function (m) {
+      var tools = true;
+      if (/\/notools$/i.test(m)) { tools = false; m = m.replace(/\/notools$/i, ''); }
+      var at = m.indexOf(':');
+      var name = (at < 0 ? m : m.slice(0, at)).trim();
+      var kinds = at < 0 ? [] : m.slice(at + 1).split('+').map(function (k) { return k.trim().toLowerCase(); }).filter(Boolean);
+      if (!kinds.length && tools) return name;
+      var row = { name: name };
+      if (kinds.length) row.kinds = kinds;
+      if (!tools) row.tools = false;
+      return row;
+    }).filter(function (m) { return (typeof m === 'string' ? m : m.name) !== ''; });
+    var frame = { type: 'provider:set', id: id, base_url: url, models: models, rpm: rpm, rph: rph };
+    var key = String(form.key || '').trim();
+    if (key) frame.key = key;
+    return frame;
+  }
+  // One provider of the list as a line of words: the name, the address, the models, the key, the limits and the trouble.
+  function providerLine(row, w) {
+    var parts = [row.id, row.base_url, (row.models || []).length + ' ' + w.pModelsWord, row.has_key ? w.pKeyOk : w.pNoKey];
+    if (row.rpm) parts.push('RPM ' + row.rpm);
+    if (row.rph) parts.push('RPH ' + row.rph);
+    if (row.trouble) parts.push(String(row.trouble));
+    return parts.join(' \u00b7 ');
+  }
   var modesCfg = null;
   var modePending = null;
   // SPEC-021-rooms-2 FR-10: the three modes of agents, their cards and what a switch does. No DOM here;
   // only the swarm is ready until the steps of the subagents and of the table are accepted.
-  var MODES_READY = { subagents: false, swarm: true, table: false };
+  var MODES_READY = { subagents: true, swarm: true, table: false };
   var MODE_IDS = ['subagents', 'swarm', 'table'];
   function modeState(cfg) {
     var v = cfg && typeof cfg.SWARM === 'string' ? cfg.SWARM.trim().toLowerCase() : 'off';
-    return { subagents: false, swarm: v === 'on', table: false };
+    var sv = cfg && typeof cfg.SUBAGENTS === 'string' ? cfg.SUBAGENTS.trim().toLowerCase() : 'off';
+    return { subagents: v === 'on' && sv === 'on', swarm: v === 'on', table: false };
   }
   function modeCards(state, ready) {
     ready = ready || MODES_READY;
@@ -451,7 +492,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     return { ok: true, state: next, warn: warn };
   }
   // The rooms need the named tokens, or the server stops at start: the switch writes both.
-  function modeConfig(state) { return state.swarm ? { SWARM: 'on', ACCESS_TOKENS: 'on' } : { SWARM: 'off' }; }
+  function modeConfig(state) { return state.swarm ? { SWARM: 'on', ACCESS_TOKENS: 'on', SUBAGENTS: state.subagents ? 'on' : 'off' } : { SWARM: 'off', SUBAGENTS: 'off' }; }
   // A room cannot be opened while the swarm is off; a config that is not loaded yet does not block it.
   function modeCanOpen(cfg) { return !cfg || modeState(cfg).swarm; }
   // SPEC-021-rooms-3 FR-2, FR-4: the frame that opens a room and the card of a room as lines of words. No DOM.
@@ -524,7 +565,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }  function roomsHelp(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
-  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip } });
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine } });
   Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
   Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
   Object.assign(RWORDS.ru, { planTitle: 'План выполнения', planAfter: 'после', planEdit: 'Править шаг', planText: 'Текст шага', planTo: 'Исполнитель шага', planSave: 'Сохранить шаг', planStarted: 'Шаг уже начат: его нельзя править.', plan_todo: 'не начат', plan_doing: 'в работе', plan_done: 'готов', plan_failed: 'не выполнен', planReturns: 'возвратов', planStuck: 'Шаг вернулся три раза и сам больше не выдаётся: поправь его, и счёт начнётся заново.' });
@@ -548,6 +589,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     }, function (error) { delete roomWaiting[id]; roomNote = String(error); drawRooms(); });
   }
   function roomRefresh() {
+    if (modeState(modesCfg).subagents) providerLoad();
     modesLoad();
     roomAsk({ type: 'room:list' }, function (frame) {
       if (frame.ok) roomList = frame.rooms || []; else roomNote = roomFailure(frame);
@@ -615,7 +657,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   function modesLoad() {
     var api = window.shellAPI;
     if (!api || !api.getConfig) return;
-    api.getConfig().then(function (cfg) { modesCfg = cfg; drawRooms(); }, function () {});
+    api.getConfig().then(function (cfg) { modesCfg = cfg; if (modeState(cfg).subagents) providerLoad(); drawRooms(); }, function () {});
   }
   function modeApply(plan) {
     modePending = null;
@@ -1101,6 +1143,53 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     wrap.appendChild(err);
     return wrap;
   }
+  var providerList = null;
+  function providerLoad() {
+    roomAsk({ type: 'provider:list' }, function (frame) {
+      if (frame.ok) providerList = frame.providers || [];
+      drawRooms();
+    });
+  }
+  // SPEC-022 FR-2: the providers of the owner: the list, one line each, and a form to add or change one.
+  function providersCard(w) {
+    var card = panelCard();
+    var top = line('gap:10px');
+    top.appendChild(badgeBox('bot', 'green'));
+    var title = element('div', 'flex:1;min-width:0');
+    title.appendChild(element('div', 'font-size:15px;font-weight:600', w.providers));
+    title.appendChild(muted(w.providersHint));
+    top.appendChild(title);
+    card.appendChild(top);
+    var rows = element('div', 'display:flex;flex-direction:column;gap:6px;margin-top:10px');
+    (providerList || []).forEach(function (p) {
+      var row = line('gap:8px');
+      row.appendChild(dot(p.trouble ? 'amber' : (p.has_key ? 'green' : 'red')));
+      row.appendChild(element('div', 'flex:1;min-width:0;font-size:13px;word-break:break-word', providerLine(p, w)));
+      row.appendChild(iconButton('x', w.pRemove, function () { roomDo({ type: 'provider:remove', id: p.id }); }, 'red'));
+      rows.appendChild(row);
+    });
+    if (providerList && !providerList.length) rows.appendChild(muted(w.pNone));
+    card.appendChild(rows);
+    var form = line('flex-wrap:wrap;margin-top:10px');
+    var fields = {};
+    [['id', w.pId, 'text'], ['base_url', w.pUrl, 'text'], ['key', w.pKey, 'password'], ['models', w.pModels, 'text'], ['rpm', w.pRpm, 'text'], ['rph', w.pRph, 'text']].forEach(function (spec) {
+      var input = element('input', FIELD + ';flex:1;min-width:180px;min-height:32px');
+      input.type = spec[2];
+      input.placeholder = spec[1];
+      input.title = spec[1];
+      input.maxLength = spec[0] === 'models' ? 1500 : 2600;
+      fields[spec[0]] = input;
+      form.appendChild(input);
+    });
+    form.appendChild(primaryButton('plus', w.pSave, function () {
+      var frame = providerFrame({ id: fields.id.value, base_url: fields.base_url.value, key: fields.key.value, models: fields.models.value, rpm: fields.rpm.value, rph: fields.rph.value });
+      if (frame.error) { roomNote = w.pBad; drawRooms(); return; }
+      fields.key.value = '';
+      roomDo(frame);
+    }));
+    card.appendChild(form);
+    return card;
+  }
   function drawRooms() {    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }
     var old = document.getElementById('mcp-rooms');
     var keepTop = old ? old.scrollTop : 0;
@@ -1127,6 +1216,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     drawModes(modes, w);
     head.appendChild(modes);
     veil.appendChild(head);
+    if (modeState(modesCfg).subagents) veil.appendChild(providersCard(w));
 
     if (roomCode) {
       var shownCode = panelCard();

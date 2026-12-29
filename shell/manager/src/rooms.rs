@@ -245,4 +245,48 @@ mod forwarded_frames {
         );
         assert!(Manager::history_frame(&json!({ "type": "server:stop" })).is_none());
     }
+
+    /// SPEC-022 task 12: the stop button of a worker, the grant and the providers reach the server.
+    #[test]
+    fn the_frames_of_workers_and_providers_pass_with_their_numbers_texts_and_lists() {
+        let stop = json!({ "type": "room:worker_stop", "request_id": "a", "room": 3, "worker": 2 });
+        assert_eq!(Manager::history_frame(&stop).expect("forwarded"), stop);
+        let grant = json!({
+            "type": "room:grant", "request_id": "b", "room": 3, "service": "s", "model": "m",
+            "folder": "C:\\work", "access": "write", "commands": ["cargo test"], "browser": true, "steps": 9
+        });
+        assert_eq!(Manager::history_frame(&grant).expect("forwarded"), grant);
+        let set = json!({
+            "type": "provider:set", "request_id": "c", "id": "p", "base_url": "https://x.example/v1",
+            "key": "k", "rpm": 2, "rph": 0,
+            "models": ["plain", { "name": "deep", "kinds": ["review"], "tools": false }]
+        });
+        assert_eq!(Manager::history_frame(&set).expect("forwarded"), set);
+        for kind in [
+            "room:grant_decline",
+            "room:grant_revoke",
+            "provider:list",
+            "provider:remove",
+        ] {
+            assert!(
+                Manager::history_frame(&json!({ "type": kind })).is_some(),
+                "{kind}"
+            );
+        }
+        let limit = json!({ "type": "provider:limits", "request_id": "d", "answers_per_hour": 40 });
+        assert_eq!(Manager::history_frame(&limit).expect("forwarded"), limit);
+    }
+
+    #[test]
+    fn what_is_not_text_or_a_number_in_a_worker_frame_is_dropped_here() {
+        let odd = json!({
+            "type": "room:grant", "worker": "2", "service": 5, "commands": ["ok", 7], "browser": "yes",
+            "models": [{ "kinds": ["quick"] }, 3]
+        });
+        let sent = Manager::history_frame(&odd).expect("forwarded");
+        assert!(sent.get("worker").is_none() && sent.get("service").is_none());
+        assert!(sent.get("browser").is_none());
+        assert_eq!(sent["commands"], json!(["ok"]));
+        assert_eq!(sent["models"], json!([]));
+    }
 }
