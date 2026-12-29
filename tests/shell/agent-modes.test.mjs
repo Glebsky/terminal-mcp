@@ -31,6 +31,7 @@ function modes() {
     roomsTip: (...a) => m.roomsTip(...a),
     providerFrame: (...a) => plain(m.providerFrame(...a)),
     providerLine: (...a) => m.providerLine(...a),
+    grantLine: (...a) => m.grantLine(...a),
   };
 }
 
@@ -220,4 +221,12 @@ test('a provider line tells the models, the key, the limits and the trouble in w
   const row = { id: 'p', base_url: 'https://x.example/v1', models: ['a', 'b'], rpm: 2, rph: 0, has_key: true };
   assert.equal(m.providerLine(row, w), 'p \u00b7 https://x.example/v1 \u00b7 2 models \u00b7 key is set \u00b7 RPM 2');
   assert.equal(m.providerLine({ ...row, has_key: false, rph: 9, trouble: 'check the key' }, w), 'p \u00b7 https://x.example/v1 \u00b7 2 models \u00b7 no key \u00b7 RPM 2 \u00b7 RPH 9 \u00b7 check the key');
+});
+
+test('a grant is shown with its number, folder, level, every command, the browser and the steps', () => {
+  const m = modes();
+  const w = { gNoCommands: 'no commands', gBrowserOn: 'browser: here', gBrowserOff: 'no browser', gSteps: 'steps', gNoLimit: 'no limit' };
+  const grant = { id: 4, service: 's', model: 'm', folder: 'C:\\work', access: 'write', commands: ['cargo test', 'git status'], browser: true, steps: 12 };
+  assert.equal(m.grantLine(grant, w), '#4 \u00b7 s/m \u00b7 C:\\work \u00b7 write \u00b7 cargo test; git status \u00b7 browser: here \u00b7 steps 12');
+  assert.equal(m.grantLine({ ...grant, commands: [], browser: false, steps: 0 }, w), '#4 \u00b7 s/m \u00b7 C:\\work \u00b7 write \u00b7 no commands \u00b7 no browser \u00b7 steps no limit');
 });

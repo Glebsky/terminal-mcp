@@ -406,8 +406,10 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   Object.assign(RWORDS.ru, { spend: 'Расход субагентов', spendCalls: 'вызовы', spendTokens: 'токены', spendSteps: 'шаги', spendTime: 'время', spendSec: 'с', spendLeft: 'осталось', spendFree: 'без лимита' });
   Object.assign(RWORDS.en, { worker: 'Worker', workerStop: 'Stop the worker', workerWaits: 'waits for a limit until', wRunning: 'works', wDone: 'done', wStopped: 'stopped', wLimit: 'limit', wError: 'error' });
   Object.assign(RWORDS.en, { providers: 'Providers (API)', providersHint: 'Services the subagents may use. The keys stay in the Credential Manager, never in a file.', pId: 'Name (small letters, digits, - _)', pUrl: 'Address, https://.../v1', pKey: 'Key (empty keeps the old one)', pModels: 'Models: name, name:review+quick, name/notools', pRpm: 'Requests a minute (0 = no limit)', pRph: 'Requests an hour (0 = no limit)', pSave: 'Save the provider', pRemove: 'Remove the provider and its key', pBad: 'The name and the address are needed, and each limit is a whole number.', pNoKey: 'no key', pKeyOk: 'key is set', pModelsWord: 'models', pNone: 'No providers yet.' });
+  Object.assign(RWORDS.en, { grants: 'Grants for workers', gWaiting: 'waits for you', gAllow: 'Allow', gDecline: 'Decline', gRevoke: 'Take the grant back', gNoCommands: 'no commands', gBrowserOn: 'browser: this computer only', gBrowserOff: 'no browser', gSteps: 'steps', gNoLimit: 'no limit' });
   Object.assign(RWORDS.ru, { worker: 'Воркер', workerStop: 'Остановить воркера', workerWaits: 'ждёт лимит до', wRunning: 'работает', wDone: 'готов', wStopped: 'остановлен', wLimit: 'лимит', wError: 'ошибка' });
   Object.assign(RWORDS.ru, { providers: 'Провайдеры (API)', providersHint: 'Сервисы, которыми могут пользоваться субагенты. Ключи лежат в Диспетчере учётных данных, не в файле.', pId: 'Имя (строчные буквы, цифры, - _)', pUrl: 'Адрес, https://.../v1', pKey: 'Ключ (пусто: оставить прежний)', pModels: 'Модели: имя, имя:review+quick, имя/notools', pRpm: 'Запросов в минуту (0 = без лимита)', pRph: 'Запросов в час (0 = без лимита)', pSave: 'Сохранить провайдера', pRemove: 'Удалить провайдера и его ключ', pBad: 'Нужны имя и адрес, а каждый лимит это целое число.', pNoKey: 'нет ключа', pKeyOk: 'ключ задан', pModelsWord: 'моделей', pNone: 'Провайдеров пока нет.' });
+  Object.assign(RWORDS.ru, { grants: 'Разрешения воркерам', gWaiting: 'ждёт вас', gAllow: 'Разрешить', gDecline: 'Отклонить', gRevoke: 'Отозвать разрешение', gNoCommands: 'без команд', gBrowserOn: 'браузер: только этот компьютер', gBrowserOff: 'без браузера', gSteps: 'шагов', gNoLimit: 'без лимита' });
   Object.assign(RWORDS.en, { autoAccept: 'Accept by itself when the check passes' });
   Object.assign(RWORDS.ru, { autoAccept: 'Принимать самому, если проверка пройдена' });
   Object.assign(RWORDS.en, { resultFailed: 'not done', advHint: 'Not needed to start: the task, role names, limit of chats.' });
@@ -465,6 +467,12 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     if (row.rph) parts.push('RPH ' + row.rph);
     if (row.trouble) parts.push(String(row.trouble));
     return parts.join(' \u00b7 ');
+  }
+  // SPEC-022 FR-18: what the owner sees of a grant before and after the confirmation: the number, the service and
+  // the model, the folder, the level, every command, the browser and the steps. No DOM.
+  function grantLine(g, w) {
+    var commands = (g.commands || []).length ? g.commands.join('; ') : w.gNoCommands;
+    return ['#' + g.id, g.service + '/' + g.model, g.folder, g.access, commands, g.browser ? w.gBrowserOn : w.gBrowserOff, w.gSteps + ' ' + (g.steps ? g.steps : w.gNoLimit)].join(' \u00b7 ');
   }
   var modesCfg = null;
   var modePending = null;
@@ -565,7 +573,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }  function roomsHelp(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
-  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine } });
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine, grantLine: grantLine } });
   Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
   Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
   Object.assign(RWORDS.ru, { planTitle: 'План выполнения', planAfter: 'после', planEdit: 'Править шаг', planText: 'Текст шага', planTo: 'Исполнитель шага', planSave: 'Сохранить шаг', planStarted: 'Шаг уже начат: его нельзя править.', plan_todo: 'не начат', plan_doing: 'в работе', plan_done: 'готов', plan_failed: 'не выполнен', planReturns: 'возвратов', planStuck: 'Шаг вернулся три раза и сам больше не выдаётся: поправь его, и счёт начнётся заново.' });
@@ -1143,6 +1151,41 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     wrap.appendChild(err);
     return wrap;
   }
+  // SPEC-022 FR-17, FR-18: the grants of a room. What the coordinator proposed waits for the owner, who may give a
+  // lower level or decline; what is granted can be taken back.
+  function grantsBlock(room, w) {
+    var g = room.grants || {};
+    var waiting = g.proposed || [];
+    var live = g.live || [];
+    if (!waiting.length && !live.length) return null;
+    var rank = { read: 0, write: 1, full: 2 };
+    var box = element('div', 'display:flex;flex-direction:column;gap:6px;margin-top:8px');
+    box.appendChild(element('div', 'font-size:12px;opacity:.7', w.grants));
+    waiting.forEach(function (p) {
+      var row = line('gap:8px;flex-wrap:wrap');
+      row.appendChild(dot('amber'));
+      row.appendChild(element('div', 'flex:1;min-width:200px;font-size:13px;word-break:break-word', w.gWaiting + ': ' + grantLine(p, w)));
+      var level = element('select', FIELD);
+      ['read', 'write', 'full'].filter(function (l) { return rank[l] <= rank[p.access]; }).forEach(function (l) {
+        var option = element('option', '', l);
+        option.value = l;
+        if (l === p.access) option.selected = true;
+        level.appendChild(option);
+      });
+      row.appendChild(level);
+      row.appendChild(textButton(w.gAllow, function () { roomDo({ type: 'room:grant', room: room.room, proposal: p.id, access: level.value }); }));
+      row.appendChild(textButton(w.gDecline, function () { roomDo({ type: 'room:grant_decline', room: room.room, proposal: p.id }); }));
+      box.appendChild(row);
+    });
+    live.forEach(function (x) {
+      var row = line('gap:8px');
+      row.appendChild(dot('green'));
+      row.appendChild(element('div', 'flex:1;min-width:0;font-size:13px;word-break:break-word', grantLine(x, w)));
+      row.appendChild(iconButton('x', w.gRevoke, function () { roomDo({ type: 'room:grant_revoke', room: room.room, worker: x.id }); }, 'red'));
+      box.appendChild(row);
+    });
+    return box;
+  }
   var providerList = null;
   function providerLoad() {
     roomAsk({ type: 'provider:list' }, function (frame) {
@@ -1308,6 +1351,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       card.appendChild(rt);
       var spend = roomSpend(room, document.documentElement.lang);
       if (spend) card.appendChild(muted(spend, 'margin-top:6px'));
+      var given = grantsBlock(room, w); if (given) card.appendChild(given);
       var crew = workersBlock(room, w);
       if (crew) card.appendChild(crew);
 
