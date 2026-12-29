@@ -406,6 +406,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   Object.assign(RWORDS.ru, { spend: 'Расход субагентов', spendCalls: 'вызовы', spendTokens: 'токены', spendSteps: 'шаги', spendTime: 'время', spendSec: 'с', spendLeft: 'осталось', spendFree: 'без лимита' });
   Object.assign(RWORDS.en, { worker: 'Worker', workerStop: 'Stop the worker', workerWaits: 'waits for a limit until', wRunning: 'works', wDone: 'done', wStopped: 'stopped', wLimit: 'limit', wError: 'error' });
   Object.assign(RWORDS.en, { providers: 'Providers (API)', providersHint: 'Services the subagents may use. The keys stay in the Credential Manager, never in a file.', pId: 'Name (small letters, digits, - _)', pUrl: 'Address, https://.../v1', pKey: 'Key (empty keeps the old one)', pModels: 'Models: name, name:review+quick, name/notools', pRpm: 'Requests a minute (0 = no limit)', pRph: 'Requests an hour (0 = no limit)', pSave: 'Save the provider', pRemove: 'Remove the provider and its key', pBad: 'The name and the address are needed, and each limit is a whole number.', pNoKey: 'no key', pKeyOk: 'key is set', pModelsWord: 'models', pNone: 'No providers yet.' });
+  Object.assign(RWORDS.en, { advisorMode: 'Requests to the advisor', advisorAllowed: 'Allowed (by the grant of the room)', advisorConfirm: 'With a confirmation (a card for each request)', advisorOff: 'Off', advisorRoom: 'The coordinator may ask the advisor in this room' });
+  Object.assign(RWORDS.ru, { advisorMode: 'Запросы к советнику', advisorAllowed: 'Разрешены (по разрешению комнаты)', advisorConfirm: 'С подтверждением (карточка на каждый запрос)', advisorOff: 'Отключены', advisorRoom: 'Координатор может спрашивать советника в этой комнате' });
   Object.assign(RWORDS.en, { grants: 'Grants for workers', gWaiting: 'waits for you', gAllow: 'Allow', gDecline: 'Decline', gRevoke: 'Take the grant back', gNoCommands: 'no commands', gBrowserOn: 'browser: this computer only', gBrowserOff: 'no browser', gSteps: 'steps', gNoLimit: 'no limit' });
   Object.assign(RWORDS.ru, { worker: 'Воркер', workerStop: 'Остановить воркера', workerWaits: 'ждёт лимит до', wRunning: 'работает', wDone: 'готов', wStopped: 'остановлен', wLimit: 'лимит', wError: 'ошибка' });
   Object.assign(RWORDS.ru, { providers: 'Провайдеры (API)', providersHint: 'Сервисы, которыми могут пользоваться субагенты. Ключи лежат в Диспетчере учётных данных, не в файле.', pId: 'Имя (строчные буквы, цифры, - _)', pUrl: 'Адрес, https://.../v1', pKey: 'Ключ (пусто: оставить прежний)', pModels: 'Модели: имя, имя:review+quick, имя/notools', pRpm: 'Запросов в минуту (0 = без лимита)', pRph: 'Запросов в час (0 = без лимита)', pSave: 'Сохранить провайдера', pRemove: 'Удалить провайдера и его ключ', pBad: 'Нужны имя и адрес, а каждый лимит это целое число.', pNoKey: 'нет ключа', pKeyOk: 'ключ задан', pModelsWord: 'моделей', pNone: 'Провайдеров пока нет.' });
@@ -573,7 +575,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }  function roomsHelp(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
-  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine, grantLine: grantLine } });
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine, grantLine: grantLine, advisorModeFrame: advisorModeFrame, advisorRoomFrame: advisorRoomFrame } });
   Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
   Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
   Object.assign(RWORDS.ru, { planTitle: 'План выполнения', planAfter: 'после', planEdit: 'Править шаг', planText: 'Текст шага', planTo: 'Исполнитель шага', planSave: 'Сохранить шаг', planStarted: 'Шаг уже начат: его нельзя править.', plan_todo: 'не начат', plan_doing: 'в работе', plan_done: 'готов', plan_failed: 'не выполнен', planReturns: 'возвратов', planStuck: 'Шаг вернулся три раза и сам больше не выдаётся: поправь его, и счёт начнётся заново.' });
@@ -600,7 +602,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     if (modeState(modesCfg).subagents) providerLoad();
     modesLoad();
     roomAsk({ type: 'room:list' }, function (frame) {
-      if (frame.ok) roomList = frame.rooms || []; else roomNote = roomFailure(frame);
+      if (frame.ok) { roomList = frame.rooms || []; advisorMode = frame.advisor_mode || 'allowed'; } else roomNote = roomFailure(frame);
       drawRooms();
     });
     roomAsk({ type: 'token:list' }, function (frame) {
@@ -627,6 +629,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     roomAsk({ type: 'room:list' }, function (frame) {
       if (!frame.ok) return;
       var fresh = frame.rooms || [];
+      if (frame.advisor_mode && frame.advisor_mode !== advisorMode) { advisorMode = frame.advisor_mode; roomDirty = true; }
       if (roomsStale(roomList, fresh)) { roomList = fresh; roomDirty = true; }
       roomList.forEach(function (r) { if (!r.closed && feedViews[r.room]) feedPull(r.room); });
       if (roomDirty && roomsOpen && !roomBusy()) { roomDirty = false; drawRooms(); }
@@ -1186,6 +1189,23 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     });
     return box;
   }
+  var advisorMode = 'allowed';
+  // SPEC-022 FR-17: the setting of the advisor for all rooms, and the grant of the advisor for one room.
+  function advisorModeFrame(mode) {
+    return mode === 'allowed' || mode === 'confirm' || mode === 'off' ? { type: 'room:advisor_mode', mode: mode } : null;
+  }
+  function advisorRoomFrame(room, on) { return { type: 'room:advisor', room: room, grant: on === true }; }
+  function advisorRow(room, w) {
+    if (typeof room.advisor !== 'boolean') return null;
+    var row = line('gap:8px;margin-top:8px');
+    var box = element('input', '');
+    box.type = 'checkbox';
+    box.checked = room.advisor;
+    box.onchange = function () { roomDo(advisorRoomFrame(room.room, box.checked)); };
+    row.appendChild(box);
+    row.appendChild(element('div', 'font-size:13px', w.advisorRoom));
+    return row;
+  }
   var providerList = null;
   function providerLoad() {
     roomAsk({ type: 'provider:list' }, function (frame) {
@@ -1203,6 +1223,18 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     title.appendChild(muted(w.providersHint));
     top.appendChild(title);
     card.appendChild(top);
+    var advisor = line('gap:8px;margin-top:10px;flex-wrap:wrap');
+    advisor.appendChild(element('div', 'font-size:13px;flex:1;min-width:200px', w.advisorMode));
+    var pick = element('select', FIELD);
+    [['allowed', w.advisorAllowed], ['confirm', w.advisorConfirm], ['off', w.advisorOff]].forEach(function (o) {
+      var opt = element('option', '', o[1]);
+      opt.value = o[0];
+      if (o[0] === advisorMode) opt.selected = true;
+      pick.appendChild(opt);
+    });
+    pick.onchange = function () { var f = advisorModeFrame(pick.value); if (f) roomDo(f); };
+    advisor.appendChild(pick);
+    card.appendChild(advisor);
     var rows = element('div', 'display:flex;flex-direction:column;gap:6px;margin-top:10px');
     (providerList || []).forEach(function (p) {
       var row = line('gap:8px');
@@ -1351,6 +1383,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       card.appendChild(rt);
       var spend = roomSpend(room, document.documentElement.lang);
       if (spend) card.appendChild(muted(spend, 'margin-top:6px'));
+      var advisorEl = advisorRow(room, w); if (advisorEl) card.appendChild(advisorEl);
       var given = grantsBlock(room, w); if (given) card.appendChild(given);
       var crew = workersBlock(room, w);
       if (crew) card.appendChild(crew);

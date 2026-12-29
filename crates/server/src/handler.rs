@@ -932,6 +932,49 @@ impl NativeTools {
             calls: self.calls.clone(),
         }
     }
+    /// SPEC-022 FR-17: in the setting With a confirmation each request of the advisor has a card with
+    /// the text that leaves the machine; no answer is a no.
+    async fn advisor_card(
+        &self,
+        rooms: &crate::rooms::Rooms,
+        who: &crate::access::Principal,
+        args: Option<&serde_json::Map<String, serde_json::Value>>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), String> {
+        if !rooms.advisor_confirms() || rooms.advisor_room(who).is_err() {
+            return Ok(());
+        }
+        let get = |key: &str| {
+            args.and_then(|a| a.get(key))
+                .and_then(serde_json::Value::as_str)
+        };
+        let text = get("text").unwrap_or_default();
+        let summary: String = self
+            .files
+            .workspace()
+            .mask(text)
+            .chars()
+            .take(300)
+            .collect();
+        let extra = serde_json::json!({
+            "reason": format!(
+                "advisor ({}): {} characters go to a provider",
+                get("kind").unwrap_or("any kind"),
+                text.chars().count()
+            )
+        });
+        self.approvals
+            .ask_always(
+                &self.files,
+                crate::consult::TOOL,
+                crate::approval::Risk::Low,
+                summary,
+                extra,
+                cancel,
+            )
+            .await
+            .map_err(|text| format!("DENIED: the owner did not allow this request: {text}"))
+    }
     async fn run_tool(
         &self,
         args: CallToolRequestParams,
@@ -958,7 +1001,16 @@ impl NativeTools {
         {
             let outcome = match self.who(&context) {
                 Some(who) => {
-                    crate::consult::tool(providers, rooms, &who, args.arguments.as_ref()).await
+                    match self
+                        .advisor_card(rooms, &who, args.arguments.as_ref(), &context.ct)
+                        .await
+                    {
+                        Err(refusal) => Err(refusal),
+                        Ok(()) => {
+                            crate::consult::tool(providers, rooms, &who, args.arguments.as_ref())
+                                .await
+                        }
+                    }
                 }
                 None => Err("DENIED: Only the coordinator of a room asks the advisor".to_owned()),
             };

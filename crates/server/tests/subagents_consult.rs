@@ -154,3 +154,88 @@ async fn only_the_coordinator_asks_and_only_after_the_owner_allowed_it() {
         .await;
     s.stop().await;
 }
+
+/// FR-17, AC14: in the setting With a confirmation each request of the advisor has a card with the text;
+/// a no sends nothing, a yes sends it, and back in Allowed there is no card.
+#[tokio::test]
+async fn in_the_setting_with_a_confirmation_each_request_of_the_advisor_has_a_card() {
+    use tokio::io::AsyncWriteExt;
+    let sim = ProviderSim::start().await;
+    sim.fallback(text("advice-c0f1"));
+    let profile = Profile::new("consult-card");
+    let tag = random_hex(6);
+    let settings = [("SUBAGENTS", "on"), ("MCP_PROVIDER_KEYS_TAG", tag.as_str())];
+    let mut s = profile.launch(T0, &settings, false).await;
+    let coord = s.token("cc-coord").await;
+    let key = format!("sk-test-{}", random_hex(24));
+    let added = s
+        .control(json!({ "type": "provider:set", "id": "alpha",
+            "base_url": sim.url, "models": ["quick-1"], "key": key }))
+        .await;
+    assert_eq!(added["ok"], true, "provider:set: {}", shown(&added));
+    let (room, code_coord, _) = s.open_phrases("Goal of the card room", 1).await;
+    s.call(&coord, "room_join", json!({ "code": code_coord }))
+        .await
+        .expect("the coordinator joins");
+    s.control(json!({ "type": "room:advisor", "room": room, "grant": true }))
+        .await;
+    let mode = s
+        .control(json!({ "type": "room:advisor_mode", "mode": "confirm" }))
+        .await;
+    assert_eq!(mode["mode"], "confirm", "{}", shown(&mode));
+    let listed = s.control(json!({ "type": "room:list" })).await;
+    assert_eq!(listed["advisor_mode"], "confirm", "{}", shown(&listed));
+
+    for (seq, decision, expect_sent) in [(100_u64, "deny", 0_usize), (101, "allow", 1)] {
+        let call = s.call_task(
+            &coord,
+            seq,
+            "agent_consult",
+            json!({ "text": ASK, "kind": "quick" }),
+        );
+        let card = s.answer("approval:request", None).await;
+        assert_eq!(card["tool"], "agent_consult", "{}", shown(&card));
+        assert!(
+            card["summary"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("ask-3f9a"),
+            "{}",
+            shown(&card)
+        );
+        let mut line =
+            json!({ "type": "approval:response", "id": card["id"], "decision": decision })
+                .to_string();
+        line.push('\n');
+        let stdin = s.stdin.as_mut().expect("the control pipe is open");
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .expect("the answer goes");
+        stdin.flush().await.expect("the answer goes");
+        let result = call.await.expect("the call ends");
+        if decision == "deny" {
+            let refused = result.expect_err("the owner said no");
+            assert!(refused.contains("DENIED"), "{refused}");
+        } else {
+            let said: Value =
+                serde_json::from_str(&result.expect("the owner said yes")).expect("JSON");
+            assert_eq!(said["answer"], "advice-c0f1");
+        }
+        assert_eq!(sim.count(), expect_sent, "after {decision}");
+    }
+
+    s.control(json!({ "type": "room:advisor_mode", "mode": "allowed" }))
+        .await;
+    s.call(
+        &coord,
+        "agent_consult",
+        json!({ "text": ASK, "kind": "quick" }),
+    )
+    .await
+    .expect("no card in the setting Allowed");
+    assert_eq!(sim.count(), 2);
+    s.control(json!({ "type": "provider:remove", "id": "alpha" }))
+        .await;
+    s.stop().await;
+}

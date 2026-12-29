@@ -29,6 +29,8 @@ function modes() {
     roomsStale: (...a) => m.roomsStale(...a),
     roomsHelp: (...a) => plain(m.roomsHelp(...a)),
     roomsTip: (...a) => m.roomsTip(...a),
+    advisorModeFrame: (...a) => m.advisorModeFrame(...a),
+    advisorRoomFrame: (...a) => m.advisorRoomFrame(...a),
     providerFrame: (...a) => plain(m.providerFrame(...a)),
     providerLine: (...a) => m.providerLine(...a),
     grantLine: (...a) => m.grantLine(...a),
@@ -229,4 +231,13 @@ test('a grant is shown with its number, folder, level, every command, the browse
   const grant = { id: 4, service: 's', model: 'm', folder: 'C:\\work', access: 'write', commands: ['cargo test', 'git status'], browser: true, steps: 12 };
   assert.equal(m.grantLine(grant, w), '#4 \u00b7 s/m \u00b7 C:\\work \u00b7 write \u00b7 cargo test; git status \u00b7 browser: here \u00b7 steps 12');
   assert.equal(m.grantLine({ ...grant, commands: [], browser: false, steps: 0 }, w), '#4 \u00b7 s/m \u00b7 C:\\work \u00b7 write \u00b7 no commands \u00b7 no browser \u00b7 steps no limit');
+});
+
+test('the setting of the advisor takes only allowed, confirm or off and the grant of a room is a plain flag', () => {
+  const m = modes();
+  for (const mode of ['allowed', 'confirm', 'off']) assert.deepEqual(JSON.parse(JSON.stringify(m.advisorModeFrame(mode))), { type: 'room:advisor_mode', mode });
+  for (const bad of ['', 'ON', 'yes', undefined, null]) assert.equal(m.advisorModeFrame(bad), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(m.advisorRoomFrame(3, true))), { type: 'room:advisor', room: 3, grant: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.advisorRoomFrame(3, false))), { type: 'room:advisor', room: 3, grant: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.advisorRoomFrame(3, 'true'))), { type: 'room:advisor', room: 3, grant: false });
 });

@@ -376,6 +376,8 @@ impl Manager {
             "room:step",
             "room:limits",
             "room:worker_stop",
+            "room:advisor",
+            "room:advisor_mode",
             "room:grant",
             "room:grant_decline",
             "room:grant_revoke",
@@ -411,6 +413,7 @@ impl Manager {
             "model",
             "folder",
             "base_url",
+            "mode",
             "access",
         ] {
             if let Some(text) = frame[key].as_str() {
@@ -482,7 +485,10 @@ impl Manager {
         }
         // SPEC-022: the grant of a worker and the providers. A list is a list of what it should hold;
         // the server refuses what is left.
-        if kind.starts_with("provider:") || kind.starts_with("room:grant") {
+        if kind.starts_with("provider:") || kind.starts_with("room:grant") || kind == "room:advisor" {
+            if let Some(grant) = frame["grant"].as_bool() {
+                command["grant"] = json!(grant);
+            }
             if let Some(browser) = frame["browser"].as_bool() {
                 command["browser"] = json!(browser);
             }

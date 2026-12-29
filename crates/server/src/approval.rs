@@ -214,6 +214,26 @@ impl Approvals {
             .await
     }
 
+    /// SPEC-022 FR-17: a card whatever `APPROVALS` says; no shell or no answer is a refusal.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ask_always(
+        &self,
+        files: &Files,
+        tool: &str,
+        risk: Risk,
+        summary: String,
+        extra: Value,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        match self
+            .card(files, tool, risk, summary, extra, "", cancel, self.wait)
+            .await
+        {
+            Outcome::Allow => Ok(()),
+            other => Err(other.refusal().to_owned()),
+        }
+    }
+
     /// SPEC-013, second slice: as `ask`, with `extra` keys (`commands`, `reason`, `diff`) on the card.
     #[allow(clippy::too_many_arguments)]
     pub async fn ask_with(

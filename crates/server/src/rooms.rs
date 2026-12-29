@@ -1882,6 +1882,8 @@ pub struct Rooms {
     subagents: AtomicBool,
     /// SPEC-022 FR-17: the setting Subagents by API is Disabled: no new request of an advisor.
     advisor_off: AtomicBool,
+    /// SPEC-022 FR-17: the setting is With a confirmation: every request of the advisor has a card.
+    advisor_confirm: AtomicBool,
     access: Arc<Access>,
     store: Box<dyn Store>,
     inner: Mutex<Inner>,
@@ -1915,6 +1917,7 @@ impl Rooms {
             on,
             subagents: AtomicBool::new(false),
             advisor_off: AtomicBool::new(false),
+            advisor_confirm: AtomicBool::new(false),
             access,
             store,
             inner: Mutex::new(Inner::default()),
@@ -1958,6 +1961,10 @@ impl Rooms {
         self.on
             && self.subagents.load(Ordering::Relaxed)
             && !self.advisor_off.load(Ordering::Relaxed)
+    }
+    /// SPEC-022 FR-17: the setting is With a confirmation, so each request of the advisor has a card.
+    pub fn advisor_confirms(&self) -> bool {
+        self.advisor_confirm.load(Ordering::Relaxed) && !self.advisor_off.load(Ordering::Relaxed)
     }
     /// SPEC-022 FR-5: the room whose coordinator `who` is; otherwise the code of the refusal.
     pub fn coordinator_room(&self, who: &Principal) -> Result<u64, &'static str> {
@@ -3562,7 +3569,17 @@ impl Rooms {
                         Some(card)
                     })
                     .collect();
-                json!({ "ok": true, "rooms": rooms })
+                json!({
+                    "ok": true,
+                    "rooms": rooms,
+                    "advisor_mode": if self.advisor_off.load(Ordering::Relaxed) {
+                        "off"
+                    } else if self.advisor_confirm.load(Ordering::Relaxed) {
+                        "confirm"
+                    } else {
+                        "allowed"
+                    }
+                })
             }
             "room:open" => {
                 let auto_accept = frame.get("auto_accept").and_then(Value::as_bool) == Some(true);
@@ -3939,11 +3956,13 @@ impl Rooms {
                 fail("OFF", "Subagents are off (SUBAGENTS=off)")
             }
             "room:advisor_mode" => match frame.get("mode").and_then(Value::as_str) {
-                Some(mode @ ("allowed" | "off")) => {
+                Some(mode @ ("allowed" | "confirm" | "off")) => {
                     self.advisor_off.store(mode == "off", Ordering::Relaxed);
+                    self.advisor_confirm
+                        .store(mode == "confirm", Ordering::Relaxed);
                     json!({ "ok": true, "mode": mode })
                 }
-                _ => fail("INVALID", "The mode is allowed or off"),
+                _ => fail("INVALID", "The mode is allowed, confirm or off"),
             },
             "room:advisor" => match (
                 inner.entry(room),

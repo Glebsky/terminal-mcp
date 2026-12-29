@@ -289,4 +289,14 @@ mod forwarded_frames {
         assert_eq!(sent["commands"], json!(["ok"]));
         assert_eq!(sent["models"], json!([]));
     }
+
+    #[test]
+    fn the_advisor_frames_pass_with_a_mode_and_a_flag() {
+        let mode = json!({ "type": "room:advisor_mode", "request_id": "m", "mode": "confirm" });
+        assert_eq!(Manager::history_frame(&mode).expect("forwarded"), mode);
+        let grant = json!({ "type": "room:advisor", "request_id": "g", "room": 4, "grant": true });
+        assert_eq!(Manager::history_frame(&grant).expect("forwarded"), grant);
+        let odd = json!({ "type": "room:advisor", "room": 4, "grant": "yes" });
+        assert!(Manager::history_frame(&odd).expect("forwarded").get("grant").is_none());
+    }
 }
