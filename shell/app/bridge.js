@@ -406,6 +406,8 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   Object.assign(RWORDS.ru, { spend: 'Расход субагентов', spendCalls: 'вызовы', spendTokens: 'токены', spendSteps: 'шаги', spendTime: 'время', spendSec: 'с', spendLeft: 'осталось', spendFree: 'без лимита' });
   Object.assign(RWORDS.en, { worker: 'Worker', workerStop: 'Stop the worker', workerWaits: 'waits for a limit until', wRunning: 'works', wDone: 'done', wStopped: 'stopped', wLimit: 'limit', wError: 'error' });
   Object.assign(RWORDS.en, { providers: 'Providers (API)', providersHint: 'Services the subagents may use. The keys stay in the Credential Manager, never in a file.', pId: 'Name (small letters, digits, - _)', pUrl: 'Address, https://.../v1', pKey: 'Key (empty keeps the old one)', pModels: 'Models: name, name:review+quick, name/notools', pRpm: 'Requests a minute (0 = no limit)', pRph: 'Requests an hour (0 = no limit)', pSave: 'Save the provider', pRemove: 'Remove the provider and its key', pBad: 'The name and the address are needed, and each limit is a whole number.', pNoKey: 'no key', pKeyOk: 'key is set', pModelsWord: 'models', pNone: 'No providers yet.' });
+  Object.assign(RWORDS.en, { pFill: 'Click a line to fill the form', pHourly: 'Answers an hour from all providers (0 is no limit)', pHourlyField: 'Answers an hour', pHourlySave: 'Set the limit' });
+  Object.assign(RWORDS.ru, { pFill: '\u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u043d\u0430 \u0441\u0442\u0440\u043e\u043a\u0443, \u0447\u0442\u043e\u0431\u044b \u0437\u0430\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u0444\u043e\u0440\u043c\u0443', pHourly: '\u041e\u0442\u0432\u0435\u0442\u043e\u0432 \u0432 \u0447\u0430\u0441 \u043e\u0442 \u0432\u0441\u0435\u0445 \u043f\u0440\u043e\u0432\u0430\u0439\u0434\u0435\u0440\u043e\u0432 (0 \u2014 \u0431\u0435\u0437 \u043b\u0438\u043c\u0438\u0442\u0430)', pHourlyField: '\u041e\u0442\u0432\u0435\u0442\u043e\u0432 \u0432 \u0447\u0430\u0441', pHourlySave: '\u0417\u0430\u0434\u0430\u0442\u044c \u043b\u0438\u043c\u0438\u0442' });
   Object.assign(RWORDS.en, { advisorMode: 'Requests to the advisor', advisorAllowed: 'Allowed (by the grant of the room)', advisorConfirm: 'With a confirmation (a card for each request)', advisorOff: 'Off', advisorRoom: 'The coordinator may ask the advisor in this room' });
   Object.assign(RWORDS.ru, { advisorMode: 'Запросы к советнику', advisorAllowed: 'Разрешены (по разрешению комнаты)', advisorConfirm: 'С подтверждением (карточка на каждый запрос)', advisorOff: 'Отключены', advisorRoom: 'Координатор может спрашивать советника в этой комнате' });
   Object.assign(RWORDS.en, { grants: 'Grants for workers', gWaiting: 'waits for you', gAllow: 'Allow', gDecline: 'Decline', gRevoke: 'Take the grant back', gNoCommands: 'no commands', gBrowserOn: 'browser: this computer only', gBrowserOff: 'no browser', gSteps: 'steps', gNoLimit: 'no limit' });
@@ -475,6 +477,23 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   function grantLine(g, w) {
     var commands = (g.commands || []).length ? g.commands.join('; ') : w.gNoCommands;
     return ['#' + g.id, g.service + '/' + g.model, g.folder, g.access, commands, g.browser ? w.gBrowserOn : w.gBrowserOff, w.gSteps + ' ' + (g.steps ? g.steps : w.gNoLimit)].join(' \u00b7 ');
+  }
+  // A provider as the form shows it: the models as one line, a limit of 0 as an empty field.
+  function providerForm(row) {
+    var models = (row.models || []).map(function (m) {
+      if (typeof m === 'string') return m;
+      var text = String(m.name || '');
+      if (m.kinds && m.kinds.length) text += ':' + m.kinds.join('+');
+      if (m.tools === false) text += '/notools';
+      return text;
+    }).join(', ');
+    return { id: String(row.id || ''), base_url: String(row.base_url || ''), models: models, rpm: row.rpm ? String(row.rpm) : '', rph: row.rph ? String(row.rph) : '' };
+  }
+  // The limit of answers an hour from all providers: digits only, empty is no limit.
+  function limitFrame(text) {
+    var typed = String(text === undefined || text === null ? '' : text).trim();
+    if (typed !== '' && !/^\d{1,9}$/.test(typed)) return null;
+    return { type: 'provider:limits', answers_per_hour: typed === '' ? 0 : parseInt(typed, 10) };
   }
   var modesCfg = null;
   var modePending = null;
@@ -575,7 +594,7 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
   }  function roomsHelp(lang) {
     var w = RWORDS[String(lang || 'ru').slice(0, 2).toLowerCase()] || RWORDS.ru;
     return { title: w.helpTitle, steps: w.help.slice(), guide: w.guide };
-  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine, grantLine: grantLine, advisorModeFrame: advisorModeFrame, advisorRoomFrame: advisorRoomFrame } });
+  }  function roomsStale(shown, fresh) { return JSON.stringify(shown || []) !== JSON.stringify(fresh || []); }  function canInvite(tokens) { return !!(tokens && tokens.length); }  Object.defineProperty(window, 'agentModes', { value: { state: modeState, cards: modeCards, toggle: modeSwitch, config: modeConfig, canOpen: modeCanOpen, roomLines: roomLines, roomSpend: roomSpend, roomFrame: roomFrame, canInvite: canInvite, roomsStale: roomsStale, roomsHelp: roomsHelp, roomsTip: roomsTip, providerFrame: providerFrame, providerLine: providerLine, grantLine: grantLine, advisorModeFrame: advisorModeFrame, advisorRoomFrame: advisorRoomFrame, providerForm: providerForm, limitFrame: limitFrame } });
   Object.assign(RWORDS.ru, { seatTip: 'Роль и промпт агента', seatInvited: 'Как в приглашении', seatBuiltin: 'встроенная', seatName: 'Имя своей роли', seatPrompt: 'Системный промпт роли', seatApply: 'Назначить роль', seatSave: 'Сохранить роль', seatDelete: 'Удалить роль', seatBusy: 'У агента есть задание в работе: роль можно сменить после отчёта.', seatBad: 'Нужно своё имя роли до 40 знаков (не встроенное) и промпт до 4000 знаков.' });
   Object.assign(RWORDS.en, { seatTip: 'Role and prompt of the agent', seatInvited: 'As in the invitation', seatBuiltin: 'built-in', seatName: 'Name of your own role', seatPrompt: 'System prompt of the role', seatApply: 'Give the role', seatSave: 'Save the role', seatDelete: 'Delete the role', seatBusy: 'The agent has a task in work: the role can change after its report.', seatBad: 'Your own role needs a name of up to 40 signs (not a built-in one) and a prompt of up to 4000 signs.' });
   Object.assign(RWORDS.ru, { planTitle: 'План выполнения', planAfter: 'после', planEdit: 'Править шаг', planText: 'Текст шага', planTo: 'Исполнитель шага', planSave: 'Сохранить шаг', planStarted: 'Шаг уже начат: его нельзя править.', plan_todo: 'не начат', plan_doing: 'в работе', plan_done: 'готов', plan_failed: 'не выполнен', planReturns: 'возвратов', planStuck: 'Шаг вернулся три раза и сам больше не выдаётся: поправь его, и счёт начнётся заново.' });
@@ -1239,7 +1258,14 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
     (providerList || []).forEach(function (p) {
       var row = line('gap:8px');
       row.appendChild(dot(p.trouble ? 'amber' : (p.has_key ? 'green' : 'red')));
-      row.appendChild(element('div', 'flex:1;min-width:0;font-size:13px;word-break:break-word', providerLine(p, w)));
+      var said = element('div', 'flex:1;min-width:0;font-size:13px;word-break:break-word;cursor:pointer', providerLine(p, w));
+      said.title = w.pFill;
+      said.onclick = function () {
+        var f = providerForm(p);
+        Object.keys(f).forEach(function (k) { fields[k].value = f[k]; });
+        fields.key.value = '';
+      };
+      row.appendChild(said);
       row.appendChild(iconButton('x', w.pRemove, function () { roomDo({ type: 'provider:remove', id: p.id }); }, 'red'));
       rows.appendChild(row);
     });
@@ -1263,6 +1289,20 @@ Object.assign(RWORDS.en, { taskLabel: 'Task', taskPlaceholder: 'What has to be d
       roomDo(frame);
     }));
     card.appendChild(form);
+    var limitRow = line('gap:8px;margin-top:10px;flex-wrap:wrap');
+    limitRow.appendChild(element('div', 'font-size:13px;flex:1;min-width:200px', w.pHourly));
+    var hourly = element('input', FIELD + ';min-width:120px;min-height:32px');
+    hourly.type = 'text';
+    hourly.placeholder = w.pHourlyField;
+    hourly.title = w.pHourlyField;
+    hourly.value = providerLimit ? String(providerLimit) : '';
+    limitRow.appendChild(hourly);
+    limitRow.appendChild(textButton(w.pHourlySave, function () {
+      var f = limitFrame(hourly.value);
+      if (!f) { roomNote = w.pBad; drawRooms(); return; }
+      roomDo(f);
+    }));
+    card.appendChild(limitRow);
     return card;
   }
   function drawRooms() {    if (!document.body) { document.addEventListener('DOMContentLoaded', drawRooms, { once: true }); return; }

@@ -28,6 +28,8 @@ function modes() {
     canInvite: (...a) => m.canInvite(...a),
     roomsStale: (...a) => m.roomsStale(...a),
     roomsHelp: (...a) => plain(m.roomsHelp(...a)),
+    providerForm: (...a) => m.providerForm(...a),
+    limitFrame: (...a) => m.limitFrame(...a),
     roomsTip: (...a) => m.roomsTip(...a),
     advisorModeFrame: (...a) => m.advisorModeFrame(...a),
     advisorRoomFrame: (...a) => m.advisorRoomFrame(...a),
@@ -240,4 +242,34 @@ test('the setting of the advisor takes only allowed, confirm or off and the gran
   assert.deepEqual(JSON.parse(JSON.stringify(m.advisorRoomFrame(3, true))), { type: 'room:advisor', room: 3, grant: true });
   assert.deepEqual(JSON.parse(JSON.stringify(m.advisorRoomFrame(3, false))), { type: 'room:advisor', room: 3, grant: false });
   assert.deepEqual(JSON.parse(JSON.stringify(m.advisorRoomFrame(3, 'true'))), { type: 'room:advisor', room: 3, grant: false });
+});
+
+test('a line of a provider fills the form the way it was typed, and the form gives the same models back', () => {
+  const m = modes();
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const row = { id: 'p', base_url: 'https://x.example/v1', models: ['plain', { name: 'deep', kinds: ['review', 'quick'], tools: false }, { name: 'mid', kinds: ['writing'] }], rpm: 2, rph: 0 };
+  const form = plain(m.providerForm(row));
+  assert.deepEqual(form, { id: 'p', base_url: 'https://x.example/v1', models: 'plain, deep:review+quick/notools, mid:writing', rpm: '2', rph: '' });
+  const frame = plain(m.providerFrame(form));
+  assert.deepEqual(frame.models, ['plain', { name: 'deep', kinds: ['review', 'quick'], tools: false }, { name: 'mid', kinds: ['writing'] }]);
+  assert.equal(frame.rpm, 2);
+  assert.equal(frame.rph, 0);
+  assert.equal(frame.key, undefined);
+  assert.deepEqual(plain(m.providerForm({ id: 'q' })), { id: 'q', base_url: '', models: '', rpm: '', rph: '' });
+});
+
+test('the limit of answers an hour is digits or nothing, and nothing is no limit', () => {
+  const m = modes();
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  assert.deepEqual(plain(m.limitFrame(' 40 ')), { type: 'provider:limits', answers_per_hour: 40 });
+  assert.deepEqual(plain(m.limitFrame('')), { type: 'provider:limits', answers_per_hour: 0 });
+  assert.deepEqual(plain(m.limitFrame(undefined)), { type: 'provider:limits', answers_per_hour: 0 });
+  for (const bad of ['x', '-1', '4.5', '1234567890', '4 0']) assert.equal(m.limitFrame(bad), null, bad);
+});
+
+test('the kinds of a model are written in small letters whatever the owner typed', () => {
+  const m = modes();
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const frame = plain(m.providerFrame({ id: 'p', base_url: 'https://x.example/v1', models: 'deep: Review + QUICK', rpm: '', rph: '' }));
+  assert.deepEqual(frame.models, [{ name: 'deep', kinds: ['review', 'quick'] }]);
 });
