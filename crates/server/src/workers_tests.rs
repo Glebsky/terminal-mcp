@@ -609,3 +609,34 @@ async fn the_setting_off_stops_a_worker_that_does_not_hear_it_when_the_time_is_o
     let seen = desk.status(9, 0).await;
     assert_eq!(seen["state"], "stopped", "{seen}");
 }
+
+/// AC6 through the table: a path another holder has booked is refused to a worker, another is written.
+#[tokio::test]
+async fn a_worker_cannot_write_where_another_holds_a_booking_and_can_write_elsewhere() {
+    let sim = ProviderSim::start().await;
+    sim.script([
+        Reply::tool(
+            "write_file",
+            json!({ "path": "held.txt", "content": "no" }),
+            10,
+        ),
+        Reply::tool(
+            "write_file",
+            json!({ "path": "free.txt", "content": "yes" }),
+            10,
+        ),
+        Reply::text("finished", 5),
+    ]);
+    let desk = Desk::new("booked", &sim, Access::Write);
+    let held = paths::join(&desk.folder, "held.txt");
+    desk.rooms.book_for_test(desk.room, &held, "agent-7");
+    let worker = desk.start("write two files").unwrap();
+    let seen = desk.status(worker, 20).await;
+    assert_eq!(seen["state"], "done", "{seen}");
+    assert_eq!(
+        desk.text("proj/held.txt"),
+        "",
+        "the booked file was written"
+    );
+    assert_eq!(desk.text("proj/free.txt"), "yes");
+}

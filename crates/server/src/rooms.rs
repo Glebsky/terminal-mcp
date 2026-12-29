@@ -2317,6 +2317,19 @@ impl Rooms {
             .collect()
     }
 
+    /// A booking made by hand, for the tests of the places that ask `write_blocked`.
+    #[cfg(test)]
+    pub fn book_for_test(&self, room: u64, path: &str, holder: &str) {
+        let mut inner = self.lock();
+        if let Some(entry) = inner.rooms.get_mut(&room) {
+            entry.leases.push(Lease {
+                path: lease_key(path),
+                holder: holder.to_owned(),
+                work: 0,
+            });
+        }
+    }
+
     /// FR-8: a write to any of `paths` (resolved, as the file tools spell them) by `token` is
     /// refused when another token holds a booking that is the path, inside it or around it.
     pub fn write_blocked(&self, token: Option<&str>, paths: &[String]) -> bool {
