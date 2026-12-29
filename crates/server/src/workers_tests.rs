@@ -552,3 +552,60 @@ async fn a_worker_that_does_not_hear_the_stop_is_stopped_for_the_room_all_the_sa
     assert_eq!(seen["state"], "stopped", "{seen}");
     assert!(seen.get("report").is_none(), "{seen}");
 }
+
+/// A worker whose task does not hear any stop: the table holds it as running.
+fn deaf(desk: &Desk, worker: u64) {
+    desk.rooms
+        .ledger(desk.room, |l| l.start(worker))
+        .unwrap()
+        .unwrap();
+    desk.workers.table().insert(
+        (desk.room, worker),
+        Slot {
+            grant: desk.grant,
+            state: State::Running,
+            reason: None,
+            report: None,
+            steps: 0,
+            waiting: None,
+            cancel: CancellationToken::new(),
+        },
+    );
+}
+
+/// The button of the owner has the same time of a stop as the tool: a worker that does not hear it is stopped for the room.
+#[tokio::test]
+async fn the_button_of_the_owner_stops_a_worker_that_does_not_hear_it_when_the_time_is_over() {
+    let sim = ProviderSim::start().await;
+    let mut desk = Desk::new("button", &sim, Access::Read);
+    desk.workers = desk
+        .workers
+        .clone()
+        .with_stop_within(std::time::Duration::from_millis(150));
+    desk.workers.register();
+    deaf(&desk, 9);
+    assert!(desk.rooms.stop_worker(desk.room, 9));
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let seen = desk.status(9, 0).await;
+    assert_eq!(seen["state"], "stopped", "{seen}");
+}
+
+/// The setting Off has it too.
+#[tokio::test]
+async fn the_setting_off_stops_a_worker_that_does_not_hear_it_when_the_time_is_over() {
+    let sim = ProviderSim::start().await;
+    let mut desk = Desk::new("offdeaf", &sim, Access::Read);
+    desk.workers = desk
+        .workers
+        .clone()
+        .with_stop_within(std::time::Duration::from_millis(150));
+    desk.workers.register();
+    deaf(&desk, 9);
+    let answer = desk
+        .rooms
+        .command(&json!({ "type": "room:advisor_mode", "mode": "off" }));
+    assert_eq!(answer["ok"], true, "{answer}");
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let seen = desk.status(9, 0).await;
+    assert_eq!(seen["state"], "stopped", "{seen}");
+}

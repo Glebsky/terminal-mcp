@@ -6,7 +6,7 @@
 ## Долги, найденные при проверке локальных коммитов, 29.12.2026
 
 - One full run of the suite, right after the mutant runs of S13b, ended with exit code 101 though no test was shown as failed; the rerun was green; the cause is not found (a test that depends on time or on the Credential Manager is suspected).
-- The stop button of the owner (room:worker_stop) only cancels the worker; agent_work has a forced stop after 5 s, the button has none.
+- Closed 29.12.2026: the button of the owner and the setting Off have the same time of a stop as agent_work; a worker that does not hear them is stopped for the room (2 tests, 3 mutants).
 - The panel: a click on a provider does not fill its form; there is no field for the hourly limit of all rooms (provider:limits); the owner cannot make a grant of his own, he can only confirm what the coordinator proposed.
 - PROVIDER_CALL does not tell the refused calls (429, key) and the calls of the advisor.
 - The workers are kept in workers.json, not in the file of the room: deleting a room drops its records only at the next start. The number of a new worker is the highest in the table plus one; if workers.json is lost the ledger may refuse an old number (no test).

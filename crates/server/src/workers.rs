@@ -144,25 +144,61 @@ impl Workers {
 
     /// Task 12: the owner can stop a worker of the table from the panel; this tells the rooms how.
     pub fn register(&self) {
-        let table = self.table.clone();
+        let me = self.clone();
         self.rooms.on_worker_stop(Box::new(move |room, worker| {
-            let table = table.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(slot) = table.get(&(room, worker)) else {
-                return false;
+            let cancel = match me.table().get(&(room, worker)) {
+                Some(slot) => slot.cancel.clone(),
+                None => return false,
             };
-            slot.cancel.cancel();
+            cancel.cancel();
+            me.force_later(vec![(room, worker)]);
             true
         }));
-        let table = self.table.clone();
+        let me = self.clone();
         self.rooms.on_workers_off(Box::new(move || {
-            for slot in table.lock().unwrap_or_else(|e| e.into_inner()).values() {
-                if slot.state == State::Running {
+            let running: Vec<(u64, u64)> = me
+                .table()
+                .iter()
+                .filter(|(_, slot)| slot.state == State::Running)
+                .map(|(key, slot)| {
                     slot.cancel.cancel();
-                }
-            }
+                    *key
+                })
+                .collect();
+            me.force_later(running);
         }));
     }
 
+    /// A worker that does not end when it was told to is stopped for the room when the time of a
+    /// stop is over, as the tool agent_work does; this is the same for the button and the setting Off.
+    fn force_later(&self, workers: Vec<(u64, u64)>) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let me = self.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(me.stop_within).await;
+            for (room, worker) in workers {
+                me.force_stop(room, worker);
+            }
+        });
+    }
+
+    /// A worker that is still running is stopped for the room all the same.
+    fn force_stop(&self, room: u64, worker: u64) {
+        let forced = match self.table().get_mut(&(room, worker)) {
+            Some(slot) if slot.state == State::Running => {
+                slot.state = State::Stopped;
+                slot.waiting = None;
+                true
+            }
+            _ => false,
+        };
+        if forced {
+            self.rooms.ledger(room, |l| l.stop(worker));
+            self.ended(room, worker);
+        }
+    }
     /// Task 12: what the panel shows of the workers of a room; no report.
     fn publish(&self, room: u64) {
         let views: Vec<Value> = self
@@ -463,19 +499,7 @@ impl Workers {
         while Instant::now() < end && self.view(room, worker)?["state"] == "running" {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        // A worker that does not answer in time is stopped for the room all the same.
-        let forced = match self.table().get_mut(&(room, worker)) {
-            Some(slot) if slot.state == State::Running => {
-                slot.state = State::Stopped;
-                slot.waiting = None;
-                true
-            }
-            _ => false,
-        };
-        if forced {
-            self.rooms.ledger(room, |l| l.stop(worker));
-            self.ended(room, worker);
-        }
+        self.force_stop(room, worker);
         Ok(self.view(room, worker)?.to_string())
     }
 }
